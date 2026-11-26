@@ -88,6 +88,8 @@ pub enum Ink {
     OnSurfaceVariant,
     Primary,
     Error,
+    /// On an error card.
+    OnErrorContainer,
     Own(Color),
 }
 
@@ -112,6 +114,9 @@ pub enum CardStyle {
     /// Raised on a shadow.
     Elevated,
     Outlined,
+    /// Something is wrong: in the error container's color, what is on it
+    /// in `Ink::OnErrorContainer`.
+    Error,
 }
 
 /// How a button looks, from most to least weight.
@@ -143,6 +148,8 @@ pub struct FieldEl<M> {
     pub on_change: Option<std::rc::Rc<dyn Fn(String) -> M>>,
     /// Return.
     pub on_submit: Option<M>,
+    /// What it holds can't be taken: its outline in the error color.
+    pub invalid: bool,
 }
 
 /// A list's scrollbar lane, at its right while it has more than fits.
@@ -506,6 +513,7 @@ impl<M> El<M> {
             password: false,
             on_change: on_change.map(|change| std::rc::Rc::new(change) as std::rc::Rc<dyn Fn(String) -> M>),
             on_submit: None,
+            invalid: false,
         }))
     }
 
@@ -513,6 +521,14 @@ impl<M> El<M> {
     pub fn password(mut self) -> Self {
         if let Kind::Field(field) = &mut self.kind {
             field.password = true;
+        }
+        self
+    }
+
+    /// For a field: what it holds can't be taken, as it says beside it.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        if let Kind::Field(field) = &mut self.kind {
+            field.invalid = invalid;
         }
         self
     }

@@ -86,6 +86,8 @@ pub enum Msg {
     Empty,
     Name(String),
     Secret(String),
+    /// The time field's text: as "23:00", or it says it isn't.
+    Time(String),
     Sent,
     Dark(usize),
     Variant(usize),
@@ -102,6 +104,12 @@ pub enum Msg {
 /// A rect as `[x, y, w, h]`, for dumps.
 fn rect(r: Rect) -> [f32; 4] {
     [r.x, r.y, r.w, r.h]
+}
+
+/// A color as "#RRGGBB", as the stand reads pixels.
+fn hex(color: yokoso_ui::Color) -> String {
+    let [r, g, b, _] = color.0.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
 
 /// Milliseconds of the wall clock.
@@ -164,6 +172,7 @@ pub struct Demo {
     empty: bool,
     name: String,
     secret: String,
+    time: String,
     sent: Option<String>,
     /// What the theme is made of, as chosen on the settings page.
     accent: usize,
@@ -203,6 +212,7 @@ impl Demo {
             empty: false,
             name: String::new(),
             secret: String::new(),
+            time: "23:00".into(),
             sent: None,
             accent: 0,
             zoom: 1,
@@ -250,6 +260,7 @@ impl Demo {
             Msg::Empty => self.empty = !self.empty,
             Msg::Name(text) => self.name = text,
             Msg::Secret(text) => self.secret = text,
+            Msg::Time(text) => self.time = text,
             Msg::Sent => self.sent = Some(self.name.clone()),
             Msg::Dark(at) => self.retheme(|palette, _, _| palette.dark = at == 0),
             Msg::Variant(at) => self.retheme(|palette, _, _| palette.variant = Variant::ALL[at]),
@@ -498,6 +509,20 @@ impl Demo {
                     "Password",
                     El::field(&self.secret, "Dots, and nothing to copy", Some(Msg::Secret)).password(),
                 ),
+                line("Time", {
+                    let time_ok = chrono::NaiveTime::parse_from_str(&self.time, "%H:%M").is_ok();
+                    El::column(
+                        4.0,
+                        vec![
+                            El::field(&self.time, "23:00", Some(Msg::Time))
+                                .invalid(!time_ok)
+                                .width(Size::Fill(1.0))
+                                .key("time"),
+                            El::text(if time_ok { "As 23:00" } else { "Not a time: as 23:00" }, Type::Small)
+                                .ink(if time_ok { Ink::OnSurfaceVariant } else { Ink::Error }),
+                        ],
+                    )
+                }),
                 line("Disabled", El::field("Takes nothing", "", None::<fn(String) -> Msg>)),
                 El::text(said, Type::Body).ink(Ink::OnSurfaceVariant),
             ],
@@ -603,6 +628,33 @@ impl Demo {
                     ],
                 )
                 .align(Align::Stretch),
+                El::card(
+                    CardStyle::Error,
+                    None,
+                    0.0,
+                    vec![El::row(
+                        sizes.gap,
+                        vec![
+                            El::icon("alert").ink(Ink::OnErrorContainer),
+                            El::text("config.toml:2:9: an error card, what went wrong and where", Type::Body)
+                                .ink(Ink::OnErrorContainer)
+                                .width(Size::Fill(1.0)),
+                        ],
+                    )],
+                )
+                .padding(Edges::all(sizes.pad))
+                .width(Size::Fill(1.0))
+                .key("error-card"),
+                El::row(
+                    sizes.gap,
+                    [
+                        "bar", "bell", "volume", "palette", "info", "tune", "reset", "trash", "alert",
+                    ]
+                    .into_iter()
+                    .map(El::icon)
+                    .collect(),
+                )
+                .key("icons"),
                 El::text("Tiles", Type::Title).weight(600.0),
                 El::row(sizes.gap, vec![tile(0), tile(1)]),
                 El::row(sizes.gap, vec![tile(2), tile(3)]),
@@ -947,6 +999,10 @@ impl crate::ipc::Answer for Demo {
                 "opened": self.opened,
                 "name": self.name,
                 "secret_length": self.secret.chars().count(),
+                "time": self.time,
+                "error_color": hex(self.theme.colors.error),
+                "error_card": self.tree.rect_of("error-card").map(rect),
+                "error_container": hex(self.theme.colors.error_container),
                 "sent": self.sent,
                 "dark": self.theme.palette.dark,
                 "accent": ACCENTS[self.accent].0,

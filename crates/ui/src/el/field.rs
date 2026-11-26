@@ -108,9 +108,12 @@ pub fn paint<M>(
     if enabled {
         frame.fill(rect, radius, colors.on_surface.alpha(state.hover.value * state::HOVER));
     }
-    // The outline: thicker and in the primary color while editing.
+    // The outline: thicker and in the primary color while editing; in the
+    // error color while what it holds can't be taken.
     let (line, width) = if !enabled {
         (colors.on_surface.alpha(state::DISABLED_CONTAINER), 1.0)
+    } else if field.invalid {
+        (colors.error, if editing { 2.0 } else { 1.0 })
     } else if editing {
         (colors.primary, 2.0)
     } else {
@@ -126,7 +129,20 @@ pub fn paint<M>(
     } else {
         0.0
     };
-    let inside = Rect::new(rect.x + PAD, rect.y, (rect.w - 2.0 * PAD - caps_room).max(0.0), rect.h);
+    // What it holds can't be taken: an alert at the end too, as a color alone
+    // may be told apart from the primary one only just.
+    let icon = theme.sizes.icon;
+    let alert_room = if field.invalid && enabled {
+        icon + PAD / 2.0
+    } else {
+        0.0
+    };
+    let inside = Rect::new(
+        rect.x + PAD,
+        rect.y,
+        (rect.w - 2.0 * PAD - caps_room - alert_room).max(0.0),
+        rect.h,
+    );
     let outer = frame.clip_within(inside);
     let y = rect.y + (rect.h - text.height()) / 2.0;
     let x = text_x(rect, state.scroll_x);
@@ -157,8 +173,12 @@ pub fn paint<M>(
         frame.fill(Rect::new(x + caret.x - 1.0, y, 2.0, height), 1.0, colors.primary);
     }
     frame.clip(outer);
+    if alert_room > 0.0 {
+        let at = Rect::new(rect.right() - PAD - icon, rect.y + (rect.h - icon) / 2.0, icon, icon);
+        frame.icon("alert", at, colors.error);
+    }
     if caps_room > 0.0 {
-        let x = rect.right() - PAD - caps_word.width();
+        let x = rect.right() - PAD - alert_room - caps_word.width();
         let y = rect.y + (rect.h - caps_word.height()) / 2.0;
         frame.text(caps_word, x, y, colors.error);
     }

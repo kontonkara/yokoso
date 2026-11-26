@@ -7,6 +7,11 @@ tile() { # the Nth tile on the screen: "x y w h" of it
 }
 field() { "$binary" msg dump | jq -c ".$1"; }
 shot cards
+# Something gone wrong: a card in the error container's color.
+read -r ex ey <<EOT
+$(field error_card | jq -r '"\(16 + .[0] + 6 | floor) \(16 + .[1] + 6 | floor)"')
+EOT
+[ "$(pixel "$ex" "$ey")" = "$(field error_container | jq -r .)" ] || fail "the error card is $(pixel "$ex" "$ey"), not $(field error_container)"
 read -r x y w h <<EOT
 $(tile 2)
 EOT

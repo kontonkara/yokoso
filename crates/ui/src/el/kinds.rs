@@ -111,6 +111,7 @@ pub fn ink(ink: Ink, theme: &Theme) -> Color {
         Ink::OnSurfaceVariant => colors.on_surface_variant,
         Ink::Primary => colors.primary,
         Ink::Error => colors.error,
+        Ink::OnErrorContainer => colors.on_error_container,
         Ink::Own(color) => color,
     }
 }
@@ -334,6 +335,7 @@ pub fn paint<M>(
                     frame.fill(rect, radius, colors.surface);
                     frame.ring(rect, radius, 1.0, colors.outline_variant);
                 }
+                CardStyle::Error => frame.fill(rect, radius, colors.error_container),
             }
         }
         Kind::Icon { name, ink: color } => frame.icon_scaled(name, rect, ink(*color, theme), state.pop.value),

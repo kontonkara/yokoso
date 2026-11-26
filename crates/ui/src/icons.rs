@@ -116,6 +116,34 @@ const SET: &[(&str, &str)] = &[
         "screen",
         r#"<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>"#,
     ),
+    // Back as it was: a turn to the left, its arrow at its start.
+    (
+        "reset",
+        r#"<path d="M5.2 8A8 8 0 1 1 4 12"/><path d="M4.5 3.5V8.2h4.7"/>"#,
+    ),
+    ("trash", r#"<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>"#),
+    // Settings: two sliders.
+    (
+        "tune",
+        r#"<path d="M4 7.5h9M19 7.5h1M4 16.5h1M11 16.5h9"/><circle cx="16" cy="7.5" r="2.5"/><circle cx="8" cy="16.5" r="2.5"/>"#,
+    ),
+    (
+        "info",
+        r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="1.2" fill="black" stroke="none"/>"#,
+    ),
+    (
+        "alert",
+        r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v6"/><circle cx="12" cy="16.4" r="1.2" fill="black" stroke="none"/>"#,
+    ),
+    (
+        "palette",
+        r#"<path d="M12 3a9 9 0 0 0 0 18c1.5 0 2.2-1 1.7-2.3-.6-1.5.3-2.7 1.8-2.7H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1.2" fill="black" stroke="none"/><circle cx="10.5" cy="7" r="1.2" fill="black" stroke="none"/><circle cx="15.5" cy="8" r="1.2" fill="black" stroke="none"/>"#,
+    ),
+    // The bar: a screen with a strip at its top.
+    (
+        "bar",
+        r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/>"#,
+    ),
 ];
 
 /// The names of every icon there is.
