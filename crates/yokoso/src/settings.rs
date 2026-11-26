@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Rect,
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
-    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    el::{Align, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
     input::Input,
     text::Text,
     theme::Theme,
@@ -43,6 +43,16 @@ impl Page {
             Page::Osd => "OSD",
             Page::Look => "Look & motion",
             Page::About => "About",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Bar => "bar",
+            Page::Notifications => "bell",
+            Page::Osd => "volume",
+            Page::Look => "palette",
+            Page::About => "info",
         }
     }
 
@@ -132,7 +142,12 @@ pub struct Settings {
     /// The description is to be built anew before the next layout.
     stale: bool,
     kept: Kept,
+    /// Too narrow for the pages' names: their icons alone.
+    narrow: bool,
 }
+
+/// Narrower than this, logical pixels, the pages show by their icons.
+const NARROW: f32 = 640.0;
 
 impl Settings {
     pub fn new(config: Result<Config, String>, page: Option<Page>) -> Self {
@@ -150,6 +165,7 @@ impl Settings {
             config_error,
             tree: Tree::default(),
             stale: true,
+            narrow: kept.size.0 < NARROW as u32,
             kept,
         }
     }
@@ -187,18 +203,30 @@ impl Settings {
             Page::ALL
                 .iter()
                 .map(|page| {
-                    let style = if *page == self.kept.page {
-                        ButtonStyle::Tonal
-                    } else {
-                        ButtonStyle::Text
-                    };
-                    El::button(page.name(), style, Some(Msg::Page(*page)))
+                    let on = *page == self.kept.page;
+                    let ink = if on { Ink::OnSurface } else { Ink::OnSurfaceVariant };
+                    let mut inside = vec![El::icon(page.icon()).ink(ink)];
+                    if !self.narrow {
+                        inside.push(
+                            El::text(page.name(), Type::Label)
+                                .weight(if on { 600.0 } else { 500.0 })
+                                .ink(ink),
+                        );
+                    }
+                    let item = El::press(sizes.gap, inside, Some(Msg::Page(*page)))
+                        .selected(on)
+                        .padding(Edges::xy(sizes.pad, 0.0))
                         .width(Size::Fill(1.0))
-                        .key(("page", page.word()))
+                        .height(Size::Fixed(sizes.control + 8.0));
+                    if self.narrow {
+                        item.tooltip(page.name()).key(("page", page.word()))
+                    } else {
+                        item.key(("page", page.word()))
+                    }
                 })
                 .collect(),
         )
-        .width(Size::Fixed(200.0));
+        .width(Size::Fixed(if self.narrow { sizes.control + 8.0 + 4.0 } else { 200.0 }));
         let page = self.kept.page;
         let mut content = vec![
             El::text(page.name(), Type::Headline).weight(600.0),
@@ -307,6 +335,10 @@ impl Shell for Settings {
 
     fn layout(&mut self, _: (), view: &View, text: &mut Text) {
         self.kept.size = (view.width.round() as u32, view.height.round() as u32);
+        if (view.width < NARROW) != self.narrow {
+            self.narrow = view.width < NARROW;
+            self.stale = true;
+        }
         if self.stale {
             self.tree.set(self.view());
             self.stale = false;
@@ -354,6 +386,7 @@ impl crate::ipc::Answer for Settings {
                 "page": self.kept.page.word(),
                 "size": self.kept.size,
                 "dark": self.theme.palette.dark,
+                "narrow": self.narrow,
                 "config_error": self.config_error,
                 "pages": Page::ALL.iter().map(|page| {
                     self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])

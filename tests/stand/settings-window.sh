@@ -51,6 +51,16 @@ sleep 0.5
 [ "$(dump dark)" = false ] || fail "the window did not turn light"
 shot light
 
+# Narrow, the pages show by their icons, and wide again by their names.
+[ "$(dump narrow)" = false ] || fail "narrow at $(dump size)"
+niri msg action set-column-width 35%
+sleep 0.5
+[ "$(dump narrow)" = true ] || fail "not narrow at $(dump size)"
+shot narrow
+niri msg action set-column-width 50%
+sleep 0.5
+[ "$(dump narrow)" = false ] || fail "still narrow at $(dump size)"
+
 # At rest: no frames.
 sleep 1
 frames=$("$binary" msg --settings stats | jq .frames)
