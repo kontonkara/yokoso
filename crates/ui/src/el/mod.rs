@@ -138,6 +138,14 @@ pub struct MenuEl<M> {
     pub on_pick: Option<std::rc::Rc<dyn Fn(usize) -> M>>,
 }
 
+/// Where a scroll is: set as it is laid out, from its state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScrollEl {
+    pub scroll: f32,
+    /// It has more than fits: a bar in a lane of its own.
+    pub bar: bool,
+}
+
 pub struct FieldEl<M> {
     pub text: String,
     /// What it says while empty.
@@ -298,6 +306,10 @@ pub enum Kind<M> {
     /// Rows of one height, as many as there are, of which only those in view
     /// are ever built.
     List(ListEl<M>),
+    /// Its one child, as tall as it is, seen through it as far as it goes:
+    /// the wheel, a finger and its bar move it, and what the keyboard goes to
+    /// is brought into view.
+    Scroll(ScrollEl),
     /// A line of text to edit. Disabled without a message to send.
     Field(FieldEl<M>),
     /// A choice of a few, shown as its current one, the rest in a list that
@@ -539,6 +551,14 @@ impl<M> El<M> {
             field.on_submit = Some(message);
         }
         self
+    }
+
+    /// `child` seen through a window as large as all there is, scrolled.
+    pub fn scroll(child: El<M>) -> Self {
+        Self::new(Kind::Scroll(ScrollEl::default()))
+            .with(vec![child])
+            .width(Size::Fill(1.0))
+            .height(Size::Fill(1.0))
     }
 
     /// A list of `len` rows `row_height` high, `row` building each one.

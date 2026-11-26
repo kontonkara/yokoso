@@ -69,6 +69,14 @@ pub fn natural<M>(el: &El<M>, max_width: Option<f32>, measure: &mut impl Measure
             .fold((0.0f32, 0.0f32), |(w, h), (cw, ch)| (w.max(cw), h.max(ch))),
         Kind::Spacer | Kind::Block { .. } | Kind::Battery { .. } | Kind::_Message(_) => (0.0, 0.0),
         Kind::List(list) => (0.0, list.len as f32 * list.row_height),
+        // As wide as its child, and no taller than it is let be.
+        Kind::Scroll(_) => (
+            el.children
+                .iter()
+                .map(|child| natural(child, inner_max, measure).0)
+                .fold(0.0, f32::max),
+            0.0,
+        ),
         _ => measure.measure(el, inner_max),
     };
     let w = fixed_w.unwrap_or(w + pad.horizontal());
@@ -114,6 +122,24 @@ fn place<M>(el: &El<M>, rect: Rect, measure: &mut impl Measure<M>, out: &mut Vec
                     .unwrap_or((list.first + at) as f32 * list.row_height);
                 let y = inner.y + down - list.scroll;
                 place(child, Rect::new(inner.x, y, width, list.row_height), measure, out);
+            }
+        }
+        Kind::Scroll(scroll) => {
+            // Its child as tall as it is, and no less than the window; up as
+            // far as it is scrolled, clear of the bar's lane.
+            let width = if scroll.bar {
+                (inner.w - super::BAR_LANE).max(0.0)
+            } else {
+                inner.w
+            };
+            for child in &el.children {
+                let (_, h) = natural(child, Some(width), measure);
+                place(
+                    child,
+                    Rect::new(inner.x, inner.y - scroll.scroll, width, h.max(inner.h)),
+                    measure,
+                    out,
+                );
             }
         }
         Kind::Stack | Kind::Tooltip { .. } => {

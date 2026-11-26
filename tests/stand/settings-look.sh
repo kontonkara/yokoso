@@ -98,6 +98,27 @@ sleep 0.4
 [ "$(dump changed)" = 0 ] || fail "$(dump changed) changed after reset all"
 grep -q '=' "$conf/overrides.toml" && fail "reset all left $(cat "$conf/overrides.toml")"
 
+# Short, the page scrolls: by the wheel, and to what Tab goes to.
+"$binary" settings look
+niri msg action set-window-height --id "$id" 360
+sleep 0.5
+[ "$(dump 'scroll[1] > 0')" = true ] || fail "a short window does not scroll: $(dump scroll)"
+# shellcheck disable=SC2046 # the words are x and y
+move $(at look.theme)
+wlrctl pointer scroll 240 0
+sleep 0.6
+[ "$(dump 'scroll[0] > 0')" = true ] || fail "the wheel did not scroll the page: $(dump scroll)"
+shot short
+wlrctl pointer scroll -2400 0
+sleep 0.6
+[ "$(dump 'scroll[0] == 0')" = true ] || fail "back up, the page is at $(dump scroll)"
+for _ in $(seq 16); do wtype -k Tab; done
+shot tabbed
+sleep 0.6
+[ "$(dump 'scroll[0] > 0')" = true ] || fail "Tab down the page did not scroll it: $(dump scroll)"
+niri msg action set-window-height --id "$id" 820
+sleep 0.4
+
 # At rest: no frames.
 sleep 1
 frames=$("$binary" msg --settings stats | jq .frames)

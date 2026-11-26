@@ -320,10 +320,16 @@ impl Settings {
             sizes.pad * 2.0,
             vec![
                 nav,
-                El::column(sizes.gap, content)
-                    .align(Align::Start)
-                    .width(Size::Fill(1.0))
-                    .key("page"),
+                El::scroll(
+                    El::column(sizes.gap, content)
+                        .align(Align::Start)
+                        .padding(Edges {
+                            right: sizes.gap,
+                            ..Edges::all(0.0)
+                        })
+                        .key("page"),
+                )
+                .key("scroll"),
             ],
         )
         .align(Align::Start)
@@ -726,6 +732,7 @@ impl crate::ipc::Answer for Settings {
                 "size": self.kept.size,
                 "dark": self.theme.palette.dark,
                 "narrow": self.narrow,
+                "scroll": self.tree.state_of("scroll").map(|state| [state.scroll.value, state.max_scroll]),
                 "error": self.store.error,
                 "problem": self.problem,
                 "changed": self.store.count(),

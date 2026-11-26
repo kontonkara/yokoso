@@ -19,6 +19,7 @@ pub fn role<M>(kind: &Kind<M>) -> Role {
         Kind::Tile(_) => Role::Tile,
         Kind::Tooltip { .. } => Role::Tooltip,
         Kind::List(_) => Role::List,
+        Kind::Scroll(_) => Role::Scroll,
         Kind::Field(_) => Role::TextField,
         Kind::Menu(_) => Role::Menu,
         _ => Role::Group,
@@ -32,7 +33,7 @@ pub fn interactive<M>(kind: &Kind<M>) -> bool {
         Kind::Button { on_press: Some(_), .. } | Kind::Toggle { on_toggle: Some(_), .. }
     ) || matches!(kind, Kind::Slider(slider) if slider.on_change.is_some())
         || matches!(kind, Kind::Tile(tile) if tile.on_press.is_some())
-        || matches!(kind, Kind::Tooltip { .. } | Kind::List(_))
+        || matches!(kind, Kind::Tooltip { .. } | Kind::List(_) | Kind::Scroll(_))
         || matches!(kind, Kind::Field(field) if field.on_change.is_some())
         || matches!(kind, Kind::Menu(menu) if menu.on_pick.is_some())
         || matches!(kind, Kind::Press(press) if press.on_press.is_some() || press.on_middle.is_some() || press.on_secondary.is_some() || press.on_scroll.is_some())
@@ -41,7 +42,7 @@ pub fn interactive<M>(kind: &Kind<M>) -> bool {
 /// Whether the keyboard reaches it: what takes the pointer but a tooltip,
 /// which only listens for it resting.
 pub fn focusable<M>(kind: &Kind<M>) -> bool {
-    interactive(kind) && !matches!(kind, Kind::Tooltip { .. })
+    interactive(kind) && !matches!(kind, Kind::Tooltip { .. } | Kind::Scroll(_))
 }
 
 /// Whether it waits on something, pulsing meanwhile.
@@ -367,6 +368,7 @@ pub fn paint<M>(
         Kind::Tile(tile) => paint_tile(tile, rect, state, paragraphs, focused, frame, theme),
         Kind::Press(press) => paint_press(press, rect, state, focused, frame, theme),
         Kind::List(list) => paint_list(list, rect, state, paragraph, focused, frame, theme),
+        Kind::Scroll(scroll) if scroll.bar => paint_bar(rect, scroll.scroll, state, frame, theme),
         Kind::Field(field) => super::field::paint(field, rect, state, paragraphs, focused, state.caps, frame, theme),
         Kind::Menu(menu) => super::menu::paint(menu, rect, state, paragraphs, focused, frame, theme),
         _ => {}
@@ -649,11 +651,7 @@ fn paint_list<M>(
     // faint at rest, plainer on a list pointed at or scrolled, plainest and
     // wider held or with the pointer in its lane.
     if list.bar {
-        let thumb = super::thumb(rect, list.scroll, state.max_scroll);
-        let width = thumb.w * (1.0 + state.bar_wide.value.clamp(0.0, 1.0));
-        let thumb = Rect::new(thumb.x + (thumb.w - width) / 2.0, thumb.y, width, thumb.h);
-        let shown = state.bar_shown.value.clamp(0.0, 1.0);
-        frame.fill(thumb, width / 2.0, colors.on_surface_variant.alpha(shown));
+        paint_bar(rect, list.scroll, state, frame, theme);
     }
     if let Some(paragraph) = paragraph {
         let x = rect.x + (rect.w - paragraph.width()) / 2.0;
@@ -717,6 +715,15 @@ fn paint_press<M>(
     if focused {
         ring(frame, rect, radius, state, theme);
     }
+}
+
+/// A list's or a scroll's thumb in `rect`, scrolled `scroll`.
+fn paint_bar(rect: Rect, scroll: f32, state: &State, frame: &mut Frame, theme: &Theme) {
+    let thumb = super::thumb(rect, scroll, state.max_scroll);
+    let width = thumb.w * (1.0 + state.bar_wide.value.clamp(0.0, 1.0));
+    let thumb = Rect::new(thumb.x + (thumb.w - width) / 2.0, thumb.y, width, thumb.h);
+    let shown = state.bar_shown.value.clamp(0.0, 1.0);
+    frame.fill(thumb, width / 2.0, theme.colors.on_surface_variant.alpha(shown));
 }
 
 /// Text mid-roll: each changed character goes up and out as its new one

@@ -49,6 +49,8 @@ pub enum Role {
     Toggle,
     Slider,
     List,
+    /// A window onto more than fits, scrolled.
+    Scroll,
     ListItem,
     TextField,
     Card,
@@ -368,6 +370,15 @@ impl<M: Clone> Tree<M> {
 
     /// The rect of the element keyed `key`, after layout.
     pub fn rect_of(&self, key: impl std::hash::Hash) -> Option<Rect> {
+        self.node_of(key).map(|node| node.rect)
+    }
+
+    /// The state of the element keyed `key`.
+    pub fn state_of(&self, key: impl std::hash::Hash) -> Option<&State> {
+        self.node_of(key).and_then(|node| self.states.get(&node.id))
+    }
+
+    fn node_of(&self, key: impl std::hash::Hash) -> Option<&Node> {
         use std::hash::Hasher;
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         key.hash(&mut hasher);
@@ -376,7 +387,7 @@ impl<M: Clone> Tree<M> {
         let mut all = Vec::new();
         walk(el, ROOT, None, &mut all);
         let at = all.iter().position(|(el, _, _)| el.key == wanted)?;
-        self.nodes.get(at).map(|node| node.rect)
+        self.nodes.get(at)
     }
 
     /// Whether layout has to run for `view`.
@@ -567,15 +578,31 @@ impl<M: Clone> Tree<M> {
         let mut entering: Vec<Option<f32>> = Vec::with_capacity(staggers.len());
         // Rows already gone, and all inside them: seen, not touched.
         let mut inert: Vec<bool> = Vec::with_capacity(staggers.len());
-        for ((el, id, parent), rect) in all.into_iter().zip(rects) {
+        // How far each scroll goes: its child's height past its own window.
+        let reach: Vec<Option<f32>> = all
+            .iter()
+            .enumerate()
+            .map(|(at, (el, _, _))| match &el.kind {
+                Kind::Scroll(_) if !el.children.is_empty() => {
+                    let window = rects[at].h - el.padding.vertical();
+                    Some((rects.get(at + 1).map_or(0.0, |child| child.h) - window).max(0.0))
+                }
+                Kind::Scroll(_) => Some(0.0),
+                _ => None,
+            })
+            .collect();
+        for (((el, id, parent), rect), reach) in all.into_iter().zip(rects).zip(reach) {
             let fresh = !self.states.contains_key(&id);
             let clip = parent.and_then(|parent| clips[parent]);
             clips.push(match &el.kind {
-                Kind::List(_) => Some(clip.map_or(rect, |clip| clip.intersect(&rect))),
+                Kind::List(_) | Kind::Scroll(_) => Some(clip.map_or(rect, |clip| clip.intersect(&rect))),
                 _ => clip,
             });
             seen.insert(id);
             let state = self.states.entry(id).or_default();
+            if let Some(reach) = reach {
+                state.max_scroll = reach;
+            }
             let gone = state.ghost || parent.is_some_and(|parent| inert[parent]);
             inert.push(gone);
             if el.glide {
@@ -976,11 +1003,15 @@ impl<M: Clone> Tree<M> {
         };
         let id = self.nodes[order[next]].id;
         self.move_focus(Some(id));
+        self.reveal(id);
     }
 
     /// Whether any list is in the description.
     fn has_lists(&self) -> bool {
-        self.nodes.iter().any(|node| node.role == Role::List) || self.nodes.is_empty()
+        self.nodes
+            .iter()
+            .any(|node| matches!(node.role, Role::List | Role::Scroll))
+            || self.nodes.is_empty()
     }
 
     /// The element `id`, and its rect.

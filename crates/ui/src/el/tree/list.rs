@@ -15,6 +15,10 @@ use crate::{
 
 /// A notch of the wheel scrolls this many rows.
 const ROWS_A_NOTCH: f32 = 3.0;
+/// Room kept around what the keyboard goes to in a scroll, logical pixels.
+const REVEAL_ROOM: f32 = 24.0;
+/// How far a notch of the wheel scrolls a scroll, logical pixels.
+const SCROLL_A_NOTCH: f32 = 96.0;
 /// A fling slows by this much a second, as `e^-k`.
 const FLING_DECAY: f32 = 3.0;
 /// Below this speed, pixels a second, a fling stops.
@@ -36,6 +40,17 @@ pub(super) struct Expand<'a, M> {
 /// it is scrolled, in the rect it had last time; a keyed list's rows on
 /// their way where they show now, and those gone that still fade.
 pub(super) fn expand<M>(el: &mut El<M>, id: Id, cx: &mut Expand<'_, M>) {
+    if let Kind::Scroll(scroll) = &mut el.kind {
+        // Where it is, within how far it goes as last laid out.
+        let state = cx.states.entry(id).or_default();
+        let max = state.max_scroll;
+        if state.scroll.value != state.scroll.value.clamp(0.0, max) && state.grab.is_none() {
+            state.scroll.snap(state.scroll.value.clamp(0.0, max));
+            state.fling = 0.0;
+        }
+        scroll.scroll = state.scroll.value.clamp(0.0, max);
+        scroll.bar = max > 0.0;
+    }
     if let Kind::List(list) = &mut el.kind {
         // The rows it had: as the description before had them, when it is
         // new; else as they were built last time.
@@ -264,6 +279,55 @@ impl<M: Clone> Tree<M> {
         self.spare.clear();
     }
 
+    /// The element `id` brought into view in each scroll it is in, with room
+    /// around it: the keyboard went to it.
+    pub(super) fn reveal(&mut self, id: Id) {
+        let Some(mut at) = self.nodes.iter().position(|node| node.id == id) else {
+            return;
+        };
+        let mut rect = self.nodes[at].rect;
+        while let Some(parent) = self.nodes[at].parent {
+            at = parent;
+            let node = &self.nodes[at];
+            if node.role != super::Role::Scroll {
+                continue;
+            }
+            let window = node.rect;
+            let Some(state) = self.states.get_mut(&node.id) else {
+                continue;
+            };
+            let room = REVEAL_ROOM.min((window.h - rect.h).max(0.0) / 2.0);
+            let by = if rect.y < window.y + room {
+                rect.y - window.y - room
+            } else if rect.bottom() > window.bottom() - room {
+                (rect.bottom() - window.bottom() + room).min(rect.y - window.y - room)
+            } else {
+                0.0
+            };
+            if by != 0.0 {
+                let to = (state.scroll.value + by).clamp(0.0, state.max_scroll);
+                state.fling = 0.0;
+                state.flinging = false;
+                state.bar_at = crate::app::monotonic();
+                state.scroll.to(to);
+                self.stale = true;
+                // Seen from scrolls further out, it is where this one shows it.
+                rect.y -= to - state.scroll.value;
+            }
+        }
+    }
+
+    /// The list or the scroll `id`: the rect it is in, how far it is scrolled,
+    /// whether it has a bar, and how far a notch of the wheel takes it.
+    pub(super) fn scroller(&self, id: Id) -> Option<(Rect, f32, bool, f32)> {
+        let (el, rect) = self.element(id)?;
+        match &el.kind {
+            Kind::List(list) => Some((rect, list.scroll, list.bar, ROWS_A_NOTCH * list.row_height)),
+            Kind::Scroll(scroll) => Some((rect, scroll.scroll, scroll.bar, SCROLL_A_NOTCH)),
+            _ => None,
+        }
+    }
+
     /// The list `id`, and the rect it is in.
     pub(super) fn list(&self, id: Id) -> Option<(&ListEl<M>, Rect)> {
         let (el, rect) = self.element(id)?;
@@ -294,7 +358,7 @@ impl<M: Clone> Tree<M> {
         let mut at = self.nodes.iter().position(|node| Some(node.id) == self.hovered)?;
         loop {
             let id = self.nodes[at].id;
-            if self.list(id).is_some() {
+            if self.scroller(id).is_some() {
                 return Some(id);
             }
             at = self.nodes[at].parent?;
@@ -305,13 +369,12 @@ impl<M: Clone> Tree<M> {
     /// thumb taken where it is pressed; or brought there by its middle, the
     /// list gliding to it. True when it was in the lane.
     pub(super) fn bar_press(&mut self, id: Id, x: f32, y: f32) -> bool {
-        let Some((list, rect)) = self.list(id) else {
+        let Some((rect, scroll, bar, _)) = self.scroller(id) else {
             return false;
         };
-        if !list.bar || x < rect.right() - BAR_LANE {
+        if !bar || x < rect.right() - BAR_LANE {
             return false;
         }
-        let scroll = list.scroll;
         let Some(state) = self.states.get_mut(&id) else {
             return false;
         };
@@ -331,10 +394,9 @@ impl<M: Clone> Tree<M> {
     /// The pointer at `y` while the list `id`'s thumb is held: the list
     /// scrolled for the thumb to be there. True when it is held.
     pub(super) fn bar_drag(&mut self, id: Id, y: f32) -> bool {
-        let Some((list, rect)) = self.list(id) else {
+        let Some((rect, scroll, _, _)) = self.scroller(id) else {
             return false;
         };
-        let scroll = list.scroll;
         let Some(state) = self.states.get_mut(&id) else {
             return false;
         };
@@ -362,7 +424,7 @@ impl<M: Clone> Tree<M> {
 
     /// Scrolling over the list `id`. True when it moved.
     pub(super) fn list_scroll(&mut self, id: Id, scroll: &Scroll) -> bool {
-        let Some(row_height) = self.list(id).map(|(list, _)| list.row_height) else {
+        let Some((_, _, _, notch)) = self.scroller(id) else {
             return false;
         };
         let Some(state) = self.states.get_mut(&id) else {
@@ -373,7 +435,7 @@ impl<M: Clone> Tree<M> {
         let before = state.scroll.value;
         match scroll.source {
             ScrollSource::Wheel | ScrollSource::WheelTilt => {
-                let target = (state.scroll.target + scroll.steps_y * ROWS_A_NOTCH * row_height).clamp(0.0, max);
+                let target = (state.scroll.target + scroll.steps_y * notch).clamp(0.0, max);
                 state.fling = 0.0;
                 state.scroll.to(target);
                 return target != before;
@@ -501,7 +563,11 @@ impl<M: Clone> Tree<M> {
     pub(super) fn bar_aim(&mut self, now: f64) -> bool {
         let mut moving = false;
         let mut soonest: Option<f64> = None;
-        for node in self.nodes.iter().filter(|node| node.role == super::Role::List) {
+        for node in self
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.role, super::Role::List | super::Role::Scroll))
+        {
             let Some(state) = self.states.get_mut(&node.id) else {
                 continue;
             };
@@ -587,6 +653,79 @@ mod tests {
         assert_eq!(tree.nodes().len(), 2 + 11);
     }
 
+    /// A scroll 200 high over a column of ten buttons 50 high: 500 in all; in
+    /// a column, as the root takes all the room there is.
+    fn scrolled() -> Tree<Msg> {
+        let mut tree = Tree::default();
+        let buttons = (0..10)
+            .map(|at| {
+                El::button(format!("b{at}"), crate::el::ButtonStyle::Text, Some(Msg::Select(at)))
+                    .height(Size::Fixed(50.0))
+            })
+            .collect();
+        tree.set(El::column(
+            0.0,
+            vec![El::scroll(El::column(0.0, buttons)).height(Size::Fixed(200.0))],
+        ));
+        lay(&mut tree);
+        lay(&mut tree);
+        tree
+    }
+
+    fn settle(tree: &mut Tree<Msg>) {
+        for _ in 0..480 {
+            tree.update(1.0 / 240.0, 0.0, &Theme::default());
+        }
+        lay(tree);
+    }
+
+    #[test]
+    fn a_scroll_goes_as_far_as_its_child_is_taller_and_the_wheel_moves_it() {
+        let mut tree = scrolled();
+        let scroll = tree.nodes()[1].id;
+        assert_eq!(tree.state(scroll).unwrap().max_scroll, 300.0);
+        tree.input(&Input::PointerMove { x: 10.0, y: 10.0 });
+        let wheel = Scroll {
+            steps_y: 10.0,
+            ..Default::default()
+        };
+        assert!(tree.input(&Input::Scroll(wheel)).redraw);
+        settle(&mut tree);
+        assert_eq!(
+            tree.state(scroll).unwrap().scroll.value,
+            300.0,
+            "no further than its end"
+        );
+        assert_eq!(tree.nodes()[12].rect.bottom(), 200.0, "the last button at the bottom");
+        // Its child keeps clear of the bar's lane.
+        assert_eq!(tree.nodes()[2].rect.w, 300.0 - BAR_LANE);
+    }
+
+    #[test]
+    fn the_keyboard_brings_what_it_goes_to_into_view() {
+        let mut tree = scrolled();
+        for _ in 0..5 {
+            tree.input(&key(Keysym::Tab));
+        }
+        settle(&mut tree);
+        let fifth = tree.nodes()[7].rect;
+        assert!(fifth.y >= 0.0 && fifth.bottom() <= 200.0, "{fifth:?}");
+        // Back to the first: up again.
+        for _ in 0..4 {
+            tree.input(&Input::Key(crate::input::Key {
+                keysym: Keysym::ISO_Left_Tab,
+                code: 0,
+                text: None,
+                state: KeyState::Pressed,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            }));
+        }
+        settle(&mut tree);
+        assert_eq!(tree.nodes()[3].rect.y, 0.0);
+    }
     #[test]
     fn the_wheel_scrolls_and_the_rows_follow() {
         let mut tree = tree(None);
