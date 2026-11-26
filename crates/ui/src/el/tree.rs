@@ -118,6 +118,10 @@ pub struct State {
     /// touched, its last click (when and where) and Caps Lock.
     pub editing: bool,
     pub edit: super::edit::Edit,
+    /// A field's text as edited since its last description: keys come
+    /// faster than the shell describes it anew, and each goes on from the
+    /// last.
+    pub typed: Option<String>,
     pub scroll_x: f32,
     pub caret_on: bool,
     pub activity: f64,
@@ -169,6 +173,7 @@ impl Default for State {
             fade: 1.0,
             ghost: false,
             editing: false,
+            typed: None,
             edit: super::edit::Edit::default(),
             scroll_x: 0.0,
             caret_on: true,
@@ -350,6 +355,9 @@ impl<M: Clone> Tree<M> {
         self.el = Some(el);
         self.stale = true;
         self.described = true;
+        for state in self.states.values_mut() {
+            state.typed = None;
+        }
     }
 
     pub fn nodes(&self) -> &[Node] {

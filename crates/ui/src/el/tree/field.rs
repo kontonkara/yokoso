@@ -85,15 +85,27 @@ impl<M: Clone> Tree<M> {
         self.stale = true;
     }
 
+    /// The field `id`'s text: as typed, while its description is behind.
+    fn field_text(&self, id: Id) -> Option<String> {
+        let (field, _) = self.field(id)?;
+        Some(
+            self.states
+                .get(&id)
+                .and_then(|state| state.typed.clone())
+                .unwrap_or_else(|| field.text.clone()),
+        )
+    }
+
     /// `edit` applied to a copy of the field's text: the new text sent, if
     /// it changed, and the cursor kept.
     fn change(&mut self, id: Id, apply: impl FnOnce(&mut Edit, &mut String)) -> Option<M> {
-        let (field, _) = self.field(id)?;
-        let mut text = field.text.clone();
+        let mut text = self.field_text(id)?;
         let before = text.clone();
-        let change = field.on_change.clone()?;
+        let change = self.field(id)?.0.on_change.clone()?;
         let state = self.states.get_mut(&id)?;
+        state.edit.fit(&text);
         apply(&mut state.edit, &mut text);
+        state.typed = Some(text.clone());
         self.touch(id);
         (text != before).then(|| change(text))
     }
@@ -105,7 +117,8 @@ impl<M: Clone> Tree<M> {
             out.passed = true;
             return out;
         };
-        let (text, password, submit) = (field.text.clone(), field.password, field.on_submit.clone());
+        let (password, submit) = (field.password, field.on_submit.clone());
+        let text = self.field_text(id).unwrap_or_default();
         let (ctrl, shift) = (key.mods.ctrl, key.mods.shift);
         if let Some(state) = self.states.get_mut(&id) {
             state.caps = key.mods.caps_lock;
@@ -311,6 +324,21 @@ mod tests {
             ctrl: true,
             ..Mods::default()
         }
+    }
+
+    #[test]
+    fn keys_faster_than_the_shell_describes_the_field_go_on_from_the_last() {
+        let mut tree = tree("", false);
+        let mut sent = Vec::new();
+        for (keysym, text) in [(Keysym::_2, "2"), (Keysym::_5, "5"), (Keysym::colon, ":")] {
+            sent.extend(tree.input(&press(keysym, Some(text), Mods::default())).messages);
+        }
+        assert_eq!(sent.last(), Some(&Msg::Text("25:".into())), "{sent:?}");
+        // Described anew, with what the shell made of it: that is the text.
+        tree.set(El::column(0.0, vec![El::field("25", "", Some(Msg::Text))]));
+        tree.layout_with(Rect::new(0.0, 0.0, 300.0, 100.0), &mut |_: &El<Msg>, _| (0.0, 48.0));
+        let next = tree.input(&press(Keysym::_0, Some("0"), Mods::default()));
+        assert_eq!(next.messages, vec![Msg::Text("250".into())]);
     }
 
     #[test]
