@@ -25,6 +25,7 @@ run time from `libglvnd` or Mesa.
 yokoso shell            # the bar, on the main screen
 yokoso shell --window   # in a plain window, to try it without the session
 yokoso probe            # the test card of stage 0, on every output (--window too)
+yokoso settings [page]  # the settings window: bar, notifications, osd, look, about
 yokoso msg ping         # talk to the running shell
 yokoso validate         # check the config
 ```
@@ -105,6 +106,10 @@ overlay = false   # frame times over every surface
 ```
 
 `yokoso msg bar show`, `hide` or `toggle` puts the bar away and back.
+
+`yokoso settings` opens the settings window, or turns the one open to the
+page asked for and raises it; it changes the shell through `overrides.toml`
+only. Its last page and size are kept in `$XDG_STATE_HOME/yokoso`.
 
 `yokoso msg` talks to the running shell: `ping`, `stats`, `dump`, `reload`,
 `overlay [on|off]`, `move [seconds]`.

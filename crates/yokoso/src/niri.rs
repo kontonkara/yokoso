@@ -312,6 +312,34 @@ pub fn act(action: Value) {
     });
 }
 
+/// Brings this process's window with `app_id` to the front, on a thread of
+/// its own: niri knows it by its pid.
+pub fn focus_own(app_id: &'static str) {
+    let pid = std::process::id();
+    let _ = std::thread::Builder::new().name("niri-focus".into()).spawn(move || {
+        let Some(path) = socket() else { return };
+        let reply = UnixStream::connect(&path).and_then(|mut stream| {
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            writeln!(stream, "\"Windows\"")?;
+            let mut reply = String::new();
+            BufReader::new(stream).read_line(&mut reply)?;
+            Ok(reply)
+        });
+        let Ok(reply) = reply else { return };
+        let id = serde_json::from_str::<Value>(&reply).ok().and_then(|reply| {
+            reply["Ok"]["Windows"].as_array()?.iter().find_map(|window| {
+                (window["pid"].as_u64() == Some(u64::from(pid)) && window["app_id"] == app_id)
+                    .then(|| window["id"].as_u64())
+                    .flatten()
+            })
+        });
+        match id {
+            Some(id) => act(serde_json::json!({ "FocusWindow": { "id": id } })),
+            None => tracing::warn!("niri does not know our window"),
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

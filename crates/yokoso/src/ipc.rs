@@ -19,18 +19,19 @@ pub trait Answer: Shell {
     fn answer(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String>;
 }
 
-/// The socket of the shell on this Wayland display.
-pub fn path() -> Result<PathBuf, String> {
+/// The socket named `name` on this Wayland display: the shell's, "yokoso",
+/// or the settings window's.
+pub fn path(name: &str) -> Result<PathBuf, String> {
     let run = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
     let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-0".into());
     let display = display.rsplit('/').next().unwrap_or(&display).to_owned();
-    Ok(PathBuf::from(run).join(format!("yokoso-{display}.sock")))
+    Ok(PathBuf::from(run).join(format!("{name}-{display}.sock")))
 }
 
 /// Opens the socket and answers it on the loop. A socket left by a shell
 /// that is gone is taken over; one with a shell behind it is not.
-pub fn listen<S: Answer>(ui: &Ui<S>) -> Result<PathBuf, String> {
-    let path = path()?;
+pub fn listen<S: Answer>(ui: &Ui<S>, name: &str) -> Result<PathBuf, String> {
+    let path = path(name)?;
     if UnixStream::connect(&path).is_ok() {
         return Err(format!("another yokoso answers on {}", path.display()));
     }
@@ -97,25 +98,36 @@ fn take<S: Answer>(handle: &yokoso_ui::calloop::LoopHandle<'static, App<S>>, str
     Ok(())
 }
 
-/// The client: sends `words`, prints the answer. Exit code 1 for an error.
-pub fn send(words: &[String]) -> Result<(), String> {
-    let path = path()?;
-    let mut stream = UnixStream::connect(&path).map_err(|error| format!("no yokoso on {}: {error}", path.display()))?;
+/// Sends `words` to the socket `name` and gives back its answer. Err(None)
+/// when nothing answers there.
+pub fn ask(name: &str, words: &[String]) -> Result<Value, Option<String>> {
+    let path = path(name).map_err(Some)?;
+    let mut stream = UnixStream::connect(&path).map_err(|_| None)?;
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(|error| error.to_string())?;
-    writeln!(stream, "{}", json!(words)).map_err(|error| error.to_string())?;
+        .map_err(|error| Some(error.to_string()))?;
+    writeln!(stream, "{}", json!(words)).map_err(|error| Some(error.to_string()))?;
     let mut line = String::new();
     BufReader::new(stream)
         .read_line(&mut line)
-        .map_err(|error| format!("no answer: {error}"))?;
-    let reply: Value = serde_json::from_str(&line).map_err(|error| format!("a garbled answer: {error}"))?;
+        .map_err(|error| Some(format!("no answer: {error}")))?;
+    let reply: Value = serde_json::from_str(&line).map_err(|error| Some(format!("a garbled answer: {error}")))?;
     match (reply.get("ok"), reply.get("error")) {
-        (Some(Value::String(text)), _) => println!("{text}"),
-        (Some(Value::Null), _) => {}
-        (Some(value), _) => println!("{}", serde_json::to_string_pretty(value).unwrap_or_default()),
-        (_, Some(error)) => return Err(error.as_str().unwrap_or("error").to_owned()),
-        _ => return Err("a garbled answer".into()),
+        (Some(value), _) => Ok(value.clone()),
+        (_, Some(error)) => Err(Some(error.as_str().unwrap_or("error").to_owned())),
+        _ => Err(Some("a garbled answer".into())),
+    }
+}
+
+/// The client: sends `words` to the socket `name`, prints the answer. Exit
+/// code 1 for an error.
+pub fn send(name: &str, words: &[String]) -> Result<(), String> {
+    match ask(name, words) {
+        Ok(Value::String(text)) => println!("{text}"),
+        Ok(Value::Null) => {}
+        Ok(value) => println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default()),
+        Err(Some(error)) => return Err(error),
+        Err(None) => return Err(format!("no {name} on {}", path(name)?.display())),
     }
     Ok(())
 }

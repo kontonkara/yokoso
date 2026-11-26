@@ -15,6 +15,7 @@ mod panel;
 mod probe;
 mod pw;
 mod rfkill;
+mod settings;
 mod sni;
 mod upower;
 
@@ -23,8 +24,9 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso probe [--window]         (a test card on every output, or in a window)
        yokoso demo [--layer]           (every element, in a window or as a layer)
+       yokoso settings [page]          (the settings window: bar, notifications, osd, look, about)
        yokoso validate [file]          (the config and its overrides, or one file)
-       yokoso msg <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
+       yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
     // First, before any thread: it changes the environment.
@@ -42,7 +44,11 @@ fn main() -> ExitCode {
         None | Some("shell") => shell(args.iter().any(|arg| arg == "--window")),
         Some("probe") => probe(args.iter().any(|arg| arg == "--window")),
         Some("demo") => demo(args.iter().any(|arg| arg == "--layer")),
-        Some("msg") if args.len() > 1 => ipc::send(&args[1..]),
+        Some("msg") if args.get(1).is_some_and(|arg| arg == "--settings") && args.len() > 2 => {
+            ipc::send(settings::SOCKET, &args[2..])
+        }
+        Some("msg") if args.len() > 1 => ipc::send("yokoso", &args[1..]),
+        Some("settings") => settings(args.get(1)),
         Some("validate") => validate(args.get(1)),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
@@ -66,7 +72,7 @@ fn main() -> ExitCode {
 fn demo(layer: bool) -> Result<(), String> {
     let mut socket = None;
     let done = yokoso_ui::app::run(demo::Demo::new(layer), |app| {
-        socket = Some(ipc::listen(&app.ui)?);
+        socket = Some(ipc::listen(&app.ui, "yokoso")?);
         Ok(())
     });
     if let Some(path) = socket {
@@ -104,7 +110,7 @@ fn shell(window: bool) -> Result<(), String> {
     });
     let mut socket = None;
     let done = yokoso_ui::app::run(bar::Bar::new(window, config), |app| {
-        socket = Some(ipc::listen(&app.ui)?);
+        socket = Some(ipc::listen(&app.ui, "yokoso")?);
         bar::Bar::start(&mut app.ui, &mut app.shell);
         let sender = app.ui.sender();
         config::watch(dir, move |loaded| {
@@ -127,10 +133,42 @@ fn probe(window: bool) -> Result<(), String> {
     });
     let mut socket = None;
     let done = yokoso_ui::app::run(probe::Probe::new(window, config), |app| {
-        socket = Some(ipc::listen(&app.ui)?);
+        socket = Some(ipc::listen(&app.ui, "yokoso")?);
         let sender = app.ui.sender();
         config::watch(dir, move |loaded| {
             let _ = sender.send(probe::Message::Config(loaded));
+        })?;
+        Ok(())
+    });
+    if let Some(path) = socket {
+        let _ = std::fs::remove_file(path);
+    }
+    done
+}
+
+/// The settings window, at `page`; one already open turns to it and is
+/// raised instead.
+fn settings(page: Option<&String>) -> Result<(), String> {
+    let page = page
+        .map(|word| {
+            settings::Page::named(word).ok_or_else(|| format!("no page {word}: bar, notifications, osd, look or about"))
+        })
+        .transpose()?;
+    let show: Vec<String> = std::iter::once("show".to_owned())
+        .chain(page.map(|page| page.word().to_owned()))
+        .collect();
+    match ipc::ask(settings::SOCKET, &show) {
+        Ok(_) => return Ok(()),
+        Err(Some(error)) => return Err(error),
+        Err(None) => {}
+    }
+    let dir = config::dir();
+    let mut socket = None;
+    let done = yokoso_ui::app::run(settings::Settings::new(config::load(&dir), page), |app| {
+        socket = Some(ipc::listen(&app.ui, settings::SOCKET)?);
+        let sender = app.ui.sender();
+        config::watch(dir, move |loaded| {
+            let _ = sender.send(Box::new(loaded));
         })?;
         Ok(())
     });
