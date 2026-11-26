@@ -62,10 +62,18 @@ sleep 0.5
 read -r kx ky kw kh <<EOT
 $("$binary" msg dump | jq -r '.clock | map(floor) | "\(16 + .[0]) \(16 + .[1]) \(.[2] * 0.6 | floor) \(.[3])"')
 EOT
-sleep "$(awk "BEGIN { print 1.7 - $(date +%N) / 1e9 }")"
-shot clock-rest
-"$binary" msg panel >/dev/null
-sleep 0.08
-shot clock-moving
+# A minute turning between the two is a change of its own: then the two are
+# taken again, the panel closed first.
+for _ in 1 2 3; do
+	sleep "$(awk "BEGIN { print 1.7 - $(date +%N) / 1e9 }")"
+	minute=$(date -u +%H%M)
+	shot clock-rest
+	"$binary" msg panel >/dev/null
+	sleep 0.08
+	shot clock-moving
+	[ "$(date -u +%H%M)" = "$minute" ] && break
+	"$binary" msg panel >/dev/null
+	sleep 1
+done
 moved=$(magick compare -metric AE "$out/clock-rest.png" "$out/clock-moving.png" -crop "${kw}x${kh}+$kx+$ky" null: 2>&1 | cut -d' ' -f1)
 [ "$moved" = 0 ] || fail "the clock shifts as the panel moves ($moved pixels)"
