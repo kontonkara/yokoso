@@ -1944,6 +1944,47 @@ impl crate::ipc::Answer for Bar {
                 ui.refresh_surfaces();
                 Ok(json!(!self.hidden))
             }
+            // A pill to see how it looks, as the settings window asks: the
+            // first kind the config does not hide, as things are now.
+            Some("osd") if words.get(1).map(String::as_str) == Some("try") => {
+                let out = |sound: &pw::Sound| match sound {
+                    pw::Sound::Out(out) => Some(out.clone()),
+                    _ => None,
+                };
+                let (sound, mic) = (out(&self.sound), out(&self.mic));
+                let layouts = &self.niri.layouts;
+                let kinds = [
+                    osd::Shows::Volume {
+                        level: sound.as_ref().map_or(0.5, |out| out.volume),
+                        muted: sound.as_ref().is_some_and(|out| out.muted),
+                    },
+                    osd::Shows::Mic {
+                        level: mic.as_ref().map_or(0.5, |out| out.volume),
+                        muted: mic.as_ref().is_some_and(|out| out.muted),
+                    },
+                    osd::Shows::Output {
+                        name: sound.map_or_else(|| "Speakers".into(), |out| out.description),
+                    },
+                    osd::Shows::Brightness {
+                        level: self.brightness.unwrap_or(0.5),
+                    },
+                    osd::Shows::Layout {
+                        name: layouts
+                            .names
+                            .get(layouts.current_idx)
+                            .cloned()
+                            .unwrap_or_else(|| "English".into()),
+                    },
+                ];
+                let hidden = &self.config.osd.hidden;
+                let shows = kinds
+                    .into_iter()
+                    .find(|shows| !hidden.iter().any(|hidden| hidden == shows.group()))
+                    .ok_or("every kind is hidden")?;
+                let group = shows.group();
+                self.show_osd(ui, shows);
+                Ok(json!(group))
+            }
             Some("notifications") => {
                 match words.get(1).map(String::as_str) {
                     Some("quiet") => {

@@ -144,6 +144,10 @@ pub enum Msg {
     ResetAll,
     /// The accent's field, as typed.
     Accent(String),
+    /// A kind of OSD shown, or hidden.
+    Show(&'static str, bool),
+    /// A pill from the shell, to see.
+    TryOsd,
 }
 
 const THEME: Key = &["look", "theme"];
@@ -151,6 +155,17 @@ const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
 const MODE: Key = &["motion", "mode"];
+const OSD_DURATION: Key = &["osd", "duration"];
+const OSD_HIDDEN: Key = &["osd", "hidden"];
+
+/// What the OSD can show, by the config's word and a name.
+const OSD_KINDS: [(&str, &str); 5] = [
+    ("volume", "Volume"),
+    ("mic", "Microphone"),
+    ("output", "Sound output"),
+    ("brightness", "Brightness"),
+    ("layout", "Keyboard layout"),
+];
 
 /// Accents to pick from at once, by name; any other is typed.
 const ACCENTS: [(&str, &str); 6] = [
@@ -239,6 +254,29 @@ impl Settings {
                 self.accent = None;
             }
             Msg::ResetAll => self.confirming = true,
+            Msg::Show(kind, shown) => {
+                let hidden = &self.store.config.osd.hidden;
+                let now: Vec<toml::Value> = OSD_KINDS
+                    .iter()
+                    .map(|(word, _)| *word)
+                    .filter(|word| {
+                        if *word == kind {
+                            !shown
+                        } else {
+                            hidden.iter().any(|h| h == word)
+                        }
+                    })
+                    .map(|word| toml::Value::String(word.into()))
+                    .collect();
+                self.problem = self.store.set(OSD_HIDDEN, toml::Value::Array(now)).err();
+            }
+            Msg::TryOsd => {
+                self.problem = match crate::ipc::ask("yokoso", &["osd".into(), "try".into()]) {
+                    Ok(_) => None,
+                    Err(Some(error)) => Some(format!("No pill: {error}")),
+                    Err(None) => Some("No pill: the shell is not running".into()),
+                };
+            }
             Msg::Accent(text) => {
                 let color = (text.len() == 7 && text.starts_with('#'))
                     .then(|| Color::hex(&text))
@@ -313,6 +351,7 @@ impl Settings {
         }
         match page {
             Page::Look => content.extend(self.look()),
+            Page::Osd => content.extend(self.osd()),
             Page::About => content.push(self.about()),
             _ => {}
         }
@@ -426,7 +465,7 @@ impl Settings {
             sizes.gap / 2.0,
             vec![
                 El::row(sizes.gap, row),
-                El::row(sizes.gap, vec![El::spacer().width(Size::Fixed(6.0)), control]),
+                El::row(sizes.gap, vec![El::spacer().width(Size::Fixed(6.0)), control]).width(Size::Fill(1.0)),
             ],
         )
         .align(Align::Start)
@@ -554,6 +593,56 @@ impl Settings {
         ]
     }
 
+    fn osd(&self) -> Vec<El<Msg>> {
+        let sizes = &self.theme.sizes;
+        let osd = &self.store.config.osd;
+        let kinds = OSD_KINDS
+            .iter()
+            .map(|(word, name)| {
+                let shown = !osd.hidden.iter().any(|hidden| hidden == word);
+                El::row(
+                    sizes.gap,
+                    vec![
+                        El::text(*name, Type::Body).width(Size::Fill(1.0)),
+                        El::toggle(shown, false, Some(Msg::Show(word, !shown))).key(("show", *word)),
+                    ],
+                )
+            })
+            .collect();
+        vec![
+            self.group(
+                "Pill",
+                vec![
+                    self.setting(
+                        OSD_DURATION,
+                        "Shows for",
+                        "Seconds after the last change.",
+                        El::slider(
+                            osd.duration,
+                            0.5,
+                            5.0,
+                            0.1,
+                            Some(|seconds: f32| {
+                                Msg::Set(
+                                    OSD_DURATION,
+                                    toml::Value::Float((f64::from(seconds) * 10.0).round() / 10.0),
+                                )
+                            }),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
+                    self.setting_below(
+                        OSD_HIDDEN,
+                        "Shows",
+                        "What changes it shows; the rest change quietly.",
+                        El::column(sizes.gap / 2.0, kinds).width(Size::Fill(1.0)),
+                    ),
+                ],
+            ),
+            El::button("Show a pill", ButtonStyle::Tonal, Some(Msg::TryOsd)).key("try-osd"),
+        ]
+    }
     fn about(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let line = |name: &str, value: String| {
@@ -694,13 +783,16 @@ impl Settings {
     fn rects(&self) -> serde_json::Map<String, Value> {
         let at = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
         let mut rects = serde_json::Map::new();
-        for key in [THEME, ACCENT, PRESET, SPEED, MODE] {
+        for key in [THEME, ACCENT, PRESET, SPEED, MODE, OSD_DURATION, OSD_HIDDEN] {
             let name = key.join(".");
             rects.insert(name.clone(), json!(at(self.tree.rect_of(("control", name.clone())))));
             rects.insert(format!("{name}.reset"), json!(at(self.tree.rect_of(("reset", name)))));
         }
-        for name in ["banner", "reset-all", "accent-field"] {
+        for name in ["banner", "reset-all", "accent-field", "try-osd"] {
             rects.insert(name.into(), json!(at(self.tree.rect_of(name))));
+        }
+        for (word, _) in OSD_KINDS {
+            rects.insert(format!("show.{word}"), json!(at(self.tree.rect_of(("show", word)))));
         }
         for (name, seed) in ACCENTS {
             rects.insert(name.to_lowercase(), json!(at(self.tree.rect_of(("swatch", seed)))));
@@ -740,6 +832,7 @@ impl crate::ipc::Answer for Settings {
                 "theme": word(&self.store.config.look.theme),
                 "accent": hex(self.store.config.look.accent),
                 "speed": self.store.config.motion.speed,
+                "osd": { "duration": self.store.config.osd.duration, "hidden": self.store.config.osd.hidden },
                 "rects": self.rects(),
                 "pages": Page::ALL.iter().map(|page| {
                     self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])
