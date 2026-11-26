@@ -445,6 +445,40 @@ pub fn listen(send: impl Fn(Said) -> bool + Send + Sync + Clone + 'static) -> as
     asks
 }
 
+/// Sends a notification as an app would, on a thread of its own: the
+/// settings window's test, from `app`.
+pub fn send(app: String, summary: String, body: String) {
+    let spawned = std::thread::Builder::new().name("notify-send".into()).spawn(move || {
+        let sent = zbus::block_on(async {
+            let bus = Connection::session().await?;
+            let hints: std::collections::HashMap<&str, zbus::Variant<'_>> = std::collections::HashMap::new();
+            bus.call_method(
+                Some(NAME),
+                PATH,
+                Some(NAME),
+                "Notify",
+                &(
+                    app.as_str(),
+                    0u32,
+                    "",
+                    summary.as_str(),
+                    body.as_str(),
+                    Vec::<&str>::new(),
+                    hints,
+                    -1i32,
+                ),
+            )
+            .await
+            .map(|_| ())
+        });
+        if let Err(error) = sent {
+            tracing::warn!(%error, "test notification not sent");
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "no thread for a test notification");
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

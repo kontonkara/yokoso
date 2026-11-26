@@ -148,6 +148,21 @@ pub enum Msg {
     Show(&'static str, bool),
     /// A pill from the shell, to see.
     TryOsd,
+    /// A field typed in that is written only when it is right: a time, a
+    /// command. By its key and, for a rule's, its place.
+    Typed(Key, Option<usize>, String),
+    /// A rule's app or words, as typed.
+    RuleApp(usize, String),
+    RuleText(usize, String),
+    /// A rule's action, by its place in `ACTS`.
+    RuleAct(usize, usize),
+    /// A rule up (-1) or down (1).
+    RuleMove(usize, i32),
+    RuleDelete(usize),
+    RuleAdd,
+    /// A notification as if from the app of a rule, with its words; or
+    /// from no app in particular.
+    TryNote(Option<usize>),
 }
 
 const THEME: Key = &["look", "theme"];
@@ -157,6 +172,24 @@ const SPEED: Key = &["motion", "speed"];
 const MODE: Key = &["motion", "mode"];
 const OSD_DURATION: Key = &["osd", "duration"];
 const OSD_HIDDEN: Key = &["osd", "hidden"];
+const VISIBLE: Key = &["notifications", "visible"];
+const TIMEOUT: Key = &["notifications", "timeout"];
+const TIMEOUT_LOW: Key = &["notifications", "timeout_low"];
+const TIMEOUT_CRITICAL: Key = &["notifications", "timeout_critical"];
+const FULLSCREEN: Key = &["notifications", "over_fullscreen"];
+const HISTORY: Key = &["notifications", "history"];
+const QUIET_FROM: Key = &["notifications", "quiet_from"];
+const QUIET_UNTIL: Key = &["notifications", "quiet_until"];
+const QUIET_SHARING: Key = &["notifications", "quiet_sharing"];
+const RULES: Key = &["notifications", "rules"];
+
+/// What a rule does, by the config's word and a name.
+const ACTS: [(&str, &str); 4] = [
+    ("hide", "Hide it"),
+    ("quiet", "Keep it quiet"),
+    ("through", "Show it, even quiet"),
+    ("run", "Run a command"),
+];
 
 /// What the OSD can show, by the config's word and a name.
 const OSD_KINDS: [(&str, &str); 5] = [
@@ -185,6 +218,9 @@ pub struct Settings {
     confirming: bool,
     /// The accent's field while it is typed in.
     accent: Option<String>,
+    /// Fields while they are typed in, by key, and place for a rule's:
+    /// what they hold may not be written yet.
+    typed: std::collections::HashMap<(Key, Option<usize>), String>,
     theme: Theme,
     tree: Tree<Msg>,
     /// The description is to be built anew before the next layout.
@@ -192,10 +228,19 @@ pub struct Settings {
     kept: Kept,
     /// Too narrow for the pages' names: their icons alone.
     narrow: bool,
+    /// Too narrow for controls beside their names: below them.
+    stacked: bool,
 }
 
 /// Narrower than this, logical pixels, the pages show by their icons.
 const NARROW: f32 = 640.0;
+/// Narrower than this, a setting's control goes below its name.
+const STACKED: f32 = 860.0;
+
+/// A time of day as the config takes it, "23:00", or none.
+fn time_ok(text: &str) -> bool {
+    text.is_empty() || chrono::NaiveTime::parse_from_str(text, "%H:%M").is_ok()
+}
 
 /// A word the config takes, as it writes it: "dark".
 fn word<T: Serialize>(value: &T) -> String {
@@ -224,9 +269,11 @@ impl Settings {
             problem: None,
             confirming: false,
             accent: None,
+            typed: std::collections::HashMap::new(),
             tree: Tree::default(),
             stale: true,
             narrow: kept.size.0 < NARROW as u32,
+            stacked: kept.size.0 < STACKED as u32,
             kept,
         }
     }
@@ -244,12 +291,14 @@ impl Settings {
             Msg::Set(key, value) => self.problem = self.store.set(key, value).err(),
             Msg::Reset(key) => {
                 self.problem = self.store.reset(key).err();
+                self.typed.retain(|(typed, _), _| *typed != key);
                 if key == ACCENT {
                     self.accent = None;
                 }
             }
             Msg::ResetAll if self.confirming => {
                 self.problem = self.store.reset_all().err();
+                self.typed.clear();
                 self.confirming = false;
                 self.accent = None;
             }
@@ -277,6 +326,81 @@ impl Settings {
                     Err(None) => Some("No pill: the shell is not running".into()),
                 };
             }
+            Msg::Typed(key, place, text) => {
+                match place {
+                    // A rule's command: words, at least one.
+                    Some(at) => {
+                        let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+                        if !words.is_empty() {
+                            self.change_rules(|rules| {
+                                if let Some(rule) = rules.get_mut(at) {
+                                    rule.run = words;
+                                }
+                            });
+                        }
+                    }
+                    // A time of day, or none.
+                    None => {
+                        if time_ok(&text) {
+                            self.problem = self.store.set(key, toml::Value::String(text.clone())).err();
+                        }
+                    }
+                }
+                self.typed.insert((key, place), text);
+            }
+            Msg::RuleApp(at, app) => self.change_rules(|rules| {
+                if let Some(rule) = rules.get_mut(at) {
+                    rule.app = app;
+                }
+            }),
+            Msg::RuleText(at, text) => self.change_rules(|rules| {
+                if let Some(rule) = rules.get_mut(at) {
+                    rule.text = text;
+                }
+            }),
+            Msg::RuleAct(at, act) => {
+                let act = ACTS
+                    .get(act)
+                    .and_then(|(word, _)| crate::config::Act::deserialize(toml::Value::String((*word).into())).ok());
+                self.change_rules(|rules| {
+                    if let (Some(rule), Some(act)) = (rules.get_mut(at), act) {
+                        rule.action = act;
+                    }
+                });
+            }
+            Msg::RuleMove(at, by) => {
+                self.typed.retain(|(key, _), _| *key != RULES);
+                self.change_rules(|rules| {
+                    let to = at as i64 + i64::from(by);
+                    if at < rules.len() && to >= 0 && (to as usize) < rules.len() {
+                        rules.swap(at, to as usize);
+                    }
+                });
+            }
+            Msg::RuleDelete(at) => {
+                self.typed.retain(|(key, _), _| *key != RULES);
+                self.change_rules(|rules| {
+                    if at < rules.len() {
+                        rules.remove(at);
+                    }
+                });
+            }
+            Msg::RuleAdd => self.change_rules(|rules| rules.push(crate::config::Rule::default())),
+            Msg::TryNote(rule) => {
+                let rule = rule.and_then(|at| self.store.config.notifications.rules.get(at));
+                let app = rule
+                    .map(|rule| rule.app.clone())
+                    .filter(|app| !app.is_empty())
+                    .unwrap_or_else(|| "yokoso".into());
+                let body = rule
+                    .map(|rule| rule.text.clone())
+                    .filter(|text| !text.is_empty())
+                    .map_or_else(
+                        || "How a notification shows now.".to_owned(),
+                        |text| format!("With {text} in it."),
+                    );
+                crate::notify::send(app, "A test notification".into(), body);
+            }
             Msg::Accent(text) => {
                 let color = (text.len() == 7 && text.starts_with('#'))
                     .then(|| Color::hex(&text))
@@ -298,6 +422,39 @@ impl Settings {
         }
     }
 
+    /// The rules changed by `change`, written whole.
+    fn change_rules(&mut self, change: impl FnOnce(&mut Vec<crate::config::Rule>)) {
+        let mut rules = self.store.config.notifications.rules.clone();
+        change(&mut rules);
+        self.problem = match toml::Value::try_from(&rules) {
+            Ok(value) => self.store.set(RULES, value).err(),
+            Err(error) => Some(error.to_string()),
+        };
+    }
+
+    /// Whether a field typed in still says what is in force, or says what
+    /// can't be written yet: then it stays as typed.
+    fn still_typed(&self, key: Key, place: Option<usize>, text: &str) -> bool {
+        let notifications = &self.store.config.notifications;
+        match place {
+            Some(at) => {
+                let words: Vec<&str> = text.split_whitespace().collect();
+                words.is_empty()
+                    || notifications
+                        .rules
+                        .get(at)
+                        .is_some_and(|rule| rule.run.iter().map(String::as_str).eq(words))
+            }
+            None => {
+                let now = if key == QUIET_FROM {
+                    &notifications.quiet_from
+                } else {
+                    &notifications.quiet_until
+                };
+                !time_ok(text) || now == text
+            }
+        }
+    }
     /// A file changed on disk: the window shows it, and looks as the shell.
     fn reload(&mut self, ui: &mut Ui<Self>) {
         let was = (self.store.config.look.clone(), self.store.config.motion.clone());
@@ -306,6 +463,11 @@ impl Settings {
         if self.store.config.look.accent != accent {
             self.accent = None;
         }
+        let typed = std::mem::take(&mut self.typed);
+        self.typed = typed
+            .into_iter()
+            .filter(|((key, place), text)| self.still_typed(key, *place, text))
+            .collect();
         self.follow(was);
         self.stale = true;
         ui.dirty_all();
@@ -352,6 +514,7 @@ impl Settings {
         match page {
             Page::Look => content.extend(self.look()),
             Page::Osd => content.extend(self.osd()),
+            Page::Notifications => content.extend(self.notifications()),
             Page::About => content.push(self.about()),
             _ => {}
         }
@@ -412,7 +575,7 @@ impl Settings {
     /// A setting: its name and a line on it, its control at the end. Changed
     /// here, a dot before its name and a way back to the config's.
     fn setting(&self, key: Key, name: &str, about: &str, control: El<Msg>) -> El<Msg> {
-        self.setting_at(key, name, about, control, self.narrow)
+        self.setting_at(key, name, about, control, self.stacked)
     }
 
     /// A setting whose control is too wide to go beside its name: below it.
@@ -643,6 +806,220 @@ impl Settings {
             El::button("Show a pill", ButtonStyle::Tonal, Some(Msg::TryOsd)).key("try-osd"),
         ]
     }
+
+    /// A whole number of something by a slider, as the config writes it.
+    fn count_slider(&self, key: Key, now: f32, min: f32, max: f32, step: f32) -> El<Msg> {
+        El::slider(
+            now,
+            min,
+            max,
+            step,
+            Some(move |value: f32| Msg::Set(key, toml::Value::Integer(value.round() as i64))),
+        )
+        .show_value()
+        .width(Size::Fixed(220.0))
+    }
+
+    /// A time of day or none, written once it is one.
+    fn time_field(&self, key: Key, now: &str) -> El<Msg> {
+        let typed = self.typed.get(&(key, None)).cloned().unwrap_or_else(|| now.to_owned());
+        El::field(typed.clone(), "none", Some(move |text| Msg::Typed(key, None, text)))
+            .invalid(!time_ok(&typed))
+            .width(Size::Fixed(110.0))
+    }
+
+    fn notifications(&self) -> Vec<El<Msg>> {
+        let sizes = &self.theme.sizes;
+        let n = &self.store.config.notifications;
+        let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
+        let time = |key: Key, now: &str, name: &str, about: &str| {
+            let typed = self.typed.get(&(key, None)).map_or(now, String::as_str);
+            let mut control = vec![self.time_field(key, now).key(("time", key.join(".")))];
+            if !time_ok(typed) {
+                control.push(El::text("A time as 23:00, or none", Type::Small).ink(Ink::Error));
+            }
+            self.setting(key, name, about, El::column(4.0, control).align(Align::Start))
+        };
+        let mut rules: Vec<El<Msg>> = n
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(at, rule)| self.rule(at, rule))
+            .collect();
+        rules.push(El::row(
+            sizes.gap,
+            vec![
+                El::button("Add a rule", ButtonStyle::Tonal, Some(Msg::RuleAdd)).key("rule-add"),
+                El::button("Send a test notification", ButtonStyle::Text, Some(Msg::TryNote(None))).key("try-note"),
+            ],
+        ));
+        vec![
+            self.group(
+                "Toasts",
+                vec![
+                    self.setting(
+                        VISIBLE,
+                        "At once",
+                        "How many show; more wait their turn.",
+                        self.count_slider(VISIBLE, n.visible as f32, 1.0, 6.0, 1.0),
+                    ),
+                    self.setting(
+                        TIMEOUT,
+                        "Shows for",
+                        "Seconds; 0 keeps it until it is closed.",
+                        self.count_slider(TIMEOUT, n.timeout, 0.0, 30.0, 1.0),
+                    ),
+                    self.setting(
+                        TIMEOUT_LOW,
+                        "Low ones for",
+                        "Seconds, for what matters little.",
+                        self.count_slider(TIMEOUT_LOW, n.timeout_low, 0.0, 30.0, 1.0),
+                    ),
+                    self.setting(
+                        TIMEOUT_CRITICAL,
+                        "Critical ones for",
+                        "Seconds; 0 keeps them until closed.",
+                        self.count_slider(TIMEOUT_CRITICAL, n.timeout_critical, 0.0, 60.0, 1.0),
+                    ),
+                    self.setting(
+                        FULLSCREEN,
+                        "Critical over full screen",
+                        "Over a full-screen window too.",
+                        toggle(FULLSCREEN, n.over_fullscreen),
+                    ),
+                    self.setting(
+                        HISTORY,
+                        "History keeps",
+                        "The newest ones; older go.",
+                        self.count_slider(HISTORY, n.history as f32, 10.0, 500.0, 10.0),
+                    ),
+                ],
+            ),
+            self.group(
+                "Quiet",
+                vec![
+                    time(
+                        QUIET_FROM,
+                        &n.quiet_from,
+                        "Quiet from",
+                        "Each day from this time, kept and not shown.",
+                    ),
+                    time(
+                        QUIET_UNTIL,
+                        &n.quiet_until,
+                        "Quiet until",
+                        "Until this time. None for no quiet times.",
+                    ),
+                    self.setting(
+                        QUIET_SHARING,
+                        "Quiet while sharing",
+                        "While the screen is shared or recorded.",
+                        toggle(QUIET_SHARING, n.quiet_sharing),
+                    ),
+                ],
+            ),
+            self.group(
+                "Rules",
+                vec![self.setting_below(
+                    RULES,
+                    "Rules",
+                    "The first that fits a notification decides what comes of it.",
+                    El::column(sizes.gap, rules).width(Size::Fill(1.0)),
+                )],
+            ),
+        ]
+    }
+
+    /// A rule: whose and which words, what it does, and its place.
+    fn rule(&self, at: usize, rule: &crate::config::Rule) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let now = word(&rule.action);
+        let act = ACTS.iter().position(|(name, _)| *name == now);
+        let mut how = vec![
+            El::menu(
+                ACTS.iter().map(|(_, name)| (*name).to_owned()).collect(),
+                act,
+                "",
+                Some(move |pick: usize| Msg::RuleAct(at, pick)),
+            )
+            .width(Size::Fixed(200.0))
+            .key(("rule-act", at)),
+        ];
+        if rule.action == crate::config::Act::Run {
+            let typed = self
+                .typed
+                .get(&(RULES, Some(at)))
+                .cloned()
+                .unwrap_or_else(|| rule.run.join(" "));
+            how.push(
+                El::field(
+                    typed.clone(),
+                    "a command",
+                    Some(move |text| Msg::Typed(RULES, Some(at), text)),
+                )
+                .invalid(typed.split_whitespace().next().is_none())
+                .width(Size::Fill(1.0))
+                .key(("rule-run", at)),
+            );
+        }
+        let button = |icon: &'static str, tip: &str, message: Option<Msg>, key: &'static str| {
+            El::press(0.0, vec![El::icon(icon).ink(Ink::OnSurfaceVariant)], message)
+                .padding(Edges::all(8.0))
+                .tooltip(tip)
+                .key((key, at))
+        };
+        let last = self.store.config.notifications.rules.len().saturating_sub(1);
+        El::card(
+            CardStyle::Outlined,
+            None,
+            sizes.gap / 2.0,
+            vec![
+                El::row(
+                    sizes.gap,
+                    vec![
+                        El::field(
+                            rule.app.clone(),
+                            "From the app",
+                            Some(move |text| Msg::RuleApp(at, text)),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("rule-app", at)),
+                        El::field(
+                            rule.text.clone(),
+                            "With the words",
+                            Some(move |text| Msg::RuleText(at, text)),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("rule-text", at)),
+                    ],
+                ),
+                El::row(sizes.gap, how),
+                El::row(
+                    0.0,
+                    vec![
+                        button(
+                            "chevron-up",
+                            "Before",
+                            (at > 0).then_some(Msg::RuleMove(at, -1)),
+                            "rule-up",
+                        ),
+                        button(
+                            "chevron-down",
+                            "After",
+                            (at < last).then_some(Msg::RuleMove(at, 1)),
+                            "rule-down",
+                        ),
+                        button("trash", "Remove", Some(Msg::RuleDelete(at)), "rule-delete"),
+                        El::spacer().width(Size::Fill(1.0)),
+                        El::button("Try it", ButtonStyle::Text, Some(Msg::TryNote(Some(at)))).key(("rule-try", at)),
+                    ],
+                ),
+            ],
+        )
+        .padding(Edges::all(sizes.gap))
+        .width(Size::Fill(1.0))
+        .key(("rule", at))
+    }
     fn about(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let line = |name: &str, value: String| {
@@ -749,8 +1126,8 @@ impl Shell for Settings {
 
     fn layout(&mut self, _: (), view: &View, text: &mut Text) {
         self.kept.size = (view.width.round() as u32, view.height.round() as u32);
-        if (view.width < NARROW) != self.narrow {
-            self.narrow = view.width < NARROW;
+        if (view.width < NARROW, view.width < STACKED) != (self.narrow, self.stacked) {
+            (self.narrow, self.stacked) = (view.width < NARROW, view.width < STACKED);
             self.stale = true;
         }
         if self.stale {
@@ -781,21 +1158,78 @@ impl Shell for Settings {
 impl Settings {
     /// Where the things a test presses are.
     fn rects(&self) -> serde_json::Map<String, Value> {
-        let at = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
+        let at_rect = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
         let mut rects = serde_json::Map::new();
-        for key in [THEME, ACCENT, PRESET, SPEED, MODE, OSD_DURATION, OSD_HIDDEN] {
+        let keys = [
+            THEME,
+            ACCENT,
+            PRESET,
+            SPEED,
+            MODE,
+            OSD_DURATION,
+            OSD_HIDDEN,
+            VISIBLE,
+            TIMEOUT,
+            TIMEOUT_LOW,
+            TIMEOUT_CRITICAL,
+            FULLSCREEN,
+            HISTORY,
+            QUIET_FROM,
+            QUIET_UNTIL,
+            QUIET_SHARING,
+            RULES,
+        ];
+        for key in keys {
             let name = key.join(".");
-            rects.insert(name.clone(), json!(at(self.tree.rect_of(("control", name.clone())))));
-            rects.insert(format!("{name}.reset"), json!(at(self.tree.rect_of(("reset", name)))));
+            rects.insert(
+                name.clone(),
+                json!(at_rect(self.tree.rect_of(("control", name.clone())))),
+            );
+            rects.insert(
+                format!("{name}.reset"),
+                json!(at_rect(self.tree.rect_of(("reset", name)))),
+            );
         }
-        for name in ["banner", "reset-all", "accent-field", "try-osd"] {
-            rects.insert(name.into(), json!(at(self.tree.rect_of(name))));
+        for name in [
+            "banner",
+            "reset-all",
+            "accent-field",
+            "try-osd",
+            "rule-add",
+            "try-note",
+            "scroll",
+        ] {
+            rects.insert(name.into(), json!(at_rect(self.tree.rect_of(name))));
+        }
+        for at in 0..self.store.config.notifications.rules.len() {
+            for name in [
+                "rule-app",
+                "rule-text",
+                "rule-act",
+                "rule-run",
+                "rule-up",
+                "rule-down",
+                "rule-delete",
+                "rule-try",
+            ] {
+                rects.insert(format!("{name}.{at}"), json!(at_rect(self.tree.rect_of((name, at)))));
+            }
+        }
+        for key in [QUIET_FROM, QUIET_UNTIL] {
+            let name = key.join(".");
+            rects.insert(
+                format!("time.{name}"),
+                json!(at_rect(self.tree.rect_of(("time", name)))),
+            );
         }
         for (word, _) in OSD_KINDS {
-            rects.insert(format!("show.{word}"), json!(at(self.tree.rect_of(("show", word)))));
+            rects.insert(
+                format!("show.{word}"),
+                json!(at_rect(self.tree.rect_of(("show", word)))),
+            );
         }
         for (name, seed) in ACCENTS {
-            rects.insert(name.to_lowercase(), json!(at(self.tree.rect_of(("swatch", seed)))));
+            rects.insert(name.to_lowercase(), json!(at_rect(self.tree.rect_of(("swatch", seed)))));
         }
         rects
     }
@@ -833,6 +1267,7 @@ impl crate::ipc::Answer for Settings {
                 "accent": hex(self.store.config.look.accent),
                 "speed": self.store.config.motion.speed,
                 "osd": { "duration": self.store.config.osd.duration, "hidden": self.store.config.osd.hidden },
+                "notifications": self.store.config.notifications,
                 "rects": self.rects(),
                 "pages": Page::ALL.iter().map(|page| {
                     self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])

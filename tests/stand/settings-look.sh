@@ -2,37 +2,9 @@
 # overrides.toml, that key and no other, config.toml never; the shell takes
 # it at once. A dot and a way back on what is changed, all back at once,
 # and a config that can't be read said over the page.
-conf=$XDG_CONFIG_HOME/yokoso
-dump() { "$binary" msg --settings dump | jq -r ".$1"; }
-bar() { "$binary" msg dump | jq -r ".$1"; }
-at() { # the middle of a thing in the window, on the screen
-	read -r wx wy <<EOT2
-$(niri msg -j windows | jq -r '.[] | select(.app_id == "yokoso-settings") | .layout.tile_pos_in_workspace_view | "\(.[0] | floor) \(.[1] | floor)"')
-EOT2
-	"$binary" msg --settings dump | jq -r ".rects[\"$1\"] | \"\\($wx + .[0] + .[2] * ${2:-0.5} | floor) \\($wy + .[1] + .[3] / 2 | floor)\""
-}
-press() {
-	# shellcheck disable=SC2046 # the words are x and y
-	move $(at "$@")
-	click
-}
-pick() { # opens the menu of a key and goes down `by` items from the chosen one
-	press "$1"
-	for _ in $(seq "$2"); do wtype -k Down; done
-	wtype -k Return
-	sleep 0.4
-}
-env -u __EGL_VENDOR_LIBRARY_FILENAMES "$binary" shell >"$out/bar.log" 2>&1 &
-own $!
-for _ in $(seq 50); do
-	grep -q 'first frame' "$out/bar.log" && break
-	sleep 0.1
-done
-sleep 0.5
-# Floating, niri says where it is.
-id=$(niri msg -j windows | jq '.[] | select(.app_id == "yokoso-settings") | .id')
-niri msg action move-window-to-floating --id "$id"
-sleep 0.4
+. "${script%/*}/settings.inc"
+with_bar
+float
 [ "$(dump page)" = look ] && [ "$(dump changed)" = 0 ] || fail "it opened at $(dump page) with $(dump changed) changed"
 shot dark
 
