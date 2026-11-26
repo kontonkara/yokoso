@@ -164,11 +164,11 @@ fn settings(page: Option<&String>) -> Result<(), String> {
     }
     let dir = config::dir();
     let mut socket = None;
-    let done = yokoso_ui::app::run(settings::Settings::new(config::load(&dir), page), |app| {
+    let done = yokoso_ui::app::run(settings::Settings::new(dir.clone(), page), |app| {
         socket = Some(ipc::listen(&app.ui, settings::SOCKET)?);
         let sender = app.ui.sender();
-        config::watch(dir, move |loaded| {
-            let _ = sender.send(Box::new(loaded));
+        config::watch(dir, move |_| {
+            let _ = sender.send(());
         })?;
         Ok(())
     });

@@ -8,14 +8,14 @@ use std::{
     time::Duration,
 };
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use yokoso_ui::{
     Color,
     motion::{Mode, Motion, Preset},
     theme::{Density, Palette, Theme},
 };
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub bar: Bar,
@@ -27,7 +27,7 @@ pub struct Config {
     pub debug: Debug,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bar {
     pub position: Edge,
@@ -82,7 +82,7 @@ impl Default for Bar {
 }
 
 /// How a panel opens from the bar.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Panels {
     /// Out of its part's lower edge, as wide as the part at first.
@@ -93,7 +93,7 @@ pub enum Panels {
     Drop,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Edge {
     #[default]
@@ -102,7 +102,7 @@ pub enum Edge {
 }
 
 /// A part of the bar.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Module {
     Workspaces,
@@ -118,7 +118,7 @@ pub enum Module {
     Notifications,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Clock {
     /// As strftime has it: "%H:%M", "%-I:%M %p".
@@ -132,13 +132,13 @@ pub struct Clock {
 
 /// A part that opens something elsewhere on a click, until it has a panel
 /// of its own: a command, as words.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Part {
     pub on_click: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
     pub on_click: Vec<String>,
@@ -147,7 +147,7 @@ pub struct Network {
     pub vpn: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sound {
     pub on_click: Vec<String>,
@@ -184,11 +184,11 @@ impl Default for Clock {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Probe {
     /// "#rrggbb".
-    #[serde(deserialize_with = "color")]
+    #[serde(deserialize_with = "color", serialize_with = "color_out")]
     pub accent: Color,
     /// Logical pixels.
     pub radius: f32,
@@ -203,7 +203,7 @@ impl Default for Probe {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Debug {
     /// Frame times and counts over every surface.
@@ -211,12 +211,12 @@ pub struct Debug {
 }
 
 /// How the shell looks: dark or light, and the color its scheme grows from.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
     pub theme: Shade,
     /// "#rrggbb".
-    #[serde(deserialize_with = "color")]
+    #[serde(deserialize_with = "color", serialize_with = "color_out")]
     pub accent: Color,
 }
 
@@ -230,7 +230,7 @@ impl Default for Look {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Shade {
     #[default]
@@ -241,7 +241,7 @@ pub enum Shade {
 /// How things move: the spring most of them take, how fast, and whether
 /// they bounce or move at all. Content, lists and small things keep a
 /// snappy spring of their own.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Moves {
     pub preset: Spring,
@@ -261,7 +261,7 @@ impl Default for Moves {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Spring {
     #[default]
@@ -272,7 +272,7 @@ pub enum Spring {
     Gentle,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Pace {
     #[default]
@@ -321,6 +321,11 @@ impl Config {
         Theme::new(palette, Density::default(), motion)
     }
 }
+fn color_out<S: serde::Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {
+    let [r, g, b, _] = color.0.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
 fn color<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
     let text = String::deserialize(deserializer)?;
     Color::hex(&text).ok_or_else(|| serde::de::Error::custom(format!("not a color: {text:?}, want \"#rrggbb\"")))
@@ -342,19 +347,23 @@ pub const FILES: [&str; 2] = ["config.toml", "overrides.toml"];
 pub fn load(dir: &Path) -> Result<Config, String> {
     let mut merged = toml::Table::new();
     for name in FILES {
-        let path = dir.join(name);
-        let source = match std::fs::read_to_string(&path) {
-            Ok(source) => source,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(format!("{}: {error}", path.display())),
-        };
-        let table: toml::Table = toml::from_str(&source).map_err(|error| located(&path, &source, &error))?;
-        // Checked alone too, so its mistakes are found where they are.
-        Config::deserialize(toml::Value::Table(table.clone()))
-            .map_err(|error| format!("{}: {}", path.display(), error.message()))?;
-        lay_over(&mut merged, table);
+        lay_over(&mut merged, read(&dir.join(name))?);
     }
     Config::deserialize(toml::Value::Table(merged)).map_err(|error| error.message().to_owned())
+}
+
+/// One file's table, checked alone so its mistakes are found where they
+/// are. A missing file is an empty one.
+pub fn read(path: &Path) -> Result<toml::Table, String> {
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(toml::Table::new()),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let table: toml::Table = toml::from_str(&source).map_err(|error| located(path, &source, &error))?;
+    Config::deserialize(toml::Value::Table(table.clone()))
+        .map_err(|error| format!("{}: {}", path.display(), error.message()))?;
+    Ok(table)
 }
 
 /// Checks one file alone: for `yokoso validate`.
@@ -368,7 +377,7 @@ pub fn validate(path: &Path) -> Result<(), String> {
 
 /// `upper` laid over `lower`: tables merge key by key, anything else is
 /// replaced.
-fn lay_over(lower: &mut toml::Table, upper: toml::Table) {
+pub fn lay_over(lower: &mut toml::Table, upper: toml::Table) {
     for (key, value) in upper {
         match (lower.get_mut(&key), value) {
             (Some(toml::Value::Table(below)), toml::Value::Table(above)) => lay_over(below, above),
@@ -523,7 +532,7 @@ mod tests {
 }
 
 /// Notifications: their toasts, their history, quiet times and rules.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notifications {
     /// How many toasts show at once; more wait their turn.
@@ -564,7 +573,7 @@ impl Default for Notifications {
 }
 
 /// What a rule does with the notifications it takes.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Act {
     /// Gone, not kept.
@@ -579,7 +588,7 @@ pub enum Act {
 }
 
 /// A rule: notifications from an app, with some words in them, or both.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Rule {
     /// The app's name or its desktop entry, any case.
@@ -603,7 +612,7 @@ fn time_of_day<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Stri
 }
 
 /// The OSD: what changed, a moment at the bottom of the main screen.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Osd {
     /// Seconds it stays after the last change.

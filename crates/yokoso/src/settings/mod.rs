@@ -1,0 +1,774 @@
+//! The settings window: a process of its own, `yokoso settings [page]`, that
+//! changes the shell through `overrides.toml` only. A second call finds the
+//! first on its socket: it turns to the page asked for and is raised.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use yokoso_ui::{
+    Color, Rect,
+    app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
+    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    input::Input,
+    text::Text,
+    theme::Theme,
+};
+
+use crate::config;
+
+use store::{Key, Store};
+
+mod store;
+
+/// The app id it goes by, and finds itself by in niri.
+pub const APP_ID: &str = "yokoso-settings";
+/// Its socket's name, beside the shell's.
+pub const SOCKET: &str = "yokoso-settings";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Page {
+    #[default]
+    Bar,
+    Notifications,
+    Osd,
+    Look,
+    About,
+}
+
+impl Page {
+    pub const ALL: [Page; 5] = [Page::Bar, Page::Notifications, Page::Osd, Page::Look, Page::About];
+
+    fn name(self) -> &'static str {
+        match self {
+            Page::Bar => "Bar",
+            Page::Notifications => "Notifications",
+            Page::Osd => "OSD",
+            Page::Look => "Look & motion",
+            Page::About => "About",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Page::Bar => "bar",
+            Page::Notifications => "bell",
+            Page::Osd => "volume",
+            Page::Look => "palette",
+            Page::About => "info",
+        }
+    }
+
+    /// What it holds, a line under its name.
+    fn about(self) -> &'static str {
+        match self {
+            Page::Bar => "Where the bar is, what is on it, and how its panels open.",
+            Page::Notifications => "How long they show, quiet times, history and rules.",
+            Page::Osd => "The pill that shows a change of volume, brightness or layout.",
+            Page::Look => "Dark or light, the accent, and how things move.",
+            Page::About => "The version, and where the config and the state are kept.",
+        }
+    }
+
+    /// As the command line and the state file spell it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Page::Bar => "bar",
+            Page::Notifications => "notifications",
+            Page::Osd => "osd",
+            Page::Look => "look",
+            Page::About => "about",
+        }
+    }
+
+    /// The page `word` names, or begins to: "notif" will do.
+    pub fn named(word: &str) -> Option<Page> {
+        let word = word.to_lowercase();
+        Page::ALL
+            .into_iter()
+            .find(|page| !word.is_empty() && page.word().starts_with(&word))
+    }
+}
+
+/// What the window keeps between runs: its last page and size.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    pub page: Page,
+    pub size: (u32, u32),
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            page: Page::default(),
+            size: (900, 640),
+        }
+    }
+}
+
+impl Kept {
+    /// `$XDG_STATE_HOME/yokoso/settings-window.json`.
+    pub fn path() -> PathBuf {
+        crate::notes::Store::path().with_file_name("settings-window.json")
+    }
+
+    pub fn read() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self) {
+        let path = Self::path();
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&path, serde_json::to_string(self).unwrap_or_default()));
+        if let Err(error) = written {
+            tracing::warn!(%error, path = %path.display(), "the window's state not kept");
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    Page(Page),
+    /// A setting to a value.
+    Set(Key, toml::Value),
+    /// A setting back to the config's.
+    Reset(Key),
+    /// Everything back to the config: asked first, done on the second press.
+    ResetAll,
+    /// The accent's field, as typed.
+    Accent(String),
+}
+
+const THEME: Key = &["look", "theme"];
+const ACCENT: Key = &["look", "accent"];
+const PRESET: Key = &["motion", "preset"];
+const SPEED: Key = &["motion", "speed"];
+const MODE: Key = &["motion", "mode"];
+
+/// Accents to pick from at once, by name; any other is typed.
+const ACCENTS: [(&str, &str); 6] = [
+    ("Peach", "#f3a17a"),
+    ("Rose", "#f06292"),
+    ("Violet", "#9575cd"),
+    ("Blue", "#64b5f6"),
+    ("Teal", "#4db6ac"),
+    ("Green", "#81c784"),
+];
+
+pub struct Settings {
+    store: Store,
+    /// What the last change could not be, said until the next one.
+    problem: Option<String>,
+    /// Reset all was pressed once: the next press does it.
+    confirming: bool,
+    /// The accent's field while it is typed in.
+    accent: Option<String>,
+    theme: Theme,
+    tree: Tree<Msg>,
+    /// The description is to be built anew before the next layout.
+    stale: bool,
+    kept: Kept,
+    /// Too narrow for the pages' names: their icons alone.
+    narrow: bool,
+}
+
+/// Narrower than this, logical pixels, the pages show by their icons.
+const NARROW: f32 = 640.0;
+
+/// A word the config takes, as it writes it: "dark".
+fn word<T: Serialize>(value: &T) -> String {
+    toml::Value::try_from(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// A color as the config writes it.
+fn hex(color: Color) -> String {
+    let [r, g, b, _] = color.0.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+impl Settings {
+    pub fn new(dir: PathBuf, page: Option<Page>) -> Self {
+        let mut kept = Kept::read();
+        if let Some(page) = page {
+            kept.page = page;
+        }
+        let store = Store::open(dir);
+        Self {
+            theme: store.config.theme(),
+            store,
+            problem: None,
+            confirming: false,
+            accent: None,
+            tree: Tree::default(),
+            stale: true,
+            narrow: kept.size.0 < NARROW as u32,
+            kept,
+        }
+    }
+
+    fn apply(&mut self, message: Msg) {
+        let was = (self.store.config.look.clone(), self.store.config.motion.clone());
+        if !matches!(message, Msg::ResetAll) {
+            self.confirming = false;
+        }
+        match message {
+            Msg::Page(page) => {
+                self.kept.page = page;
+                self.kept.write();
+            }
+            Msg::Set(key, value) => self.problem = self.store.set(key, value).err(),
+            Msg::Reset(key) => {
+                self.problem = self.store.reset(key).err();
+                if key == ACCENT {
+                    self.accent = None;
+                }
+            }
+            Msg::ResetAll if self.confirming => {
+                self.problem = self.store.reset_all().err();
+                self.confirming = false;
+                self.accent = None;
+            }
+            Msg::ResetAll => self.confirming = true,
+            Msg::Accent(text) => {
+                let color = (text.len() == 7 && text.starts_with('#'))
+                    .then(|| Color::hex(&text))
+                    .flatten();
+                self.accent = Some(text);
+                if let Some(color) = color {
+                    self.problem = self.store.set(ACCENT, toml::Value::String(hex(color))).err();
+                }
+            }
+        }
+        self.follow(was);
+        self.stale = true;
+    }
+
+    /// The theme anew, if the look or the motion is not what it `was`.
+    fn follow(&mut self, was: (crate::config::Look, crate::config::Moves)) {
+        if (&was.0, &was.1) != (&self.store.config.look, &self.store.config.motion) {
+            self.theme = self.store.config.theme();
+        }
+    }
+
+    /// A file changed on disk: the window shows it, and looks as the shell.
+    fn reload(&mut self, ui: &mut Ui<Self>) {
+        let was = (self.store.config.look.clone(), self.store.config.motion.clone());
+        let accent = self.store.config.look.accent;
+        self.store.reload();
+        if self.store.config.look.accent != accent {
+            self.accent = None;
+        }
+        self.follow(was);
+        self.stale = true;
+        ui.dirty_all();
+    }
+    fn view(&self) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let nav = El::column(
+            4.0,
+            Page::ALL
+                .iter()
+                .map(|page| {
+                    let on = *page == self.kept.page;
+                    let ink = if on { Ink::OnSurface } else { Ink::OnSurfaceVariant };
+                    let mut inside = vec![El::icon(page.icon()).ink(ink)];
+                    if !self.narrow {
+                        inside.push(
+                            El::text(page.name(), Type::Label)
+                                .weight(if on { 600.0 } else { 500.0 })
+                                .ink(ink),
+                        );
+                    }
+                    let item = El::press(sizes.gap, inside, Some(Msg::Page(*page)))
+                        .selected(on)
+                        .padding(Edges::xy(sizes.pad, 0.0))
+                        .width(Size::Fill(1.0))
+                        .height(Size::Fixed(sizes.control + 8.0));
+                    if self.narrow {
+                        item.tooltip(page.name()).key(("page", page.word()))
+                    } else {
+                        item.key(("page", page.word()))
+                    }
+                })
+                .collect(),
+        )
+        .width(Size::Fixed(if self.narrow { sizes.control + 8.0 + 4.0 } else { 200.0 }));
+        let page = self.kept.page;
+        let mut content = vec![
+            El::text(page.name(), Type::Headline).weight(600.0),
+            El::text(page.about(), Type::Body).ink(Ink::OnSurfaceVariant),
+        ];
+        if let Some(banner) = self.banner() {
+            content.push(banner);
+        }
+        match page {
+            Page::Look => content.extend(self.look()),
+            Page::About => content.push(self.about()),
+            _ => {}
+        }
+        El::row(
+            sizes.pad * 2.0,
+            vec![
+                nav,
+                El::column(sizes.gap, content)
+                    .align(Align::Start)
+                    .width(Size::Fill(1.0))
+                    .key("page"),
+            ],
+        )
+        .align(Align::Start)
+        .padding(Edges::all(sizes.pad * 1.5))
+        .fill()
+    }
+
+    /// What is wrong, over the page: a file that can't be read, or a change
+    /// that could not be made.
+    fn banner(&self) -> Option<El<Msg>> {
+        let sizes = &self.theme.sizes;
+        let error = match (&self.store.error, &self.problem) {
+            (Some(error), _) => format!("{error}\nThe shell keeps the last config that worked."),
+            (None, Some(problem)) => problem.clone(),
+            (None, None) => return None,
+        };
+        Some(
+            El::card(
+                CardStyle::Error,
+                None,
+                0.0,
+                vec![
+                    El::row(
+                        sizes.gap,
+                        vec![
+                            El::icon("alert").ink(Ink::OnErrorContainer),
+                            El::text(error, Type::Body)
+                                .ink(Ink::OnErrorContainer)
+                                .width(Size::Fill(1.0)),
+                        ],
+                    )
+                    .align(Align::Start),
+                ],
+            )
+            .padding(Edges::all(sizes.pad))
+            .width(Size::Fill(1.0))
+            .key("banner"),
+        )
+    }
+
+    /// A setting: its name and a line on it, its control at the end. Changed
+    /// here, a dot before its name and a way back to the config's.
+    fn setting(&self, key: Key, name: &str, about: &str, control: El<Msg>) -> El<Msg> {
+        self.setting_at(key, name, about, control, self.narrow)
+    }
+
+    /// A setting whose control is too wide to go beside its name: below it.
+    fn setting_below(&self, key: Key, name: &str, about: &str, control: El<Msg>) -> El<Msg> {
+        self.setting_at(key, name, about, control, true)
+    }
+
+    fn setting_at(&self, key: Key, name: &str, about: &str, control: El<Msg>, below: bool) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let changed = self.store.changed(key);
+        let dot = if changed {
+            El::block(Ink::Primary, 3.0)
+        } else {
+            El::spacer()
+        }
+        .width(Size::Fixed(6.0))
+        .height(Size::Fixed(6.0));
+        let mut row = vec![
+            dot,
+            El::column(
+                2.0,
+                vec![
+                    El::text(name, Type::Body).weight(500.0),
+                    El::text(about, Type::Small)
+                        .ink(Ink::OnSurfaceVariant)
+                        .width(Size::Fill(1.0)),
+                ],
+            )
+            .align(Align::Start)
+            .width(Size::Fill(1.0)),
+        ];
+        if changed {
+            row.push(
+                El::press(
+                    0.0,
+                    vec![El::icon("reset").ink(Ink::OnSurfaceVariant)],
+                    Some(Msg::Reset(key)),
+                )
+                .padding(Edges::all(8.0))
+                .tooltip("Back to the config's")
+                .key(("reset", key.join("."))),
+            );
+        }
+        let control = control.key(("control", key.join(".")));
+        if !below {
+            row.push(control);
+            return El::row(sizes.gap, row).key(("setting", key.join(".")));
+        }
+        El::column(
+            sizes.gap / 2.0,
+            vec![
+                El::row(sizes.gap, row),
+                El::row(sizes.gap, vec![El::spacer().width(Size::Fixed(6.0)), control]),
+            ],
+        )
+        .align(Align::Start)
+        .key(("setting", key.join(".")))
+    }
+
+    /// A card of settings under a title.
+    fn group(&self, title: &str, settings: Vec<El<Msg>>) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        El::card(CardStyle::Filled, Some(title), sizes.gap, settings)
+            .padding(Edges::all(sizes.pad))
+            .width(Size::Fill(1.0))
+    }
+
+    /// A choice of a few words the config takes, shown by their names.
+    fn choice(&self, key: Key, options: &'static [(&'static str, &'static str)], now: &str) -> El<Msg> {
+        El::menu(
+            options.iter().map(|(_, name)| (*name).to_owned()).collect(),
+            options.iter().position(|(word, _)| *word == now),
+            "",
+            Some(move |at: usize| Msg::Set(key, toml::Value::String(options[at].0.into()))),
+        )
+        .width(Size::Fixed(180.0))
+    }
+
+    fn look(&self) -> Vec<El<Msg>> {
+        let config = &self.store.config;
+        let accent = config.look.accent;
+        let mut swatches: Vec<El<Msg>> = ACCENTS
+            .iter()
+            .map(|(name, seed)| {
+                let color = Color::hex(seed).unwrap_or(Color::WHITE);
+                El::press(
+                    0.0,
+                    vec![
+                        El::block(Ink::Own(color), 11.0)
+                            .width(Size::Fixed(22.0))
+                            .height(Size::Fixed(22.0)),
+                    ],
+                    Some(Msg::Set(ACCENT, toml::Value::String((*seed).into()))),
+                )
+                .selected(hex(accent) == *seed)
+                .padding(Edges::all(5.0))
+                .tooltip(*name)
+                .key(("swatch", *seed))
+            })
+            .collect();
+        let typed = self.accent.clone().unwrap_or_else(|| hex(accent));
+        let typed_ok = typed.len() == 7 && typed.starts_with('#') && Color::hex(&typed).is_some();
+        swatches.push(
+            El::field(typed, "#rrggbb", Some(Msg::Accent))
+                .invalid(!typed_ok)
+                .width(Size::Fixed(110.0))
+                .key("accent-field"),
+        );
+        vec![
+            self.group(
+                "Look",
+                vec![
+                    self.setting(
+                        THEME,
+                        "Theme",
+                        "Dark or light, everywhere.",
+                        self.choice(
+                            THEME,
+                            &[("dark", "Dark"), ("light", "Light")],
+                            &word(&config.look.theme),
+                        ),
+                    ),
+                    self.setting_below(
+                        ACCENT,
+                        "Accent",
+                        "The color every tone is made from.",
+                        El::row(4.0, swatches),
+                    ),
+                ],
+            ),
+            self.group(
+                "Motion",
+                vec![
+                    self.setting(
+                        PRESET,
+                        "Spring",
+                        "How things move: with a bounce, or calm.",
+                        self.choice(
+                            PRESET,
+                            &[
+                                ("expressive", "Expressive"),
+                                ("bouncy", "Bouncy"),
+                                ("snappy", "Snappy"),
+                                ("calm", "Calm"),
+                                ("gentle", "Gentle"),
+                            ],
+                            &word(&config.motion.preset),
+                        ),
+                    ),
+                    self.setting(
+                        SPEED,
+                        "Speed",
+                        "Times as fast as the spring is.",
+                        El::slider(
+                            config.motion.speed,
+                            0.25,
+                            4.0,
+                            0.05,
+                            Some(|speed: f32| {
+                                Msg::Set(SPEED, toml::Value::Float((f64::from(speed) * 100.0).round() / 100.0))
+                            }),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
+                    self.setting(
+                        MODE,
+                        "Motion",
+                        "Less of it: no bounces, or none at all.",
+                        self.choice(
+                            MODE,
+                            &[("normal", "Normal"), ("reduced", "Reduced"), ("off", "Off")],
+                            &word(&config.motion.mode),
+                        ),
+                    ),
+                ],
+            ),
+        ]
+    }
+
+    fn about(&self) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let line = |name: &str, value: String| {
+            El::row(
+                sizes.gap,
+                vec![
+                    El::text(name, Type::Body).width(Size::Fixed(160.0)),
+                    El::text(value, Type::Body)
+                        .ink(Ink::OnSurfaceVariant)
+                        .width(Size::Fill(1.0)),
+                ],
+            )
+        };
+        let dir = self.store.dir();
+        let count = self.store.count();
+        let changed = match count {
+            0 => "Nothing".to_owned(),
+            1 => "1 setting".to_owned(),
+            n => format!("{n} settings"),
+        };
+        let reset = if self.confirming {
+            El::button(
+                format!("Reset {}? Press again", changed.to_lowercase()),
+                ButtonStyle::Filled,
+                Some(Msg::ResetAll),
+            )
+        } else {
+            El::button(
+                "Reset all to the config",
+                ButtonStyle::Outlined,
+                (count > 0).then_some(Msg::ResetAll),
+            )
+        };
+        El::card(
+            CardStyle::Filled,
+            None,
+            sizes.gap,
+            vec![
+                line("Version", env!("CARGO_PKG_VERSION").into()),
+                line("Config", dir.join(config::FILES[0]).display().to_string()),
+                line("Changed here", dir.join(config::FILES[1]).display().to_string()),
+                line("Changed", format!("{changed}, over the config")),
+                line(
+                    "State",
+                    crate::notes::Store::path()
+                        .parent()
+                        .map_or_else(String::new, |dir| dir.display().to_string()),
+                ),
+                reset.key("reset-all"),
+            ],
+        )
+        .padding(Edges::all(sizes.pad))
+        .width(Size::Fill(1.0))
+    }
+}
+
+impl Shell for Settings {
+    type Key = ();
+    type Message = ();
+
+    fn surfaces(&self, _: &[Output]) -> Vec<((), Spec)> {
+        let spec = WindowSpec {
+            title: "yokoso settings".into(),
+            app_id: APP_ID.into(),
+            size: self.kept.size,
+        };
+        vec![((), Spec::Window(spec))]
+    }
+
+    fn message(&mut self, ui: &mut Ui<Self>, (): ()) {
+        self.reload(ui);
+    }
+
+    fn input(&mut self, ui: &mut Ui<Self>, key: (), input: &Input) {
+        let response = self.tree.input(input);
+        if response.escaped {
+            self.closed(ui, key);
+            return;
+        }
+        for message in response.messages {
+            self.apply(message);
+        }
+        if response.redraw || self.stale {
+            ui.dirty(key);
+        }
+        if let Some(wake) = response.wake {
+            ui.wake_after(key, wake);
+        }
+        if let Some(text) = response.copy {
+            ui.copy(text);
+        }
+        if response.paste {
+            ui.paste(key);
+        }
+    }
+
+    fn wake(&self, _: ()) -> Option<std::time::Duration> {
+        self.tree.wake()
+    }
+
+    fn update(&mut self, _: (), time: &FrameTime) -> bool {
+        self.tree.update(time.dt as f32, time.now, &self.theme)
+    }
+
+    fn layout(&mut self, _: (), view: &View, text: &mut Text) {
+        self.kept.size = (view.width.round() as u32, view.height.round() as u32);
+        if (view.width < NARROW) != self.narrow {
+            self.narrow = view.width < NARROW;
+            self.stale = true;
+        }
+        if self.stale {
+            self.tree.set(self.view());
+            self.stale = false;
+        }
+        if self.tree.needs_layout(view) {
+            self.tree.layout(view, text, &self.theme);
+        }
+    }
+
+    fn render(&self, _: (), frame: &mut Frame) {
+        let view = frame.view();
+        frame.fill(
+            Rect::new(0.0, 0.0, view.width, view.height),
+            0.0,
+            self.theme.colors.surface_container,
+        );
+        self.tree.paint(frame, &self.theme);
+    }
+
+    fn closed(&mut self, ui: &mut Ui<Self>, _: ()) {
+        self.kept.write();
+        ui.quit();
+    }
+}
+
+impl Settings {
+    /// Where the things a test presses are.
+    fn rects(&self) -> serde_json::Map<String, Value> {
+        let at = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
+        let mut rects = serde_json::Map::new();
+        for key in [THEME, ACCENT, PRESET, SPEED, MODE] {
+            let name = key.join(".");
+            rects.insert(name.clone(), json!(at(self.tree.rect_of(("control", name.clone())))));
+            rects.insert(format!("{name}.reset"), json!(at(self.tree.rect_of(("reset", name)))));
+        }
+        for name in ["banner", "reset-all", "accent-field"] {
+            rects.insert(name.into(), json!(at(self.tree.rect_of(name))));
+        }
+        for (name, seed) in ACCENTS {
+            rects.insert(name.to_lowercase(), json!(at(self.tree.rect_of(("swatch", seed)))));
+        }
+        rects
+    }
+}
+
+impl crate::ipc::Answer for Settings {
+    fn answer(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
+        match words.first().map(String::as_str) {
+            Some("ping") => Ok(json!("pong")),
+            // A second `yokoso settings [page]`: this page, and in front.
+            Some("show") => {
+                if let Some(word) = words.get(1) {
+                    let page = Page::named(word).ok_or_else(|| format!("no page {word}"))?;
+                    self.apply(Msg::Page(page));
+                    ui.dirty_all();
+                }
+                crate::niri::focus_own(APP_ID);
+                Ok(json!(null))
+            }
+            Some("stats") => {
+                let stats = ui.stats();
+                Ok(json!({ "wakeups": stats.wakeups, "frames": stats.frames }))
+            }
+            Some("dump") => Ok(json!({
+                "page": self.kept.page.word(),
+                "size": self.kept.size,
+                "dark": self.theme.palette.dark,
+                "narrow": self.narrow,
+                "error": self.store.error,
+                "problem": self.problem,
+                "changed": self.store.count(),
+                "confirming": self.confirming,
+                "theme": word(&self.store.config.look.theme),
+                "accent": hex(self.store.config.look.accent),
+                "speed": self.store.config.motion.speed,
+                "rects": self.rects(),
+                "pages": Page::ALL.iter().map(|page| {
+                    self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])
+                }).collect::<Vec<_>>(),
+            })),
+            Some(other) => Err(format!("no such command: {other}")),
+            None => Err("no command".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_is_named_by_its_word_or_the_start_of_it() {
+        assert_eq!(Page::named("notif"), Some(Page::Notifications));
+        assert_eq!(Page::named("OSD"), Some(Page::Osd));
+        assert_eq!(Page::named("look"), Some(Page::Look));
+        assert_eq!(Page::named(""), None);
+        assert_eq!(Page::named("sound"), None);
+    }
+
+    #[test]
+    fn what_is_kept_reads_back_and_a_broken_file_is_the_defaults() {
+        let kept = Kept {
+            page: Page::Osd,
+            size: (700, 500),
+        };
+        let text = serde_json::to_string(&kept).unwrap();
+        assert_eq!(serde_json::from_str::<Kept>(&text).unwrap(), kept);
+        assert_eq!(
+            serde_json::from_str::<Kept>("{\"page\":\"osd\"}").unwrap().size,
+            Kept::default().size
+        );
+        assert!(serde_json::from_str::<Kept>("{\"page\":\"nope\"}").is_err());
+    }
+}
