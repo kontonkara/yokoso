@@ -213,11 +213,12 @@ const RELEASE: f64 = 0.4;
 impl Bar {
     pub fn new(window: bool, config: Config) -> Self {
         let (time, date) = clock::says(&clock::now(), &config.bar.clock);
+        let theme = config.theme();
         Self {
             window,
             config,
             config_error: None,
-            theme: Theme::default(),
+            theme,
             hidden: false,
             surfaces: HashMap::new(),
             generation: 0,
@@ -334,6 +335,9 @@ impl Bar {
                     };
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
+                    }
+                    if (&config.look, &config.motion) != (&self.config.look, &self.config.motion) {
+                        self.theme = config.theme();
                     }
                     self.config = config;
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
@@ -1992,6 +1996,13 @@ impl crate::ipc::Answer for Bar {
             Some("dump") => Ok(json!({
                 "config_error": self.config_error,
                 "hidden": self.hidden,
+                "theme": {
+                    "dark": self.theme.palette.dark,
+                    "seed": self.theme.palette.seed.0,
+                    "stiffness": self.theme.motion.global.stiffness,
+                    "speed": self.theme.motion.speed,
+                    "mode": format!("{:?}", self.theme.motion.mode),
+                },
                 "time": self.time,
                 "date": self.date,
                 "layouts": self.niri.layouts.names,

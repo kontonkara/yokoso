@@ -87,6 +87,15 @@ run = []                  # for run: a command, as words
 duration = 1.5            # seconds after the last change
 hidden = []               # volume | mic | output | brightness | layout
 
+[look]
+theme = "dark"            # or "light"
+accent = "#f3a17a"        # the color the scheme grows from
+
+[motion]
+preset = "expressive"     # bouncy | snappy | calm | gentle
+speed = 1.15              # times as fast, 0.25 to 4
+mode = "normal"           # reduced: no bounces; off: everything at once
+
 [probe]                   # the test card of `yokoso probe`
 accent = "#f3a17a"
 radius = 8

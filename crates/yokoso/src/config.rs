@@ -9,7 +9,11 @@ use std::{
 };
 
 use serde::Deserialize;
-use yokoso_ui::Color;
+use yokoso_ui::{
+    Color,
+    motion::{Mode, Motion, Preset},
+    theme::{Density, Palette, Theme},
+};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -17,6 +21,8 @@ pub struct Config {
     pub bar: Bar,
     pub notifications: Notifications,
     pub osd: Osd,
+    pub look: Look,
+    pub motion: Moves,
     pub probe: Probe,
     pub debug: Debug,
 }
@@ -204,6 +210,117 @@ pub struct Debug {
     pub overlay: bool,
 }
 
+/// How the shell looks: dark or light, and the color its scheme grows from.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Look {
+    pub theme: Shade,
+    /// "#rrggbb".
+    #[serde(deserialize_with = "color")]
+    pub accent: Color,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        let palette = Palette::default();
+        Self {
+            theme: if palette.dark { Shade::Dark } else { Shade::Light },
+            accent: palette.seed,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Shade {
+    #[default]
+    Dark,
+    Light,
+}
+
+/// How things move: the spring most of them take, how fast, and whether
+/// they bounce or move at all. Content, lists and small things keep a
+/// snappy spring of their own.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Moves {
+    pub preset: Spring,
+    /// Times as fast: 0.25 to 4.
+    #[serde(deserialize_with = "speed")]
+    pub speed: f32,
+    pub mode: Pace,
+}
+
+impl Default for Moves {
+    fn default() -> Self {
+        Self {
+            preset: Spring::Expressive,
+            speed: Motion::default().speed,
+            mode: Pace::Normal,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Spring {
+    #[default]
+    Expressive,
+    Bouncy,
+    Snappy,
+    Calm,
+    Gentle,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Pace {
+    #[default]
+    Normal,
+    /// No bounces anywhere.
+    Reduced,
+    /// Everything at once.
+    Off,
+}
+
+fn speed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let speed = f32::deserialize(deserializer)?;
+    if !(0.25..=4.0).contains(&speed) {
+        return Err(serde::de::Error::custom(format!("speed {speed} is not from 0.25 to 4")));
+    }
+    Ok(speed)
+}
+
+impl Config {
+    /// The theme the shell draws with: the look and the motion asked for,
+    /// the rest as it comes.
+    pub fn theme(&self) -> Theme {
+        let palette = Palette {
+            seed: self.look.accent,
+            dark: self.look.theme == Shade::Dark,
+            ..Palette::default()
+        };
+        let preset = match self.motion.preset {
+            Spring::Expressive => Preset::Expressive,
+            Spring::Bouncy => Preset::Bouncy,
+            Spring::Snappy => Preset::Snappy,
+            Spring::Calm => Preset::Calm,
+            Spring::Gentle => Preset::Gentle,
+        };
+        let mode = match self.motion.mode {
+            Pace::Normal => Mode::Normal,
+            Pace::Reduced => Mode::Reduced,
+            Pace::Off => Mode::Off,
+        };
+        let motion = Motion {
+            global: preset.params(),
+            speed: self.motion.speed,
+            mode,
+            ..Motion::default()
+        };
+        Theme::new(palette, Density::default(), motion)
+    }
+}
 fn color<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Color, D::Error> {
     let text = String::deserialize(deserializer)?;
     Color::hex(&text).ok_or_else(|| serde::de::Error::custom(format!("not a color: {text:?}, want \"#rrggbb\"")))
@@ -361,6 +478,32 @@ mod tests {
         assert!(load(&dir).unwrap_err().contains("clok"));
         let dir = dir_with("bar-format", &[("config.toml", "[bar.clock]\nformat = \"%H:%Q\"\n")]);
         assert!(load(&dir).unwrap_err().contains("strftime"));
+    }
+
+    #[test]
+    fn no_look_nor_motion_is_the_theme_chosen_live() {
+        assert_eq!(Config::default().theme(), Theme::default());
+    }
+
+    #[test]
+    fn the_look_and_motion_make_the_theme_and_a_bad_speed_is_named() {
+        let dir = dir_with(
+            "look",
+            &[(
+                "config.toml",
+                "[look]\ntheme = \"light\"\naccent = \"#3366ff\"\n[motion]\npreset = \"calm\"\nspeed = 2\nmode = \"reduced\"\n",
+            )],
+        );
+        let theme = load(&dir).unwrap().theme();
+        assert!(!theme.palette.dark);
+        assert_eq!(theme.palette.seed, Color::hex("#3366ff").unwrap());
+        assert_eq!(theme.motion.global, Preset::Calm.params());
+        assert_eq!((theme.motion.speed, theme.motion.mode), (2.0, Mode::Reduced));
+        assert_eq!(theme.motion.parts, Motion::default().parts, "the parts keep their own");
+        let dir = dir_with("speed", &[("config.toml", "[motion]\nspeed = 9\n")]);
+        assert!(load(&dir).unwrap_err().contains("speed 9"));
+        let dir = dir_with("preset", &[("config.toml", "[motion]\npreset = \"wobbly\"\n")]);
+        assert!(load(&dir).unwrap_err().contains("wobbly"));
     }
 
     #[test]
