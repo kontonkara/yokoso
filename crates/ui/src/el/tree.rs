@@ -2,6 +2,7 @@
 //! element's id, rect and role after layout, and what it keeps between
 //! rebuilds — its springs and the like — by its id.
 
+mod drag;
 mod field;
 mod list;
 mod menu;
@@ -246,6 +247,9 @@ pub struct Tree<M> {
     pub pressed: Option<Id>,
     /// Where the last press was, across: which part of a tile it hit.
     press_x: f32,
+    press_y: f32,
+    /// What the pointer drags now, if anything.
+    dragging: Option<drag::Dragging>,
     /// Elements waiting on something, which pulse meanwhile.
     pending: HashSet<Id>,
     /// The tooltip the pointer rests on, and since when (monotonic seconds).
@@ -298,6 +302,8 @@ impl<M> Default for Tree<M> {
             hovered: None,
             pressed: None,
             press_x: 0.0,
+            press_y: 0.0,
+            dragging: None,
             tip: None,
             tips_apart: false,
             focus: None,
@@ -752,6 +758,8 @@ impl<M: Clone> Tree<M> {
         } else {
             match input {
                 Input::PointerEnter { x, y } | Input::PointerMove { x, y } => {
+                    // Something taken by the pointer follows it.
+                    redraw |= self.drag_move(*x, *y);
                     // Dragging a slider: its value follows the pointer. In a field,
                     // the selection does.
                     if let Some(change) = self.pressed.and_then(|id| self.slide_to(id, *x)) {
@@ -794,6 +802,7 @@ impl<M: Clone> Tree<M> {
                     self.focus_visible = false;
                     self.move_focus(self.hovered);
                     self.press_x = *x;
+                    self.press_y = *y;
                     // A click puts a tooltip away until the pointer rests again.
                     self.rest_on(None);
                     redraw = true;
@@ -818,7 +827,9 @@ impl<M: Clone> Tree<M> {
                         // A click is a press and a release on the same
                         // element; a list's thumb let go is none.
                         let dragged = self.bar_release(id);
-                        if !dragged && self.hit(*x, *y) == Some(id) {
+                        let dropped = self.dragging.is_some();
+                        messages.extend(self.drag_release());
+                        if !dragged && !dropped && self.hit(*x, *y) == Some(id) {
                             let more = self.more_at(id, self.press_x);
                             messages.extend(self.activate(id, more));
                             messages.extend(self.list_click(id, *y));
@@ -911,6 +922,8 @@ impl<M: Clone> Tree<M> {
                         && let Some(change) = self.list_key(id, key.keysym)
                     {
                         messages.push(change);
+                    } else if let Some(change) = self.focus.and_then(|id| self.arrows_key(id, key.keysym)) {
+                        messages.push(change);
                     } else if let Some(change) = self.focus.and_then(|id| self.slider_key(id, key.keysym)) {
                         messages.push(change);
                     } else {
@@ -925,7 +938,8 @@ impl<M: Clone> Tree<M> {
                                     messages.extend(self.activate(id, key.mods.shift));
                                 }
                             }
-                            Keysym::Escape => escaped = true,
+                            // Escape puts back what is being dragged before anything else.
+                            Keysym::Escape => escaped = self.dragging.take().is_none(),
                             _ => {}
                         }
                     }
@@ -1211,6 +1225,7 @@ impl<M: Clone> Tree<M> {
             risen.push(came);
             let here = state.appear.value.clamp(0.0, 1.0)
                 * state.fade.clamp(0.0, 1.0)
+                * if self.dragged() == Some(*id) { 0.3 } else { 1.0 }
                 * node.parent.map_or(1.0, |parent| passed[parent]);
             let pulse = match &el.kind {
                 Kind::Press(press) if press.pending => 0.65 + 0.35 * (state.phase * std::f32::consts::TAU * 1.2).cos(),
@@ -1264,6 +1279,8 @@ impl<M: Clone> Tree<M> {
         for (time, rect, state, laid) in times {
             super::time::paint_popup(time, rect, bounds, state, laid, frame, theme);
         }
+        // What the pointer drags, over all that.
+        self.paint_drag(&all, frame, theme);
         frame.clip(outer);
         // Tooltips last, over everything; unless they show elsewhere.
         if self.tips_apart {

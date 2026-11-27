@@ -24,18 +24,30 @@ grep -q 'position' "$conf/overrides.toml" && fail "the reset left $(cat "$conf/o
 press bar.height 0.02
 grep -qE '^height = 2[4-9]$' "$conf/overrides.toml" || fail "the height is written as $(grep height "$conf/overrides.toml")"
 
-# Parts: the battery off, the clock to the end and up one, and the battery
-# back on, at the end.
+# Parts, laid out as on the bar: the battery off by its cross; the clock
+# dragged from the middle to the end's last place; up one by the arrows;
+# the battery back on at the end by that place's Add.
 press module-remove.battery
 sleep 0.6
 [ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
 [ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
-pick module-place.clock 1
+seen zone.2
+read -r cx cy <<EOT
+$(at chip.clock 0.3)
+EOT
+read -r ex ey <<EOT
+$(origin | { read -r wx wy; "$binary" msg --settings dump | jq -r ".rects[\"zone.2\"] | \"\\($wx + .[0] + .[2] / 2 | floor) \\($wy + .[1] + .[3] - 6 | floor)\""; })
+EOT
+drag "$cx" "$cy" "$ex" "$ey"
+sleep 0.3
 [ "$(dump 'bar.center | length')" = 0 ] && [ "$(dump 'bar.right | last')" = clock ] || fail "the clock went to $(dump bar)"
-press module-up.clock
+[ "$(screen_bar clock)" != null ] || fail "the shell's bar lost its clock"
+# Focused by a click, it takes the arrows: up one in its place.
+press chip.clock 0.3
+wtype -k Up
 sleep 0.3
 [ "$(dump 'bar.right | .[-2]')" = clock ] || fail "up one, the end is $(dump bar.right)"
-pick module-add 1
+pick module-add.2 0
 [ "$(dump 'bar.right | last')" = battery ] || fail "added, the end is $(dump bar.right)"
 sleep 0.6
 [ "$(screen_bar battery)" != null ] || fail "the shell's bar has no battery back"

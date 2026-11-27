@@ -176,13 +176,15 @@ pub enum Msg {
     Advanced,
     /// A screen the bar is on, or not, by its description.
     Screen(String, bool),
-    /// A part up (-1) or down (1) in its place, by place and part.
-    ModuleMove(usize, usize, i32),
-    /// A part to another place.
-    ModuleTo(usize, usize, usize),
+    /// A part dropped in a place (0 start, 1 middle, 2 end), at a place
+    /// among the others there.
+    ModuleDrop(crate::config::Module, usize, usize),
+    /// A part moved by the arrows: across to the next place, or up and
+    /// down in its own; by place and part.
+    ModuleShift(usize, usize, i32, i32),
     ModuleRemove(usize, usize),
-    /// A part on the bar, at its end.
-    ModuleAdd(crate::config::Module),
+    /// A part on the bar, at the end of a place.
+    ModuleAdd(usize, crate::config::Module),
     /// What is changed here to the clipboard: as Nix, or as TOML.
     Copy(bool),
     /// What is searched for, as typed.
@@ -454,17 +456,30 @@ impl Settings {
             }
             Msg::Advanced => self.advanced = !self.advanced,
             Msg::Screen(screen, on) => self.set_screen(screen, on),
-            Msg::ModuleMove(section, at, by) => self.change_modules(|places| {
-                let parts = &mut places[section];
-                let to = at as i64 + i64::from(by);
-                if at < parts.len() && to >= 0 && (to as usize) < parts.len() {
-                    parts.swap(at, to as usize);
+            Msg::ModuleDrop(module, to, place) => self.change_modules(|places| {
+                for parts in places.iter_mut() {
+                    parts.retain(|part| *part != module);
                 }
+                let parts = &mut places[to.min(2)];
+                parts.insert(place.min(parts.len()), module);
             }),
-            Msg::ModuleTo(section, at, to) => self.change_modules(|places| {
-                if section != to && at < places[section].len() {
-                    let module = places[section].remove(at);
-                    places[to].push(module);
+            Msg::ModuleShift(section, at, dx, dy) => self.change_modules(|places| {
+                if at >= places[section].len() {
+                    return;
+                }
+                if dx != 0 {
+                    // To the place beside, as far in as it was.
+                    let to = section as i32 + dx;
+                    if (0..3).contains(&to) {
+                        let module = places[section].remove(at);
+                        let parts = &mut places[to as usize];
+                        parts.insert(at.min(parts.len()), module);
+                    }
+                } else {
+                    let to = at as i32 + dy;
+                    if to >= 0 && (to as usize) < places[section].len() {
+                        places[section].swap(at, to as usize);
+                    }
                 }
             }),
             Msg::ModuleRemove(section, at) => self.change_modules(|places| {
@@ -472,7 +487,7 @@ impl Settings {
                     places[section].remove(at);
                 }
             }),
-            Msg::ModuleAdd(module) => self.change_modules(|places| places[2].push(module)),
+            Msg::ModuleAdd(section, module) => self.change_modules(|places| places[section.min(2)].push(module)),
             Msg::VpnNew(text) => self.vpn_new = text,
             Msg::VpnAdd => {
                 let name = self.vpn_new.trim().to_owned();

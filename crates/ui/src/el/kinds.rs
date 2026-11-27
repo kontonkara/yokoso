@@ -37,7 +37,7 @@ pub fn interactive<M>(kind: &Kind<M>) -> bool {
         || matches!(kind, Kind::Field(field) if field.on_change.is_some())
         || matches!(kind, Kind::Menu(menu) if menu.on_pick.is_some())
         || matches!(kind, Kind::Time(time) if time.on_pick.is_some())
-        || matches!(kind, Kind::Press(press) if press.on_press.is_some() || press.on_middle.is_some() || press.on_secondary.is_some() || press.on_scroll.is_some())
+        || matches!(kind, Kind::Press(press) if press.on_press.is_some() || press.on_middle.is_some() || press.on_secondary.is_some() || press.on_scroll.is_some() || press.drag.is_some() || press.on_arrows.is_some())
 }
 
 /// Whether the keyboard reaches it: what takes the pointer but a tooltip,

@@ -2117,6 +2117,7 @@ dependencies = [
  "unicode-segmentation",
  "wayland-client",
  "wayland-egl",
+ "wayland-protocols-wlr",
 ]
 
 [[package]]

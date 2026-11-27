@@ -2,7 +2,7 @@
 //! the fields typed in that are written only once they are right, on every
 //! page.
 
-use yokoso_ui::el::{Align, ButtonStyle, Edges, El, Ink, Size, Type};
+use yokoso_ui::el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type};
 
 use super::{Key, Msg, RULES, Settings, store::Store, time_ok, word};
 use crate::config::Module;
@@ -218,7 +218,7 @@ impl Settings {
                     SECTIONS[2].0,
                     &[SECTIONS[0].0, SECTIONS[1].0, SECTIONS[2].0],
                     "On the bar",
-                    "From its start to its end; a part goes to another place by its menu.",
+                    "From its start to its end: drag a part, or move it with the arrows.",
                     self.modules(),
                     true,
                 )],
@@ -365,80 +365,113 @@ impl Settings {
         El::column(sizes.gap / 2.0, rows).width(Size::Fill(1.0))
     }
 
-    /// The parts on the bar, place by place, each with its way up, down,
-    /// elsewhere and off; and those that are not on it, to add.
+    /// The bar as it is laid out: its three places side by side, the parts
+    /// in each from its start, to drag within a place and between them;
+    /// each place adds what is not on the bar, and each part comes off by
+    /// its cross. With the keyboard, the arrows move the part focused.
     fn modules(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let bar = &self.store.config.bar;
         let places = [&bar.left, &bar.center, &bar.right];
-        let mut column = Vec::new();
-        for (section, ((_, title), parts)) in SECTIONS.iter().zip(places).enumerate() {
-            column.push(El::text(*title, Type::Label).ink(Ink::OnSurfaceVariant));
-            if parts.is_empty() {
-                column.push(El::text("Nothing", Type::Small).ink(Ink::OnSurfaceVariant));
-            }
-            for (at, module) in parts.iter().enumerate() {
-                let button = |icon: &'static str, tip: &str, message: Option<Msg>, key: &'static str| {
-                    El::press(0.0, vec![El::icon(icon).ink(Ink::OnSurfaceVariant)], message)
-                        .padding(Edges::all(6.0))
-                        .tooltip(tip)
-                        .key((key, word(module)))
-                };
-                column.push(
-                    El::row(
-                        4.0,
-                        vec![
-                            El::text(module_name(*module), Type::Body).width(Size::Fill(1.0)),
-                            button(
-                                "chevron-up",
-                                "Before",
-                                (at > 0).then_some(Msg::ModuleMove(section, at, -1)),
-                                "module-up",
-                            ),
-                            button(
-                                "chevron-down",
-                                "After",
-                                (at + 1 < parts.len()).then_some(Msg::ModuleMove(section, at, 1)),
-                                "module-down",
-                            ),
-                            El::menu(
-                                SECTIONS.iter().map(|(_, name)| (*name).to_owned()).collect(),
-                                Some(section),
-                                "",
-                                Some(move |to: usize| Msg::ModuleTo(section, at, to)),
-                            )
-                            .width(Size::Fixed(120.0))
-                            .key(("module-place", word(module))),
-                            button(
-                                "trash",
-                                "Off the bar",
-                                Some(Msg::ModuleRemove(section, at)),
-                                "module-remove",
-                            ),
-                        ],
-                    )
-                    .width(Size::Fill(1.0)),
-                );
-            }
-        }
         let unused: Vec<Module> = MODULES
             .iter()
             .map(|(module, _)| *module)
             .filter(|module| !places.iter().any(|parts| parts.contains(module)))
             .collect();
-        if !unused.is_empty() {
-            column.push(
-                El::menu(
-                    unused.iter().map(|module| module_name(*module).to_owned()).collect(),
-                    None,
-                    "Add a part…",
-                    Some(move |at: usize| Msg::ModuleAdd(unused[at])),
-                )
-                .width(Size::Fixed(200.0))
-                .key("module-add"),
-            );
+        let zones: Vec<El<Msg>> = SECTIONS
+            .iter()
+            .zip(places)
+            .enumerate()
+            .map(|(section, ((_, title), parts))| {
+                let mut chips: Vec<El<Msg>> = parts
+                    .iter()
+                    .enumerate()
+                    .map(|(at, module)| self.chip(section, at, *module))
+                    .collect();
+                if chips.is_empty() {
+                    chips.push(
+                        El::text("Drop a part here", Type::Small)
+                            .ink(Ink::OnSurfaceVariant)
+                            .key(("zone-empty", section)),
+                    );
+                }
+                let held = El::column(4.0, chips)
+                    .width(Size::Fill(1.0))
+                    .padding(Edges::xy(0.0, 4.0))
+                    .drop_zone("parts", move |item, place| {
+                        Msg::ModuleDrop(MODULES[item as usize].0, section, place)
+                    })
+                    .key(("zone", section));
+                let mut column = vec![El::text(*title, Type::Label).ink(Ink::OnSurfaceVariant), held];
+                if !unused.is_empty() {
+                    let offered = unused.clone();
+                    column.push(
+                        El::menu(
+                            unused.iter().map(|module| module_name(*module).to_owned()).collect(),
+                            None,
+                            "Add",
+                            Some(move |at: usize| Msg::ModuleAdd(section, offered[at])),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("module-add", section)),
+                    );
+                }
+                let zone = El::card(CardStyle::Outlined, None, sizes.gap / 2.0, column)
+                    .padding(Edges::all(sizes.gap / 2.0))
+                    .width(Size::Fill(1.0));
+                if self.stacked {
+                    zone
+                } else {
+                    zone.height(Size::Fill(1.0))
+                }
+            })
+            .collect();
+        // Side by side where each has room for its parts' names; else one
+        // under another, from the start.
+        if self.stacked {
+            El::column(sizes.gap / 2.0, zones).width(Size::Fill(1.0))
+        } else {
+            El::row(sizes.gap / 2.0, zones)
+                .align(Align::Stretch)
+                .width(Size::Fill(1.0))
         }
-        El::column(sizes.gap / 2.0, column).width(Size::Fill(1.0))
+    }
+
+    /// A part in its place: taken by the pointer to another place or spot,
+    /// moved by the arrows, off the bar by its cross.
+    fn chip(&self, section: usize, at: usize, module: Module) -> El<Msg> {
+        let item = MODULES.iter().position(|(m, _)| *m == module).unwrap_or(0) as u64;
+        let name = word(&module);
+        El::press(
+            6.0,
+            vec![
+                El::icon("grip").ink(Ink::OnSurfaceVariant),
+                El::text(module_name(module), Type::Body)
+                    .ellipsis()
+                    .width(Size::Fill(1.0)),
+                El::press(
+                    0.0,
+                    vec![El::icon("close").ink(Ink::OnSurfaceVariant)],
+                    Some(Msg::ModuleRemove(section, at)),
+                )
+                .padding(Edges::all(4.0))
+                .tooltip("Off the bar")
+                .key(("module-remove", name.clone())),
+            ],
+            None,
+        )
+        .selected(true)
+        .draggable("parts", item)
+        .on_arrows(move |dx, dy| Msg::ModuleShift(section, at, dx, dy))
+        .padding(Edges {
+            top: 4.0,
+            right: 4.0,
+            bottom: 4.0,
+            left: 8.0,
+        })
+        .width(Size::Fill(1.0))
+        .glide()
+        .key(("chip", name))
     }
 
     /// The names that count as a VPN, each to change or remove, and one more.
@@ -514,9 +547,16 @@ impl Settings {
         }
         for (module, _) in MODULES {
             let name = word(&module);
-            for part in ["module-up", "module-down", "module-place", "module-remove"] {
+            for part in ["chip", "module-remove"] {
                 put(format!("{part}.{name}"), self.tree.rect_of((part, name.clone())));
             }
+        }
+        for section in 0..3usize {
+            put(format!("zone.{section}"), self.tree.rect_of(("zone", section)));
+            put(
+                format!("module-add.{section}"),
+                self.tree.rect_of(("module-add", section)),
+            );
         }
         for output in self.outputs.borrow().iter() {
             put(

@@ -245,6 +245,27 @@ pub struct PressEl<M> {
     pub selected: bool,
     /// Waiting on the system: it pulses meanwhile.
     pub pending: bool,
+    /// It can be taken by the pointer to a drop zone of its group: `item`
+    /// is what the zone is told was dropped.
+    pub drag: Option<Drag>,
+    /// The arrows while it has the keyboard: across and down, each -1 or 1,
+    /// in place of moving focus.
+    pub on_arrows: Option<std::rc::Rc<dyn Fn(i32, i32) -> M>>,
+}
+
+/// What a pressed group taken by the pointer is: its group, and itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drag {
+    pub group: &'static str,
+    pub item: u64,
+}
+
+/// Where things of a group can be dropped: an element whose own
+/// draggable children, in order, are what it holds. What it sends is told
+/// the item dropped and its place among the others, the item left out.
+pub struct DropEl<M> {
+    pub group: &'static str,
+    pub on_drop: std::rc::Rc<dyn Fn(u64, usize) -> M>,
 }
 
 pub struct SliderEl<M> {
@@ -382,6 +403,8 @@ pub struct El<M> {
     /// Laid out somewhere new, it moves there on the small things' spring
     /// rather than jumps.
     pub glide: bool,
+    /// What of a group can be dropped on it.
+    pub drop: Option<DropEl<M>>,
 }
 
 impl<M> El<M> {
@@ -395,6 +418,7 @@ impl<M> El<M> {
             children: Vec::new(),
             stagger: false,
             glide: false,
+            drop: None,
         }
     }
 
@@ -657,8 +681,36 @@ impl<M> El<M> {
             on_scroll: None,
             selected: false,
             pending: false,
+            drag: None,
+            on_arrows: None,
         }))
         .with(children)
+    }
+
+    /// For a pressed group: it can be taken to a drop zone of `group`.
+    pub fn draggable(mut self, group: &'static str, item: u64) -> Self {
+        if let Kind::Press(press) = &mut self.kind {
+            press.drag = Some(Drag { group, item });
+        }
+        self
+    }
+
+    /// For a pressed group: what the arrows send while it has the keyboard.
+    pub fn on_arrows(mut self, message: impl Fn(i32, i32) -> M + 'static) -> Self {
+        if let Kind::Press(press) = &mut self.kind {
+            press.on_arrows = Some(std::rc::Rc::new(message));
+        }
+        self
+    }
+
+    /// Things of `group` can be dropped here: `on_drop` is told which, and
+    /// its place among the draggable children, itself left out.
+    pub fn drop_zone(mut self, group: &'static str, on_drop: impl Fn(u64, usize) -> M + 'static) -> Self {
+        self.drop = Some(DropEl {
+            group,
+            on_drop: std::rc::Rc::new(on_drop),
+        });
+        self
     }
 
     /// For a pressed group: what the middle button sends.
