@@ -110,6 +110,23 @@ overlay = false   # frame times over every surface
 `yokoso settings` opens the settings window, or turns the one open to the
 page asked for and raises it; it changes the shell through `overrides.toml`
 only. Its last page and size are kept in `$XDG_STATE_HOME/yokoso`.
+Its About page copies what was changed there as Nix or as TOML, to take into
+your config; then "Reset all" empties `overrides.toml`.
+
+With Home Manager, the flake's module installs it and writes `config.toml`:
+
+```nix
+{
+  imports = [ inputs.yokoso.homeManagerModules.default ];
+  programs.yokoso = {
+    enable = true;
+    settings = {
+      bar.position = "bottom";
+      look.theme = "light";
+    };
+  };
+}
+```
 
 `yokoso msg` talks to the running shell: `ping`, `stats`, `dump`, `reload`,
 `overlay [on|off]`, `move [seconds]`.

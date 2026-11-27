@@ -18,6 +18,17 @@
         default = pkgs.callPackage ./nix/package.nix { };
       });
 
+      homeManagerModules.default = import ./nix/hm-module.nix self;
+
+      # The Home Manager module evaluated with what it is given, and what it
+      # writes read by yokoso itself.
+      checks = forAllSystems (pkgs: {
+        hm-module = pkgs.callPackage ./nix/hm-check.nix {
+          module = self.homeManagerModules.default;
+          yokoso = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
+      });
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [

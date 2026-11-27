@@ -165,8 +165,8 @@ impl Store {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn over(&self) -> &toml::Table {
+    /// What is changed here, as a table.
+    pub fn over(&self) -> &toml::Table {
         &self.over
     }
 

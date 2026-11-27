@@ -20,6 +20,7 @@ use crate::config;
 use store::{Key, Store};
 
 mod bar_page;
+mod export;
 mod store;
 
 /// The app id it goes by, and finds itself by in niri.
@@ -177,6 +178,8 @@ pub enum Msg {
     ModuleRemove(usize, usize),
     /// A part on the bar, at its end.
     ModuleAdd(crate::config::Module),
+    /// What is changed here to the clipboard: as Nix, or as TOML.
+    Copy(bool),
     /// What is searched for, as typed.
     Search(String),
     /// Return in the search: to the first found.
@@ -265,6 +268,10 @@ pub struct Settings {
     stacked: bool,
     /// What a click runs shows.
     advanced: bool,
+    /// For the clipboard, once the input that asked for it is done.
+    copy: Option<String>,
+    /// What was copied last: as Nix, or as TOML.
+    copied: Option<bool>,
     /// What is searched for: while there is any, what is found shows.
     query: String,
     /// The setting gone to from a search: marked until the next change.
@@ -327,6 +334,8 @@ impl Settings {
             narrow: kept.size.0 < NARROW as u32,
             stacked: kept.size.0 < STACKED as u32,
             advanced: false,
+            copy: None,
+            copied: None,
             query: String::new(),
             marked: None,
             reveal: None,
@@ -347,6 +356,9 @@ impl Settings {
         }
         if !matches!(message, Msg::Goto(..) | Msg::SearchGo) {
             self.marked = None;
+        }
+        if !matches!(message, Msg::Copy(_)) {
+            self.copied = None;
         }
         match message {
             Msg::Page(page) => {
@@ -396,6 +408,11 @@ impl Settings {
                     Err(Some(error)) => Some(format!("No pill: {error}")),
                     Err(None) => Some("No pill: the shell is not running".into()),
                 };
+            }
+            Msg::Copy(as_nix) => {
+                let over = self.store.over();
+                self.copy = Some(if as_nix { export::nix(over) } else { export::toml(over) });
+                self.copied = Some(as_nix);
             }
             Msg::Search(text) => self.query = text,
             Msg::SearchGo => {
@@ -1260,6 +1277,35 @@ impl Settings {
                         .map_or_else(String::new, |dir| dir.display().to_string()),
                 ),
                 reset.key("reset-all"),
+                El::row(
+                    sizes.gap,
+                    vec![
+                        El::button(
+                            "Copy as Nix",
+                            ButtonStyle::Tonal,
+                            (count > 0).then_some(Msg::Copy(true)),
+                        )
+                        .key("copy-nix"),
+                        El::button(
+                            "Copy as TOML",
+                            ButtonStyle::Text,
+                            (count > 0).then_some(Msg::Copy(false)),
+                        )
+                        .key("copy-toml"),
+                    ],
+                ),
+                El::text(
+                    match self.copied {
+                        Some(true) => "Copied: paste it into programs.yokoso.settings, rebuild, then reset all here.",
+                        Some(false) => {
+                            "Copied: paste it into the file Nix makes config.toml from, then reset all here."
+                        }
+                        None => "What is changed here, to take into your Nix config.",
+                    },
+                    Type::Small,
+                )
+                .ink(Ink::OnSurfaceVariant)
+                .width(Size::Fill(1.0)),
             ],
         )
         .padding(Edges::all(sizes.pad))
@@ -1310,7 +1356,7 @@ impl Shell for Settings {
         if let Some(wake) = response.wake {
             ui.wake_after(key, wake);
         }
-        if let Some(text) = response.copy {
+        if let Some(text) = response.copy.or_else(|| self.copy.take()) {
             ui.copy(text);
         }
         if response.paste {
@@ -1412,6 +1458,8 @@ impl Settings {
             "rule-add",
             "try-note",
             "scroll",
+            "copy-nix",
+            "copy-toml",
         ] {
             rects.insert(name.into(), json!(at_rect(self.tree.rect_of(name))));
         }

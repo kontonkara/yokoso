@@ -62,6 +62,18 @@ sleep 0.5
 # All back, asked once first.
 "$binary" settings about
 sleep 0.4
+# What is changed, copied: Nix that Nix reads, TOML that yokoso takes.
+press copy-nix
+sleep 0.4
+nix-instantiate --eval --strict -E "$(wl-paste --no-newline)" >"$out/nix.out" 2>&1 ||
+	fail "the Nix copied does not read: $(cat "$out/nix.out"): $(wl-paste)"
+grep -q 'accent = "#2a9d8f"' "$out/nix.out" || fail "the Nix copied has: $(cat "$out/nix.out")"
+press copy-toml
+sleep 0.4
+wl-paste --no-newline >"$out/copied.toml"
+"$binary" validate "$out/copied.toml" >/dev/null || fail "the TOML copied is not taken: $(cat "$out/copied.toml")"
+grep -q '^accent = "#2a9d8f"$' "$out/copied.toml" || fail "the TOML copied has: $(cat "$out/copied.toml")"
+shot copied
 press reset-all
 [ "$(dump confirming)" = true ] && [ "$(dump changed)" != 0 ] || fail "reset all did not ask first"
 shot confirming
