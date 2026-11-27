@@ -281,7 +281,8 @@ pub struct Tree<M> {
     /// one is still to come, to be swallowed.
     menu_open: Option<Id>,
     swallow_release: bool,
-    /// What fields focus moved off sent, for the input that moved it.
+    /// What fields focus moved off sent, and drop zones a drag went over or
+    /// off, for the input that did it.
     left: Vec<M>,
     /// The theme of the last layout, for what input measures.
     theme: Theme,
@@ -994,7 +995,7 @@ impl<M: Clone> Tree<M> {
                                 }
                             }
                             // Escape puts back what is being dragged before anything else.
-                            Keysym::Escape => escaped = self.dragging.take().is_none(),
+                            Keysym::Escape => escaped = !self.drag_cancel(),
                             _ => {}
                         }
                     }

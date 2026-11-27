@@ -33,6 +33,24 @@ sleep 0.6
 [ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
 [ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
 seen module-add.2
+# Held over the end, the clock shows there, the others making room, though
+# nothing is written yet; Escape puts it back.
+read -r cx cy <<EOT
+$(at chip.clock 0.3)
+EOT
+read -r hx hy <<EOT
+$(at chip.network 0.5)
+EOT
+"${binary%/*}/examples/pointer" to "$cx" "$cy" down to $((cx + 2)) $((cy + 8)) to "$hx" "$hy" wait 1500 up &
+held=$!
+sleep 0.8
+inside() { dump "rects[\"$1\"] as \$c | .rects[\"$2\"] as \$z | \$c[1] >= \$z[1] and \$c[1] + \$c[3] <= \$z[1] + \$z[3]"; }
+[ "$(inside chip.clock zone.2)" = true ] || fail "held over the end, the clock is not shown there: $(dump 'rects["chip.clock"]')"
+[ "$(dump 'bar.center | index("clock")')" = 0 ] || fail "held, the clock was written: $(dump bar.center)"
+wtype -k Escape
+wait "$held"
+sleep 0.5
+[ "$(inside chip.clock zone.1)" = true ] || fail "let go by Escape, the clock is not back in the middle: $(dump 'rects["chip.clock"]')"
 read -r cx cy <<EOT
 $(at chip.clock 0.3)
 EOT

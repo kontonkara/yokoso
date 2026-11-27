@@ -46,6 +46,16 @@ const MODULES: [(Module, &str); 10] = [
     (Module::Notifications, "Notifications"),
 ];
 
+/// `module` taken from wherever it is in `places` and put in place `to`,
+/// at `place` among the others there.
+pub fn over(places: &mut [Vec<Module>; 3], module: Module, to: usize, place: usize) {
+    for parts in places.iter_mut() {
+        parts.retain(|part| *part != module);
+    }
+    let parts = &mut places[to.min(2)];
+    parts.insert(place.min(parts.len()), module);
+}
+
 fn module_name(module: Module) -> &'static str {
     MODULES
         .iter()
@@ -372,7 +382,11 @@ impl Settings {
     fn modules(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let bar = &self.store.config.bar;
-        let places = [&bar.left, &bar.center, &bar.right];
+        let mut places = [bar.left.clone(), bar.center.clone(), bar.right.clone()];
+        // A part being dragged shows where it would go, the others making room.
+        if let Some((module, to, place)) = self.parts_over {
+            over(&mut places, module, to, place);
+        }
         let unused: Vec<Module> = MODULES
             .iter()
             .map(|(module, _)| *module)
@@ -380,7 +394,7 @@ impl Settings {
             .collect();
         let zones: Vec<El<Msg>> = SECTIONS
             .iter()
-            .zip(places)
+            .zip(places.iter())
             .enumerate()
             .map(|(section, ((_, title), parts))| {
                 let mut chips: Vec<El<Msg>> = parts
@@ -420,6 +434,7 @@ impl Settings {
                     .drop_zone("parts", move |item, place| {
                         Msg::ModuleDrop(MODULES[item as usize].0, section, place)
                     })
+                    .on_drag_over(move |item, place| Msg::ModuleOver(MODULES[item as usize].0, section, place))
                     .key(("zone", section));
                 if self.stacked {
                     zone
@@ -473,6 +488,8 @@ impl Settings {
         })
         .width(Size::Fill(1.0))
         .glide()
+        // Dragged to another place, the same chip: it glides there.
+        .roams()
         .key(("chip", name))
     }
 

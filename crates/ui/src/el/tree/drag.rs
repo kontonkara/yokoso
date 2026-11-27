@@ -101,24 +101,80 @@ impl<M: Clone> Tree<M> {
         });
         let target = zone.map(|zone| {
             let across = across(all[zone].0);
-            let before = (0..all.len())
-                .filter(|at| all[*at].1 != dragging.id)
+            let items: Vec<usize> = (0..all.len())
                 .filter(|at| drag_of(all[*at].0).is_some_and(|drag| drag.group == group))
                 .filter(|at| zone_of(&all, *at, group) == Some(zone))
+                .collect();
+            let start = |rect: Rect| if across { rect.x } else { rect.y };
+            // Where the shell lays the dragged thing out over the zone, what
+            // comes after it is as far on as it takes: counted as if it were
+            // not there, or the room it makes would move where it goes.
+            let dragged = items
+                .iter()
+                .find(|at| all[**at].1 == dragging.id)
+                .map(|at| self.nodes[*at].rect);
+            let room = match dragged {
+                Some(dragged) if all[zone].0.drop.as_ref().is_some_and(|drop| drop.on_over.is_some()) => items
+                    .iter()
+                    .map(|at| start(self.nodes[*at].rect))
+                    .filter(|at| *at > start(dragged))
+                    .min_by(f32::total_cmp)
+                    .map_or(0.0, |next| next - start(dragged)),
+                _ => 0.0,
+            };
+            let before = items
+                .iter()
+                .filter(|at| all[**at].1 != dragging.id)
                 .filter(|at| {
-                    let rect = self.nodes[*at].rect;
+                    let rect = self.nodes[**at].rect;
+                    let after = dragged.is_some_and(|dragged| start(rect) > start(dragged));
+                    let shift = if after { room } else { 0.0 };
                     if across {
-                        rect.x + rect.w / 2.0 < x
+                        rect.x - shift + rect.w / 2.0 < x
                     } else {
-                        rect.y + rect.h / 2.0 < y
+                        rect.y - shift + rect.h / 2.0 < y
                     }
                 })
                 .count();
             (all[zone].1, before)
         });
+        let item = dragging.drag.item;
+        let was = dragging.target;
         if let Some(dragging) = &mut self.dragging {
             dragging.target = target;
         }
+        if target != was {
+            // Off the zone it was over, and over the one it is over now.
+            if let Some((zone, _)) = was.filter(|(zone, _)| target.is_none_or(|(now, _)| now != *zone)) {
+                self.tell_over(zone, item, None);
+            }
+            if let Some((zone, place)) = target {
+                self.tell_over(zone, item, Some(place));
+            }
+        }
+    }
+
+    /// The zone `zone` told a drag of `item` is over it at `place`, or off it.
+    fn tell_over(&mut self, zone: Id, item: u64, place: Option<usize>) {
+        let over = self
+            .element(zone)
+            .and_then(|(el, _)| el.drop.as_ref())
+            .and_then(|drop| drop.on_over.clone());
+        if let Some(over) = over {
+            self.left.push(over(item, place));
+        }
+    }
+
+    /// The drag let go of, as Escape does: put back, the zone it was over
+    /// told it went. Whether there was one.
+    pub(super) fn drag_cancel(&mut self) -> bool {
+        let Some(dragging) = self.dragging.take() else {
+            return false;
+        };
+        if let Some((zone, _)) = dragging.target {
+            self.tell_over(zone, dragging.drag.item, None);
+        }
+        true
     }
 
     /// The press let go while dragging: the zone it is over told, if any.
@@ -144,6 +200,10 @@ impl<M: Clone> Tree<M> {
         let mut all = Vec::new();
         walk(el, super::ROOT, None, &mut all);
         let zone_at = all.iter().position(|(_, id, _)| *id == zone)?;
+        // Where the shell lays it out meanwhile, the room it makes shows where.
+        if all[zone_at].0.drop.as_ref().is_some_and(|drop| drop.on_over.is_some()) {
+            return None;
+        }
         let group = dragging.drag.group;
         let items: Vec<Rect> = (0..all.len())
             .filter(|at| all[*at].1 != dragging.id)

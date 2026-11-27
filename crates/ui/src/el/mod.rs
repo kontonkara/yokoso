@@ -260,12 +260,19 @@ pub struct Drag {
     pub item: u64,
 }
 
+/// What a drop zone is told of a drag over it: the item, and where it would
+/// go, or None as it goes off.
+pub type OnOver<M> = std::rc::Rc<dyn Fn(u64, Option<usize>) -> M>;
+
 /// Where things of a group can be dropped: an element whose own
 /// draggable children, in order, are what it holds. What it sends is told
 /// the item dropped and its place among the others, the item left out.
 pub struct DropEl<M> {
     pub group: &'static str,
     pub on_drop: std::rc::Rc<dyn Fn(u64, usize) -> M>,
+    /// A drag of its group over it: where it would go, or None as it goes
+    /// off; the shell lays it out there meanwhile, the rest making room.
+    pub on_over: Option<OnOver<M>>,
 }
 
 pub struct SliderEl<M> {
@@ -713,7 +720,17 @@ impl<M> El<M> {
         self.drop = Some(DropEl {
             group,
             on_drop: std::rc::Rc::new(on_drop),
+            on_over: None,
         });
+        self
+    }
+
+    /// For a drop zone: told where a drag over it would go as that changes,
+    /// and None as it goes off, to lay the dragged thing out there.
+    pub fn on_drag_over(mut self, on_over: impl Fn(u64, Option<usize>) -> M + 'static) -> Self {
+        if let Some(drop) = &mut self.drop {
+            drop.on_over = Some(std::rc::Rc::new(on_over));
+        }
         self
     }
 

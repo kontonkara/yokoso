@@ -179,6 +179,9 @@ pub enum Msg {
     /// A part dropped in a place (0 start, 1 middle, 2 end), at a place
     /// among the others there.
     ModuleDrop(crate::config::Module, usize, usize),
+    /// A part dragged over a place, where it would go there, or off it:
+    /// laid out there meanwhile, the others making room.
+    ModuleOver(crate::config::Module, usize, Option<usize>),
     /// A part moved by the arrows: across to the next place, or up and
     /// down in its own; by place and part.
     ModuleShift(usize, usize, i32, i32),
@@ -276,6 +279,9 @@ pub struct Settings {
     stacked: bool,
     /// What a click runs shows.
     advanced: bool,
+    /// A part being dragged, and where it would go now: the place and its
+    /// spot there.
+    parts_over: Option<(crate::config::Module, usize, usize)>,
     /// For the clipboard, once the input that asked for it is done.
     copy: Option<String>,
     /// What was copied last: as Nix, or as TOML.
@@ -344,6 +350,7 @@ impl Settings {
             narrow: kept.size.0 < NARROW as u32,
             stacked: kept.size.0 < STACKED as u32,
             advanced: false,
+            parts_over: None,
             copy: None,
             copied: None,
             query: String::new(),
@@ -465,13 +472,16 @@ impl Settings {
                 }
             }
             Msg::Screen(screen, on) => self.set_screen(screen, on),
-            Msg::ModuleDrop(module, to, place) => self.change_modules(|places| {
-                for parts in places.iter_mut() {
-                    parts.retain(|part| *part != module);
+            Msg::ModuleDrop(module, to, place) => {
+                self.parts_over = None;
+                self.change_modules(|places| bar_page::over(places, module, to, place));
+            }
+            Msg::ModuleOver(module, to, Some(place)) => self.parts_over = Some((module, to, place)),
+            Msg::ModuleOver(_, from, None) => {
+                if self.parts_over.is_some_and(|(_, over, _)| over == from) {
+                    self.parts_over = None;
                 }
-                let parts = &mut places[to.min(2)];
-                parts.insert(place.min(parts.len()), module);
-            }),
+            }
             Msg::ModuleShift(section, at, dx, dy) => self.change_modules(|places| {
                 if at >= places[section].len() {
                     return;
