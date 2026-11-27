@@ -130,6 +130,14 @@ pub fn view(list: &[Notification], rows: &[Row], quiet: bool, theme: &Theme) -> 
                 (!list.is_empty()).then_some(Msg::HistoryClear(None)),
             )
             .key("clear"),
+            El::press(
+                0.0,
+                vec![El::icon("tune").ink(faint)],
+                Some(Msg::Settings("notifications")),
+            )
+            .padding(Edges::all(6.0))
+            .tooltip("Notification settings")
+            .key("settings"),
         ],
     )
     .align(Align::Center)

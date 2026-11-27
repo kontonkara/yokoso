@@ -94,6 +94,8 @@ pub enum Msg {
     History,
     Quiet,
     HistoryClear(Option<String>),
+    /// The settings window, at a page.
+    Settings(&'static str),
     HistoryFold(String),
     HistoryRemove(u32),
     HistoryOpen(u32),
@@ -175,6 +177,8 @@ pub struct Bar {
     /// brightness as last heard.
     osd: osd::Osd,
     osd_on: Option<OutputId>,
+    /// Where the bar's own menu was asked for, on the screen.
+    menu_here: Option<Rect>,
     osd_until: f64,
     brightness: Option<f32>,
     /// The apps folded away in the history.
@@ -245,6 +249,7 @@ impl Bar {
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
+            menu_here: None,
             osd_until: 0.0,
             brightness: None,
             drafts: HashMap::new(),
@@ -447,12 +452,41 @@ impl Bar {
     /// Where the part `key` of the bar on `output` is, on the screen.
     fn part_on_screen(&self, output: OutputId, key: &str) -> Option<Rect> {
         let bar = self.bar_on_screen(output)?;
+        if key == popup::HERE {
+            return self.menu_here;
+        }
         let tree = &self.surfaces.get(&Place::Screen(output))?.tree;
         let rect = match key.strip_prefix("tray:") {
             Some(address) => tree.rect_of(("tray", address)),
             None => tree.rect_of(key),
         }?;
         Some(Rect::new(bar.x + rect.x, bar.y + rect.y, rect.w, rect.h))
+    }
+
+    /// The bar's own menu, out of where it was pressed at `x`.
+    fn bar_menu(&mut self, ui: &mut Ui<Self>, output: OutputId, x: f32) {
+        let Some(bar) = self.bar_on_screen(output) else {
+            return;
+        };
+        self.menu_here = Some(Rect::new(bar.x + x, bar.y, 1.0, bar.h));
+        let entry = sni::Entry {
+            id: 1,
+            label: "Bar settings…".into(),
+            enabled: true,
+            separator: false,
+            toggle: None,
+            submenu: false,
+        };
+        self.show(
+            ui,
+            output,
+            popup::Shows::Menu {
+                address: String::new(),
+                parent: 0,
+                entries: vec![entry],
+                trail: Vec::new(),
+            },
+        );
     }
 
     /// The size of what `shows`.
@@ -1108,6 +1142,17 @@ impl Bar {
                 }
             }
             Msg::MenuPick(id) => {
+                // The bar's own menu: its one row.
+                if let Some(popup::Popup {
+                    shows: popup::Shows::Menu { address, .. },
+                    ..
+                }) = &self.popup
+                    && address.is_empty()
+                {
+                    self.close(ui);
+                    open_settings(Some("bar"));
+                    return;
+                }
                 if let Some(popup::Popup {
                     shows: popup::Shows::Menu { address, .. },
                     ..
@@ -1125,6 +1170,10 @@ impl Bar {
                     self.show(ui, output, popup::Shows::History { rows });
                     self.changed(ui);
                 }
+            }
+            Msg::Settings(page) => {
+                self.close(ui);
+                open_settings(Some(page));
             }
             Msg::Quiet => {
                 self.notes.set_quiet(!self.notes.quiet);
@@ -1459,6 +1508,17 @@ fn run(program: &str, args: &[String]) {
     run_with(program, args, &[]);
 }
 
+/// The settings window, at `page`: another process, this very program.
+fn open_settings(page: Option<&str>) {
+    let exe = std::env::current_exe().map_or_else(|_| "yokoso".to_owned(), |exe| exe.display().to_string());
+    let mut args = vec!["settings".to_owned()];
+    args.extend(page.map(str::to_owned));
+    run(&exe, &args);
+}
+
+/// The right button, as the kernel numbers it.
+const BTN_RIGHT: u32 = 0x111;
+
 /// Timers fire this long after the change, never just before it.
 const SLACK: Duration = Duration::from_millis(5);
 
@@ -1715,6 +1775,21 @@ impl Shell for Bar {
         if let Place::Screen(output) = key {
             self.follow_tip(ui, output, response.wake);
         }
+        // The right button where nothing takes it: the bar's own menu.
+        if let (
+            Place::Screen(output),
+            Input::Release {
+                button: BTN_RIGHT, x, ..
+            },
+        ) = (key, input)
+            && response.messages.is_empty()
+            && self
+                .surfaces
+                .get(&key)
+                .is_some_and(|surface| surface.tree.hovered.is_none())
+        {
+            self.bar_menu(ui, output, *x);
+        }
     }
 
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
@@ -1944,6 +2019,11 @@ impl crate::ipc::Answer for Bar {
                 ui.refresh_surfaces();
                 Ok(json!(!self.hidden))
             }
+            // The settings window, at a page: another process.
+            Some("settings") => {
+                open_settings(words.get(1).map(String::as_str));
+                Ok(json!(null))
+            }
             // A pill to see how it looks, as the settings window asks: the
             // first kind the config does not hide, as things are now.
             Some("osd") if words.get(1).map(String::as_str) == Some("try") => {
@@ -2078,6 +2158,7 @@ impl crate::ipc::Answer for Bar {
                         popup::Shows::History { rows } => json!({
                             "history": rows,
                             "quiet": open.panel.tree.rect_of("quiet").map(|r| [r.x, r.y, r.w, r.h]),
+                            "settings": open.panel.tree.rect_of("settings").map(|r| [r.x, r.y, r.w, r.h]),
                         }),
                         popup::Shows::Calendar { shown } => {
                             // The arrows' icons, and the Saturday and Sunday of the first week below them.

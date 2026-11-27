@@ -14,6 +14,9 @@ use yokoso_ui::{
 use super::Msg;
 use crate::{panel::Panel, sni::Entry};
 
+/// Where the bar's own menu grows from: where it was pressed.
+pub const HERE: &str = "here";
+
 /// What a panel shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shows {
@@ -36,6 +39,7 @@ impl Shows {
     pub fn part(&self) -> String {
         match self {
             Self::Calendar { .. } => "clock".into(),
+            Self::Menu { address, .. } if address.is_empty() => HERE.into(),
             Self::Menu { address, .. } => format!("tray:{address}"),
             Self::History { .. } => "notifications".into(),
         }
