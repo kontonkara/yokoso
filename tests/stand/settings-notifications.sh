@@ -26,8 +26,25 @@ grep -q '^visible = 1$' "$conf/overrides.toml" || fail "visible is written as $(
 typed time.notifications.quiet_from "25:61"
 grep -q 'quiet_from' "$conf/overrides.toml" && fail "a wrong time was written: $(cat "$conf/overrides.toml")"
 shot wrong-time
+# Left, it goes back to what is in force.
+wtype -k Tab
+sleep 0.3
+[ "$(dump 'typed["notifications.quiet_from"]')" = null ] ||
+	fail "the wrong time stayed: $(dump 'typed["notifications.quiet_from"]')"
 typed time.notifications.quiet_from "23:00"
 grep -q '^quiet_from = "23:00"$' "$conf/overrides.toml" || fail "the time was not written: $(cat "$conf/overrides.toml")"
+# Picked by its clock, the grid open at 23: the hour 07 written at once, then the minute :15.
+press time-pick.notifications.quiet_from
+sleep 0.3
+shot time-grid
+wtype -k Up -k Up -k Left -k Left -k Left -k Left
+wtype -k Return
+sleep 0.3
+grep -q '^quiet_from = "07:00"$' "$conf/overrides.toml" || fail "the hour was not written: $(cat "$conf/overrides.toml")"
+for _ in 1 2 3; do wtype -k Right; done
+wtype -k Return
+sleep 0.3
+grep -q '^quiet_from = "07:15"$' "$conf/overrides.toml" || fail "the minute was not written: $(cat "$conf/overrides.toml")"
 
 # A rule: from Chat, hidden; its test is gone, as the rule says.
 press rule-add

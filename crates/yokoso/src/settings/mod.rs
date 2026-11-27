@@ -155,6 +155,11 @@ pub enum Msg {
     /// A field typed in that is written only when it is right: a time, a
     /// command. By its key and, for a rule's, its place.
     Typed(Key, Option<usize>, String),
+    /// Focus moved off a typed field: what can't be written goes back to
+    /// what is in force.
+    TypedLeft(Key, Option<usize>),
+    /// A time picked for a key: hour and minute.
+    Time(Key, u32, u32),
     /// A rule's app or words, as typed.
     RuleApp(usize, String),
     RuleText(usize, String),
@@ -433,6 +438,20 @@ impl Settings {
                 }
             }
             Msg::Typed(key, place, text) => self.take_typed(key, place, text),
+            Msg::TypedLeft(key, place) => {
+                let wrong = self
+                    .typed
+                    .get(&(key, place))
+                    .is_some_and(|text| bar_page::typed_value(&self.store, key, place, text).is_none());
+                if wrong {
+                    self.typed.remove(&(key, place));
+                }
+            }
+            Msg::Time(key, hour, minute) => {
+                self.typed.remove(&(key, None));
+                self.take_typed(key, None, format!("{hour:02}:{minute:02}"));
+                self.typed.remove(&(key, None));
+            }
             Msg::Advanced => self.advanced = !self.advanced,
             Msg::Screen(screen, on) => self.set_screen(screen, on),
             Msg::ModuleMove(section, at, by) => self.change_modules(|places| {
@@ -1092,7 +1111,15 @@ impl Settings {
         let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
         let time = |key: Key, now: &str, name: &str, about: &str| {
             let typed = self.typed.get(&(key, None)).map_or(now, String::as_str);
-            let mut control = vec![self.time_field(key).key(("time", key.join(".")))];
+            let at = chrono::NaiveTime::parse_from_str(now, "%H:%M").ok();
+            use chrono::Timelike;
+            let (hour, minute) = (at.map(|at| at.hour()), at.map(|at| at.minute()));
+            let picker = El::time(hour, minute, Some(move |h, m| Msg::Time(key, h, m)))
+                .tooltip("Pick a time")
+                .key(("time-pick", key.join(".")));
+            let field =
+                El::row(4.0, vec![self.time_field(key).key(("time", key.join("."))), picker]).align(Align::Center);
+            let mut control = vec![field];
             if !time_ok(typed) {
                 control.push(El::text("A time as 23:00, or none", Type::Small).ink(Ink::Error));
             }
@@ -1532,7 +1559,11 @@ impl Settings {
             let name = key.join(".");
             rects.insert(
                 format!("time.{name}"),
-                json!(at_rect(self.tree.rect_of(("time", name)))),
+                json!(at_rect(self.tree.rect_of(("time", name.clone())))),
+            );
+            rects.insert(
+                format!("time-pick.{name}"),
+                json!(at_rect(self.tree.rect_of(("time-pick", name)))),
             );
         }
         for (word, _) in OSD_KINDS {
@@ -1588,6 +1619,8 @@ impl crate::ipc::Answer for Settings {
                 "scroll": self.tree.state_of("scroll").map(|state| [state.scroll.value, state.max_scroll]),
                 "error": self.store.error,
                 "problem": self.problem,
+                "popover": self.tree.open_highlight(),
+                "typed": self.typed.iter().map(|((key, place), text)| (format!("{}{}", key.join("."), place.map(|at| format!(".{at}")).unwrap_or_default()), Value::String(text.clone()))).collect::<serde_json::Map<String, Value>>(),
                 "changed": self.store.count(),
                 "confirming": self.confirming,
                 "theme": word(&self.store.config.look.theme),

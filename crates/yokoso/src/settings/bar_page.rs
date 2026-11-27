@@ -139,6 +139,7 @@ impl Settings {
         let ok = typed_value(&self.store, key, place, &typed).is_some();
         El::field(typed, placeholder, Some(move |text| Msg::Typed(key, place, text)))
             .invalid(!ok)
+            .on_leave(Msg::TypedLeft(key, place))
             .width(width)
     }
 

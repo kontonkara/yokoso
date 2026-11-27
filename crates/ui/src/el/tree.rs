@@ -264,6 +264,8 @@ pub struct Tree<M> {
     /// one is still to come, to be swallowed.
     menu_open: Option<Id>,
     swallow_release: bool,
+    /// What fields focus moved off sent, for the input that moved it.
+    left: Vec<M>,
     /// The theme of the last layout, for what input measures.
     theme: Theme,
     /// Its tooltips show on another surface: painting leaves them out.
@@ -306,6 +308,7 @@ impl<M> Default for Tree<M> {
             arrived: false,
             menu_open: None,
             swallow_release: false,
+            left: Vec::new(),
             theme: Theme::default(),
             origin: (0.0, 0.0),
             pointer: None,
@@ -819,7 +822,7 @@ impl<M: Clone> Tree<M> {
                             let more = self.more_at(id, self.press_x);
                             messages.extend(self.activate(id, more));
                             messages.extend(self.list_click(id, *y));
-                            if self.menu(id).is_some() {
+                            if self.opens(id) {
                                 self.open_menu(id);
                             }
                         }
@@ -895,7 +898,7 @@ impl<M: Clone> Tree<M> {
                     self.mods = key.mods;
                     let was_visible = self.focus_visible;
                     self.focus_visible = true;
-                    let on_menu = self.focus.filter(|id| self.menu(*id).is_some());
+                    let on_menu = self.focus.filter(|id| self.opens(*id));
                     let on_list = self.focus.filter(|id| self.list(*id).is_some());
                     if let Some(id) = on_menu
                         && matches!(
@@ -940,6 +943,7 @@ impl<M: Clone> Tree<M> {
                 _ => {}
             }
         }
+        messages.append(&mut self.left);
         Response {
             messages,
             redraw,
@@ -982,6 +986,12 @@ impl<M: Clone> Tree<M> {
         let old = self.focus;
         if old == id {
             return;
+        }
+        if let Some(leave) = old
+            .and_then(|old| self.field(old))
+            .and_then(|(field, _)| field.on_leave.clone())
+        {
+            self.left.push(leave);
         }
         self.set_spring(old, |s| {
             s.focus.to(0.0);
@@ -1183,6 +1193,7 @@ impl<M: Clone> Tree<M> {
         let outer = frame.current_clip();
         let mut clip = outer;
         let mut popups = Vec::new();
+        let mut times = Vec::new();
         // How far each element has come in, its own way times its parent's:
         // as far as it has risen to its place.
         let base_alpha = frame.current_alpha();
@@ -1236,6 +1247,11 @@ impl<M: Clone> Tree<M> {
             {
                 popups.push((menu, node.rect, state, laid));
             }
+            if let Kind::Time(time) = &el.kind
+                && state.value.value > 0.0
+            {
+                times.push((time, node.rect, state, laid));
+            }
         }
         frame.clip(outer);
         frame.alpha(base_alpha);
@@ -1244,6 +1260,9 @@ impl<M: Clone> Tree<M> {
         let bounds = self.bounds();
         for (menu, rect, state, laid) in popups {
             super::menu::paint_popup(menu, rect, bounds, state, laid, frame, theme);
+        }
+        for (time, rect, state, laid) in times {
+            super::time::paint_popup(time, rect, bounds, state, laid, frame, theme);
         }
         frame.clip(outer);
         // Tooltips last, over everything; unless they show elsewhere.

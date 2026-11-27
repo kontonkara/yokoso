@@ -348,6 +348,10 @@ impl<M: Clone> Tree<M> {
     /// The pointer moved over the list `id`: which row it is on. True when
     /// that changed.
     pub(super) fn list_hover(&mut self, id: Id, y: Option<f32>) -> bool {
+        // Only a list's: a menu keeps its highlighted item in the same place.
+        if self.list(id).is_none() {
+            return false;
+        }
         let row = match (self.list(id), y) {
             (Some((list, rect)), Some(y)) => row_at(list, rect, y),
             _ => None,

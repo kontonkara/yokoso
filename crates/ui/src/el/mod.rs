@@ -7,6 +7,7 @@ pub mod field;
 pub mod kinds;
 pub mod layout;
 pub mod menu;
+pub mod time;
 pub mod tree;
 
 use crate::geometry::Color;
@@ -138,6 +139,14 @@ pub struct MenuEl<M> {
     pub on_pick: Option<std::rc::Rc<dyn Fn(usize) -> M>>,
 }
 
+/// A time of day to pick: the hour and minute now, and what a pick sends,
+/// the hour and minute it makes.
+pub struct TimeEl<M> {
+    pub hour: Option<u32>,
+    pub minute: Option<u32>,
+    pub on_pick: Option<std::rc::Rc<dyn Fn(u32, u32) -> M>>,
+}
+
 /// Where a scroll is: set as it is laid out, from its state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollEl {
@@ -156,6 +165,8 @@ pub struct FieldEl<M> {
     pub on_change: Option<std::rc::Rc<dyn Fn(String) -> M>>,
     /// Return.
     pub on_submit: Option<M>,
+    /// The keyboard gone elsewhere: focus moved off it.
+    pub on_leave: Option<M>,
     /// What it holds can't be taken: its outline in the error color.
     pub invalid: bool,
 }
@@ -315,6 +326,9 @@ pub enum Kind<M> {
     /// A choice of a few, shown as its current one, the rest in a list that
     /// opens over everything. Disabled without a message to send.
     Menu(MenuEl<M>),
+    /// A clock button whose grid of hours and minutes opens over everything.
+    /// Disabled without a message to send.
+    Time(TimeEl<M>),
     /// Room and nothing else.
     Spacer,
     /// A plain shape in a color: a column of a map, a mark.
@@ -498,6 +512,16 @@ impl<M> El<M> {
         })
     }
 
+    /// A time of day to pick, by a clock button: `hour` and `minute` the
+    /// one now, where there is one.
+    pub fn time(hour: Option<u32>, minute: Option<u32>, on_pick: Option<impl Fn(u32, u32) -> M + 'static>) -> Self {
+        Self::new(Kind::Time(TimeEl {
+            hour,
+            minute,
+            on_pick: on_pick.map(|pick| std::rc::Rc::new(pick) as std::rc::Rc<dyn Fn(u32, u32) -> M>),
+        }))
+    }
+
     /// A choice among `items`, `selected` the current one.
     pub fn menu(
         items: Vec<String>,
@@ -525,6 +549,7 @@ impl<M> El<M> {
             password: false,
             on_change: on_change.map(|change| std::rc::Rc::new(change) as std::rc::Rc<dyn Fn(String) -> M>),
             on_submit: None,
+            on_leave: None,
             invalid: false,
         }))
     }
@@ -541,6 +566,14 @@ impl<M> El<M> {
     pub fn invalid(mut self, invalid: bool) -> Self {
         if let Kind::Field(field) = &mut self.kind {
             field.invalid = invalid;
+        }
+        self
+    }
+
+    /// For a field: what it sends when focus moves off it.
+    pub fn on_leave(mut self, message: M) -> Self {
+        if let Kind::Field(field) = &mut self.kind {
+            field.on_leave = Some(message);
         }
         self
     }
