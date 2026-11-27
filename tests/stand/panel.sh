@@ -62,10 +62,14 @@ sleep 0.5
 read -r kx ky kw kh <<EOT
 $("$binary" msg dump | jq -r '.clock | map(floor) | "\(16 + .[0]) \(16 + .[1]) \(.[2] * 0.6 | floor) \(.[3])"')
 EOT
-# A minute turning between the two is a change of its own: then the two are
-# taken again, the panel closed first.
+# A minute turning between the two is a change of its own: they are taken
+# clear of a minute's last seconds, and again if one turned all the same,
+# the panel closed first.
 for _ in 1 2 3; do
 	sleep "$(awk "BEGIN { print 1.7 - $(date +%N) / 1e9 }")"
+	if [ "$(date -u +%S)" -ge 57 ]; then
+		sleep "$(awk "BEGIN { print 61.7 - $(date -u +%S) - $(date +%N) / 1e9 }")"
+	fi
 	minute=$(date -u +%H%M)
 	shot clock-rest
 	"$binary" msg panel >/dev/null
