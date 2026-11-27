@@ -1518,7 +1518,9 @@ impl crate::ipc::Answer for Settings {
             }
             Some("stats") => {
                 let stats = ui.stats();
-                Ok(json!({ "wakeups": stats.wakeups, "frames": stats.frames }))
+                Ok(
+                    json!({ "wakeups": stats.wakeups, "frames": stats.frames, "last_frame_ms": stats.last_frame * 1000.0 }),
+                )
             }
             Some("dump") => Ok(json!({
                 "page": self.kept.page.word(),

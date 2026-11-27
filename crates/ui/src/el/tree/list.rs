@@ -49,6 +49,7 @@ pub(super) fn expand<M>(el: &mut El<M>, id: Id, cx: &mut Expand<'_, M>) {
             state.fling = 0.0;
         }
         scroll.scroll = state.scroll.value.clamp(0.0, max);
+        state.laid_scroll = scroll.scroll;
         scroll.bar = max > 0.0;
     }
     if let Kind::List(list) = &mut el.kind {
@@ -323,7 +324,14 @@ impl<M: Clone> Tree<M> {
         let (el, rect) = self.element(id)?;
         match &el.kind {
             Kind::List(list) => Some((rect, list.scroll, list.bar, ROWS_A_NOTCH * list.row_height)),
-            Kind::Scroll(scroll) => Some((rect, scroll.scroll, scroll.bar, SCROLL_A_NOTCH)),
+            // As far as it is now: it moves without being laid out again.
+            Kind::Scroll(scroll) => {
+                let now = self
+                    .states
+                    .get(&id)
+                    .map_or(scroll.scroll, |state| state.scroll.value.clamp(0.0, state.max_scroll));
+                Some((rect, now, scroll.bar, SCROLL_A_NOTCH))
+            }
             _ => None,
         }
     }
@@ -520,7 +528,15 @@ impl<M: Clone> Tree<M> {
         fade.params.damping = fade.params.damping.max(1.0);
         let mut moving = self.bar_aim(now);
         let mut moved = false;
-        for state in self.states.values_mut() {
+        // A scroll that moves takes what it holds along as laid out: nothing
+        // in it changes but where, and laying it all out again each frame
+        // is what made scrolling a long page stutter.
+        let scrolls: Vec<Id> = (self.nodes.iter())
+            .filter(|node| node.role == super::Role::Scroll)
+            .map(|node| node.id)
+            .collect();
+        let mut scrolled = false;
+        for (id, state) in self.states.iter_mut() {
             let before = state.scroll.value;
             if state.flinging {
                 let next = (before + state.fling * dt).clamp(0.0, state.max_scroll);
@@ -535,8 +551,12 @@ impl<M: Clone> Tree<M> {
             }
             moving |= state.scroll.step(dt, &feel);
             if state.scroll.value != before {
-                moved = true;
                 state.bar_at = now;
+                if scrolls.contains(id) {
+                    scrolled = true;
+                } else {
+                    moved = true;
+                }
             }
             if !state.rows.is_empty() {
                 for row in state.rows.values_mut() {
@@ -554,7 +574,45 @@ impl<M: Clone> Tree<M> {
         if moved {
             self.stale = true;
         }
+        if scrolled {
+            self.follow_scrolls();
+        }
         moving
+    }
+
+    /// Each node where the scrolls it is in show it now: where it was laid
+    /// out, less how far each has gone since; and what it shows in with it.
+    /// From what layout made, never from the last frame: nothing piles up.
+    fn follow_scrolls(&mut self) {
+        let gone: Vec<f32> = self
+            .nodes
+            .iter()
+            .map(|node| match (node.role, self.states.get(&node.id)) {
+                (super::Role::Scroll, Some(state)) => {
+                    state.laid_scroll - state.scroll.value.clamp(0.0, state.max_scroll)
+                }
+                _ => 0.0,
+            })
+            .collect();
+        for k in 0..self.nodes.len() {
+            let Some(laid) = self.laid.get(k) else { return };
+            let mut by = 0.0;
+            let mut up = self.nodes[k].parent;
+            while let Some(parent) = up {
+                by += gone[parent];
+                up = self.nodes[parent].parent;
+            }
+            self.nodes[k].rect.y = laid.y + by;
+            if let Some(parent) = self.nodes[k].parent {
+                let holder = &self.nodes[parent];
+                self.nodes[k].clip = match holder.role {
+                    super::Role::List | super::Role::Scroll => {
+                        Some(holder.clip.map_or(holder.rect, |clip| clip.intersect(&holder.rect)))
+                    }
+                    _ => holder.clip,
+                };
+            }
+        }
     }
 
     /// Each list's scrollbar aimed: widest and plainest held or with the
@@ -699,6 +757,34 @@ mod tests {
         assert_eq!(tree.nodes()[12].rect.bottom(), 200.0, "the last button at the bottom");
         // Its child keeps clear of the bar's lane.
         assert_eq!(tree.nodes()[2].rect.w, 300.0 - BAR_LANE);
+    }
+
+    #[test]
+    fn a_scroll_moves_what_it_holds_without_laying_it_out_again() {
+        let mut tree = scrolled();
+        let scroll = tree.nodes()[1].id;
+        tree.input(&Input::PointerMove { x: 10.0, y: 10.0 });
+        let wheel = Scroll {
+            steps_y: 10.0,
+            ..Default::default()
+        };
+        tree.input(&Input::Scroll(wheel));
+        tree.stale = false;
+        for _ in 0..480 {
+            tree.update(1.0 / 240.0, 0.0, &Theme::default());
+        }
+        assert!(!tree.stale, "laid out again to scroll");
+        assert_eq!(tree.state(scroll).unwrap().scroll.value, 300.0);
+        assert_eq!(tree.nodes()[12].rect.bottom(), 200.0, "the last button at the bottom");
+        assert_eq!(
+            tree.nodes()[3].clip,
+            Some(tree.nodes()[1].rect),
+            "shown inside the scroll still"
+        );
+        // Laid out again all the same, all is where it was moved to.
+        let moved: Vec<_> = tree.nodes().iter().map(|node| node.rect).collect();
+        lay(&mut tree);
+        assert_eq!(tree.nodes().iter().map(|node| node.rect).collect::<Vec<_>>(), moved);
     }
 
     #[test]

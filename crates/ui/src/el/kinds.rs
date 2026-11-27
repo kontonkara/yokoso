@@ -368,7 +368,13 @@ pub fn paint<M>(
         Kind::Tile(tile) => paint_tile(tile, rect, state, paragraphs, focused, frame, theme),
         Kind::Press(press) => paint_press(press, rect, state, focused, frame, theme),
         Kind::List(list) => paint_list(list, rect, state, paragraph, focused, frame, theme),
-        Kind::Scroll(scroll) if scroll.bar => paint_bar(rect, scroll.scroll, state, frame, theme),
+        Kind::Scroll(scroll) if scroll.bar => paint_bar(
+            rect,
+            state.scroll.value.clamp(0.0, state.max_scroll),
+            state,
+            frame,
+            theme,
+        ),
         Kind::Field(field) => super::field::paint(field, rect, state, paragraphs, focused, state.caps, frame, theme),
         Kind::Menu(menu) => super::menu::paint(menu, rect, state, paragraphs, focused, frame, theme),
         _ => {}

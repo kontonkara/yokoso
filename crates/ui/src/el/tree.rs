@@ -96,6 +96,8 @@ pub struct State {
     pub flinging: bool,
     pub touched: f64,
     pub max_scroll: f32,
+    /// A scroll's: how far it was when what it holds was last laid out.
+    pub laid_scroll: f32,
     pub hover_row: Option<usize>,
     /// Where in its scrollbar's thumb the pointer holds it, while it drags it.
     pub grab: Option<f32>,
@@ -162,6 +164,7 @@ impl Default for State {
             flinging: false,
             touched: 0.0,
             max_scroll: 0.0,
+            laid_scroll: 0.0,
             hover_row: None,
             grab: None,
             bar_shown: Spring::new(BAR_REST),
@@ -273,6 +276,9 @@ pub struct Tree<M> {
     /// The rows lists had built before the description was new, by list,
     /// and whether it is new since the lists were last built.
     spare: HashMap<Id, Vec<(u64, El<M>)>>,
+    /// Where each node was last laid out: scrolls move what they hold
+    /// from there.
+    laid: Vec<Rect>,
     described: bool,
     /// A scrollbar fades once it has rested a while: a frame then.
     bar_wake: Option<std::time::Duration>,
@@ -304,6 +310,7 @@ impl<M> Default for Tree<M> {
             origin: (0.0, 0.0),
             pointer: None,
             spare: HashMap::new(),
+            laid: Vec::new(),
             described: false,
             bar_wake: None,
         }
@@ -671,6 +678,7 @@ impl<M: Clone> Tree<M> {
                 clip,
             });
         }
+        self.laid = self.nodes.iter().map(|node| node.rect).collect();
         // What is gone forgets its state.
         self.states.retain(|id, _| seen.contains(id));
         if self.hovered.is_some_and(|id| !seen.contains(&id)) {
