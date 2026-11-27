@@ -129,7 +129,7 @@ With Home Manager, the flake's module installs it and writes `config.toml`:
 ```
 
 `yokoso msg` talks to the running shell: `ping`, `stats`, `dump`, `reload`,
-`overlay [on|off]`, `move [seconds]`.
+`overlay [on|off]`, `move [seconds]`, `settings [page]` (the settings window).
 `yokoso msg notifications quiet [on|off|toggle]` turns quiet on and off;
 `clear [app]` clears the history.
 
@@ -145,7 +145,8 @@ From its start to its end, as the config orders them: the workspaces as a
 map of their columns, media, the clock, who records (microphone, camera,
 the screen shared), the tray, the keyboard layout, the network, the sound,
 the battery and the bell. A click on the clock opens a calendar, a right
-click on a tray icon its menu, a click on the bell the history; with a
+click on a tray icon its menu, a click on the bell the history, the right
+button where no part is a menu with the bar's settings; with a
 panel open, the pointer on another part with one opens that one. A click on
 the microphone mutes it. With every radio blocked, airplane mode as the
 system has it, the network shows a plane. The wheel turns the workspaces,
