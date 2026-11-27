@@ -397,11 +397,7 @@ impl Settings {
                 }
                 let held = El::column(4.0, chips)
                     .width(Size::Fill(1.0))
-                    .padding(Edges::xy(0.0, 4.0))
-                    .drop_zone("parts", move |item, place| {
-                        Msg::ModuleDrop(MODULES[item as usize].0, section, place)
-                    })
-                    .key(("zone", section));
+                    .padding(Edges::xy(0.0, 4.0));
                 let mut column = vec![El::text(*title, Type::Label).ink(Ink::OnSurfaceVariant), held];
                 if !unused.is_empty() {
                     let offered = unused.clone();
@@ -418,7 +414,13 @@ impl Settings {
                 }
                 let zone = El::card(CardStyle::Outlined, None, sizes.gap / 2.0, column)
                     .padding(Edges::all(sizes.gap / 2.0))
-                    .width(Size::Fill(1.0));
+                    .width(Size::Fill(1.0))
+                    // All of the place takes a part let go on it: its name,
+                    // its parts, the room below them.
+                    .drop_zone("parts", move |item, place| {
+                        Msg::ModuleDrop(MODULES[item as usize].0, section, place)
+                    })
+                    .key(("zone", section));
                 if self.stacked {
                     zone
                 } else {

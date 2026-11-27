@@ -25,18 +25,19 @@ press bar.height 0.02
 grep -qE '^height = 2[4-9]$' "$conf/overrides.toml" || fail "the height is written as $(grep height "$conf/overrides.toml")"
 
 # Parts, laid out as on the bar: the battery off by its cross; the clock
-# dragged from the middle to the end's last place; up one by the arrows;
+# dragged from the middle to the end's last place, let go anywhere in that
+# place, here below its Add; up one by the arrows;
 # the battery back on at the end by that place's Add.
 press module-remove.battery
 sleep 0.6
 [ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
 [ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
-seen zone.2
+seen module-add.2
 read -r cx cy <<EOT
 $(at chip.clock 0.3)
 EOT
 read -r ex ey <<EOT
-$(origin | { read -r wx wy; "$binary" msg --settings dump | jq -r ".rects[\"zone.2\"] | \"\\($wx + .[0] + .[2] / 2 | floor) \\($wy + .[1] + .[3] - 6 | floor)\""; })
+$(origin | { read -r wx wy; "$binary" msg --settings dump | jq -r ".rects[\"module-add.2\"] | \"\\($wx + .[0] + .[2] / 2 | floor) \\($wy + .[1] + .[3] + 3 | floor)\""; })
 EOT
 drag "$cx" "$cy" "$ex" "$ey"
 sleep 0.3

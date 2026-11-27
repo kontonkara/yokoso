@@ -158,7 +158,7 @@ impl<M: Clone> Tree<M> {
                 (Some(before), Some(after)) => (before.right() + after.x) / 2.0,
                 (Some(before), None) => before.right() + 2.0,
                 (None, Some(after)) => after.x - 2.0,
-                (None, None) => area.x + 8.0,
+                (None, None) => area.x + area.w / 2.0,
             };
             let (top, height) = items
                 .first()
@@ -169,7 +169,7 @@ impl<M: Clone> Tree<M> {
                 (Some(before), Some(after)) => (before.bottom() + after.y) / 2.0,
                 (Some(before), None) => before.bottom() + 2.0,
                 (None, Some(after)) => after.y - 2.0,
-                (None, None) => area.y + 8.0,
+                (None, None) => area.y + area.h / 2.0,
             };
             let (left, width) = items
                 .first()
