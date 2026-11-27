@@ -846,6 +846,45 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_scroll_laid_out_again_never_sets_what_glides_in_it_gliding() {
+        let gliding = || {
+            El::button("g", crate::el::ButtonStyle::Text, Some(Msg::Select(99)))
+                .height(Size::Fixed(50.0))
+                .glide()
+                .key("glides")
+        };
+        let view = || {
+            let mut rows: Vec<El<Msg>> = (0..10)
+                .map(|at| {
+                    El::button(format!("b{at}"), crate::el::ButtonStyle::Text, Some(Msg::Select(at)))
+                        .height(Size::Fixed(50.0))
+                })
+                .collect();
+            rows.insert(4, gliding());
+            El::column(0.0, vec![El::scroll(El::column(0.0, rows)).height(Size::Fixed(200.0))])
+        };
+        let mut tree = Tree::default();
+        tree.set(view());
+        lay(&mut tree);
+        lay(&mut tree);
+        tree.input(&Input::PointerMove { x: 10.0, y: 10.0 });
+        tree.input(&Input::Scroll(Scroll {
+            steps_y: 1.0,
+            ..Default::default()
+        }));
+        settle_unlaid(&mut tree);
+        // Laid out again where the scroll is: it shows where all else does,
+        // at once, and stays.
+        tree.set(view());
+        lay(&mut tree);
+        let id = tree.node_of("glides").unwrap().id;
+        let at = tree.nodes().iter().position(|node| node.id == id).unwrap();
+        assert_eq!(tree.shown_rects()[at], tree.nodes()[at].rect, "laid out again");
+        tree.update(1.0 / 60.0, 0.0, &Theme::default());
+        assert_eq!(tree.shown_rects()[at], tree.nodes()[at].rect, "a frame on");
+    }
+
     fn settle_unlaid(tree: &mut Tree<Msg>) {
         for _ in 0..480 {
             tree.update(1.0 / 240.0, 0.0, &Theme::default());

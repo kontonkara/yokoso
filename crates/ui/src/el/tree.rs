@@ -285,6 +285,10 @@ pub struct Tree<M> {
     /// Where each node was last laid out: scrolls move what they hold
     /// from there.
     laid: Vec<Rect>,
+    /// How far the scrolls each node is in had gone when it was laid out:
+    /// what glides heads for the place unscrolled, and a scroll never sets
+    /// it gliding.
+    unscroll: Vec<f32>,
     described: bool,
     /// A scrollbar fades once it has rested a while: a frame then.
     bar_wake: Option<std::time::Duration>,
@@ -320,6 +324,7 @@ impl<M> Default for Tree<M> {
             pointer: None,
             spare: HashMap::new(),
             laid: Vec::new(),
+            unscroll: Vec::new(),
             described: false,
             bar_wake: None,
         }
@@ -604,6 +609,17 @@ impl<M: Clone> Tree<M> {
         // New children of a staggering parent, counted to give each its turn.
         let mut turns: HashMap<usize, usize> = HashMap::new();
         let staggers: Vec<bool> = all.iter().map(|(el, _, _)| el.stagger).collect();
+        let mut unscroll: Vec<f32> = Vec::with_capacity(all.len());
+        for (_, _, parent) in &all {
+            let parent = parent.map_or(0.0, |parent| {
+                unscroll[parent]
+                    + match &all[parent].0.kind {
+                        Kind::Scroll(scroll) => scroll.scroll,
+                        _ => 0.0,
+                    }
+            });
+            unscroll.push(parent);
+        }
         // What is coming in now, and after how long: a staggered child, and
         // all that is new inside it.
         let mut entering: Vec<Option<f32>> = Vec::with_capacity(staggers.len());
@@ -622,7 +638,9 @@ impl<M: Clone> Tree<M> {
                 _ => None,
             })
             .collect();
-        for (((el, id, parent), rect), reach) in all.into_iter().zip(rects).zip(reach) {
+        for ((((el, id, parent), rect), reach), up) in
+            all.into_iter().zip(rects).zip(reach).zip(unscroll.iter().copied())
+        {
             let fresh = !self.states.contains_key(&id);
             let clip = parent.and_then(|parent| clips[parent]);
             clips.push(match &el.kind {
@@ -639,7 +657,7 @@ impl<M: Clone> Tree<M> {
             if el.glide {
                 // Placed the first time; from there on, it glides.
                 let placed = state.placed;
-                for (spring, to) in state.place.iter_mut().zip([rect.x, rect.y, rect.w, rect.h]) {
+                for (spring, to) in state.place.iter_mut().zip([rect.x, rect.y + up, rect.w, rect.h]) {
                     if placed {
                         spring.to(to);
                         // Sent somewhere new: it moves from the next frame.
@@ -688,6 +706,7 @@ impl<M: Clone> Tree<M> {
             });
         }
         self.laid = self.nodes.iter().map(|node| node.rect).collect();
+        self.unscroll = unscroll;
         // What is gone forgets its state.
         self.states.retain(|id, _| seen.contains(id));
         if self.hovered.is_some_and(|id| !seen.contains(&id)) {
@@ -1198,8 +1217,8 @@ impl<M: Clone> Tree<M> {
     }
 
     /// Where each element shows now: where it is, or for one that glides,
-    /// where its springs have come to, moved as far as a scroll moved it
-    /// since; what it holds goes with it.
+    /// where its springs have come to, unscrolled, less how far the scrolls
+    /// it is in have gone; what it holds goes with it.
     pub fn shown_rects(&self) -> Vec<Rect> {
         let Some(el) = &self.el else { return Vec::new() };
         let mut all = Vec::new();
@@ -1210,11 +1229,12 @@ impl<M: Clone> Tree<M> {
             let from = node.parent.map_or((0.0, 0.0), |parent| carried[parent]);
             let laid = self.laid.get(at).copied().unwrap_or(node.rect);
             let state = self.states.get(id).filter(|state| el.glide && state.placed);
-            // A glide is in laid out places, the parent's move in it already.
+            // A glide is in places unscrolled, the parent's move in it already.
             let (by, size) = match state {
                 Some(state) => {
                     let [x, y, w, h] = state.place.map(|spring| spring.value);
-                    ((x - laid.x, y - laid.y), (w, h))
+                    let up = self.unscroll.get(at).copied().unwrap_or(0.0);
+                    ((x - laid.x, y - up - laid.y), (w, h))
                 }
                 None => (from, (node.rect.w, node.rect.h)),
             };
