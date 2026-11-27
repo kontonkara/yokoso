@@ -7,6 +7,15 @@ ours() { niri msg -j windows | jq '[.[] | select(.app_id == "yokoso-settings")] 
 focused() { niri msg -j focused-window | jq -r .app_id; }
 [ "$(dump page)" = osd ] || fail "it opened at $(dump page), not osd"
 [ "$(ours)" = 1 ] || fail "$(ours) settings windows"
+# It floats, by the rule it wrote for niri's config to take in; this
+# first time, the rule came after it opened, and it floated itself.
+grep -q 'open-floating true' "$XDG_STATE_HOME/yokoso/niri.kdl" || fail "no rules for niri"
+floating() { niri msg -j windows | jq '.[] | select(.app_id == "yokoso-settings") | .is_floating'; }
+for _ in $(seq 30); do
+	[ "$(floating)" = true ] && break
+	sleep 0.1
+done
+[ "$(floating)" = true ] || fail "the window does not float"
 shot osd
 
 # Another window comes in front; a second call turns the page and raises it.
@@ -78,4 +87,7 @@ for _ in $(seq 50); do
 	sleep 0.1
 done
 [ "$(dump page)" = notifications ] || fail "opened again, it is at $(dump page)"
+# The rules were there before it opened: niri floated it by them alone.
+[ "$(floating)" = true ] ||
+	fail "opened again, it does not float"
 may_quit=1

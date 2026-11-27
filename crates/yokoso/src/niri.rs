@@ -312,37 +312,98 @@ pub fn act(action: Value) {
     });
 }
 
-/// Brings this process's window with `app_id` to the front, on a thread of
-/// its own: niri knows it by its pid.
-pub fn focus_own(app_id: &'static str) {
+/// This process's window with `app_id`, as niri describes it.
+fn own_window(app_id: &str) -> Option<Value> {
+    let path = socket()?;
     let pid = std::process::id();
-    let _ = std::thread::Builder::new().name("niri-focus".into()).spawn(move || {
-        let Some(path) = socket() else { return };
-        let reply = UnixStream::connect(&path).and_then(|mut stream| {
+    let reply = UnixStream::connect(&path)
+        .and_then(|mut stream| {
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
             writeln!(stream, "\"Windows\"")?;
             let mut reply = String::new();
             BufReader::new(stream).read_line(&mut reply)?;
             Ok(reply)
-        });
-        let Ok(reply) = reply else { return };
-        let id = serde_json::from_str::<Value>(&reply).ok().and_then(|reply| {
-            reply["Ok"]["Windows"].as_array()?.iter().find_map(|window| {
-                (window["pid"].as_u64() == Some(u64::from(pid)) && window["app_id"] == app_id)
-                    .then(|| window["id"].as_u64())
-                    .flatten()
-            })
-        });
-        match id {
+        })
+        .ok()?;
+    let reply: Value = serde_json::from_str(&reply).ok()?;
+    reply["Ok"]["Windows"]
+        .as_array()?
+        .iter()
+        .find(|window| window["pid"].as_u64() == Some(u64::from(pid)) && window["app_id"] == app_id)
+        .cloned()
+}
+
+/// Brings this process's window with `app_id` to the front, on a thread of
+/// its own: niri knows it by its pid.
+pub fn focus_own(app_id: &'static str) {
+    let _ = std::thread::Builder::new().name("niri-focus".into()).spawn(move || {
+        match own_window(app_id).and_then(|window| window["id"].as_u64()) {
             Some(id) => act(serde_json::json!({ "FocusWindow": { "id": id } })),
             None => tracing::warn!("niri does not know our window"),
         }
     });
 }
 
+/// Floats this process's window with `app_id` once it is there, if it
+/// opened tiled: niri took the rules in only after it opened, the first
+/// time they were written.
+pub fn float_own(app_id: &'static str) {
+    let _ = std::thread::Builder::new().name("niri-float".into()).spawn(move || {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(100));
+            if let Some(window) = own_window(app_id) {
+                if window["is_floating"] == false
+                    && let Some(id) = window["id"].as_u64()
+                {
+                    act(serde_json::json!({ "MoveWindowToFloating": { "id": id } }));
+                }
+                return;
+            }
+        }
+    });
+}
+
+/// What yokoso needs of niri's config, in a file of its own for niri to
+/// take in with `include optional=true "~/.local/state/yokoso/niri.kdl"`:
+/// the settings window floats. Without it all works, the window tiled.
+pub fn rules(settings_app_id: &str) -> String {
+    format!(
+        "// Written by yokoso: it won't stay if it's changed here.\n\
+         window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n"
+    )
+}
+
+/// The rules written where the include looks, unless they are there already:
+/// niri reads the file again each time it changes.
+/// Whether they were written now.
+pub fn write_rules(settings_app_id: &str) -> bool {
+    let path = crate::notes::Store::path().with_file_name("niri.kdl");
+    let rules = rules(settings_app_id);
+    if std::fs::read_to_string(&path).is_ok_and(|now| now == rules) {
+        return false;
+    }
+    let new = path.with_extension("kdl.new");
+    let written = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&new, &rules))
+        .and_then(|()| std::fs::rename(&new, &path));
+    if let Err(error) = &written {
+        tracing::warn!(%error, path = %path.display(), "niri's rules not written");
+    }
+    written.is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rules_float_the_settings_window_by_its_app_id() {
+        let rules = rules("yokoso-settings");
+        assert!(rules.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
+        assert!(rules.starts_with("// "));
+    }
 
     fn fed(lines: &[&str]) -> State {
         let mut state = State::default();

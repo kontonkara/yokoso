@@ -117,6 +117,14 @@ only. Its last page and size are kept in `$XDG_STATE_HOME/yokoso`.
 Its About page copies what was changed there as Nix or as TOML, to take into
 your config; then "Reset all" empties `overrides.toml`.
 
+What yokoso needs of niri's config it writes to
+`~/.local/state/yokoso/niri.kdl` (now: the settings window floats). Take it
+in from niri's `config.kdl`; niri reads it again as it changes:
+
+```kdl
+include optional=true "~/.local/state/yokoso/niri.kdl"
+```
+
 With Home Manager, the flake's module installs it and writes `config.toml`:
 
 ```nix

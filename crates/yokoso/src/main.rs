@@ -104,6 +104,7 @@ fn validate(file: Option<&String>) -> Result<(), String> {
 /// The shell: the bar on the main screen, or in a window to try it.
 fn shell(window: bool) -> Result<(), String> {
     let dir = config::dir();
+    let _ = niri::write_rules(settings::APP_ID);
     let config = config::load(&dir).unwrap_or_else(|error| {
         tracing::warn!(%error, "config not read: the defaults are in force");
         config::Config::default()
@@ -163,6 +164,10 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         Err(None) => {}
     }
     let dir = config::dir();
+    // Written just now, niri may take them in only after the window opens.
+    if niri::write_rules(settings::APP_ID) {
+        niri::float_own(settings::APP_ID);
+    }
     let mut socket = None;
     let done = yokoso_ui::app::run(settings::Settings::new(dir.clone(), page), |app| {
         socket = Some(ipc::listen(&app.ui, settings::SOCKET)?);

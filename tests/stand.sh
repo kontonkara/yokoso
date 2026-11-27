@@ -93,7 +93,7 @@ for _ in $(seq 50); do
 done
 export SWAYSOCK
 
-printf 'hotkey-overlay {\n\tskip-at-startup\n}\ngestures {\n\thot-corners {\n\t\toff\n\t}\n}\nprefer-no-csd\nanimations {\n\toff\n}\n' >"$work/niri.kdl"
+printf 'hotkey-overlay {\n\tskip-at-startup\n}\ngestures {\n\thot-corners {\n\t\toff\n\t}\n}\nprefer-no-csd\nanimations {\n\toff\n}\ninclude optional=true "%s/yokoso/niri.kdl"\n' "$XDG_STATE_HOME" >"$work/niri.kdl"
 WAYLAND_DISPLAY=$outer niri -c "$work/niri.kdl" >"$work/niri.log" 2>&1 &
 niri_pid=$!
 for _ in $(seq 100); do
