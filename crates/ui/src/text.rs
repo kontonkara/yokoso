@@ -4,7 +4,7 @@
 //! A paragraph is laid out once, in layout, at its surface's scale, so its
 //! glyphs sit on that scale's pixels; render only draws it.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, rc::Rc};
 
 use parley::{
     FontContext, FontFamily, FontFeatures, FontWeight, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
@@ -19,6 +19,22 @@ use crate::{
     geometry::{Color, Rect},
     paint::Painter,
 };
+
+/// What a paragraph was laid out from.
+#[derive(PartialEq, Eq, Hash)]
+struct LaidKey {
+    text: String,
+    size: u32,
+    weight: u32,
+    family: Option<String>,
+    tabular: bool,
+    scale: u32,
+    width: Option<u32>,
+    ellipsis: bool,
+}
+
+/// How many paragraphs are kept laid out at most.
+const LAID_MOST: usize = 4096;
 
 /// How a piece of text looks.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,9 +60,11 @@ impl Default for Style {
     }
 }
 
-/// Text laid out at one scale: drawn as often as wanted.
+/// Text laid out at one scale: drawn as often as wanted. Held in common:
+/// a copy costs nothing.
+#[derive(Clone)]
 pub struct Paragraph {
-    layout: Layout<()>,
+    layout: Rc<Layout<()>>,
     scale: f32,
 }
 
@@ -137,6 +155,10 @@ pub struct Text {
     layouts: LayoutContext<()>,
     scaler: ScaleContext,
     glyphs: HashMap<GlyphKey, Option<Glyph>>,
+    /// What was laid out, by what it was laid out from: layout asks for the
+    /// same text many times a pass, and a page described anew holds mostly
+    /// what it held.
+    laid: HashMap<LaidKey, Paragraph>,
 }
 
 impl Default for Text {
@@ -152,6 +174,7 @@ impl Text {
             layouts: LayoutContext::new(),
             scaler: ScaleContext::new(),
             glyphs: HashMap::new(),
+            laid: HashMap::new(),
         }
     }
 
@@ -159,6 +182,30 @@ impl Text {
     /// that's given; with `ellipsis`, kept to one line that ends in "…" where
     /// it doesn't fit.
     pub fn layout(&mut self, text: &str, style: &Style, scale: f32, width: Option<f32>, ellipsis: bool) -> Paragraph {
+        let key = LaidKey {
+            text: text.to_owned(),
+            size: style.size.to_bits(),
+            weight: style.weight.to_bits(),
+            family: style.family.clone(),
+            tabular: style.tabular,
+            scale: scale.to_bits(),
+            width: width.map(f32::to_bits),
+            ellipsis,
+        };
+        if let Some(laid) = self.laid.get(&key) {
+            return laid.clone();
+        }
+        let laid = self.lay(text, style, scale, width, ellipsis);
+        // Text that keeps changing, a clock's, would pile up: all goes at a
+        // bound, and what is shown is laid out again once.
+        if self.laid.len() >= LAID_MOST {
+            self.laid.clear();
+        }
+        self.laid.insert(key, laid.clone());
+        laid
+    }
+
+    fn lay(&mut self, text: &str, style: &Style, scale: f32, width: Option<f32>, ellipsis: bool) -> Paragraph {
         let max = width.map(|width| width * scale);
         let mut layout = self.build(text, style, scale);
         if ellipsis {
@@ -173,7 +220,10 @@ impl Text {
         } else {
             layout.break_all_lines(max);
         }
-        Paragraph { layout, scale }
+        Paragraph {
+            layout: Rc::new(layout),
+            scale,
+        }
     }
 
     fn build(&mut self, text: &str, style: &Style, scale: f32) -> Layout<()> {
