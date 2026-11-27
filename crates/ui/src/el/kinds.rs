@@ -55,8 +55,10 @@ pub fn pending<M>(kind: &Kind<M>) -> bool {
 }
 
 /// Aims its springs at what the description says: a toggle's thumb at its
-/// side. The first time there, at once.
-pub fn settle<M>(kind: &Kind<M>, state: &mut State) {
+/// side. The first time there, at once. True when it set one moving: the
+/// next frame must come.
+pub fn settle<M>(kind: &Kind<M>, state: &mut State) -> bool {
+    let mut moving = false;
     let target = match kind {
         Kind::Toggle { on, .. } => Some(if *on { 1.0 } else { 0.0 }),
         Kind::Slider(slider) => Some(slider.fraction(slider.value)),
@@ -68,9 +70,11 @@ pub fn settle<M>(kind: &Kind<M>, state: &mut State) {
         if state.known && matches!(kind, Kind::Tile(_)) && (state.value.target - target).abs() > 0.5 {
             state.pop.snap(0.7);
             state.pop.to(1.0);
+            moving = true;
         }
         if state.known {
             state.value.to(target);
+            moving |= state.value.is_moving();
         } else {
             state.value.snap(target);
         }
@@ -82,10 +86,12 @@ pub fn settle<M>(kind: &Kind<M>, state: &mut State) {
             state.was = Some(std::mem::take(&mut state.text));
             state.roll.snap(0.0);
             state.roll.to(1.0);
+            moving = true;
         }
         state.text = t.text.clone();
     }
     state.known = true;
+    moving
 }
 
 /// Text's style from the theme's tokens.

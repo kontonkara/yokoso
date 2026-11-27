@@ -687,7 +687,8 @@ impl<M: Clone> Tree<M> {
                 state.pop.snap(0.35);
                 state.pop_wait = wait + POP_AFTER;
             }
-            kinds::settle(&el.kind, state);
+            // What it set moving moves from the next frame: one is asked for.
+            self.arrived |= kinds::settle(&el.kind, state);
             if kinds::pending(&el.kind) {
                 // It pulses from the next frame on: one is asked for.
                 self.pending.insert(id);
@@ -1780,6 +1781,35 @@ mod tests {
         let state = tree.state(id).unwrap();
         assert_eq!(state.was.as_deref(), Some("12:30"));
         assert!(state.roll.is_moving());
+    }
+
+    #[test]
+    fn what_layout_sets_moving_asks_for_the_next_frame() {
+        let view = |time: &str, on: bool| {
+            El::column(
+                0.0,
+                vec![El::text(time, Type::Body).rolling(), El::toggle(on, false, Some(()))],
+            )
+        };
+        let mut tree = Tree::<()>::default();
+        let space = Rect::new(0.0, 0.0, 300.0, 300.0);
+        tree.set(view("12:30:00", false));
+        tree.layout_with(space, &mut measure);
+        while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
+        assert_eq!(tree.wake(), None, "at rest");
+        // A frame steps its springs before it lays out: what starts rolling
+        // there has a frame after, or it shows standing at its start.
+        tree.set(view("12:30:01", false));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(tree.wake(), Some(std::time::Duration::ZERO), "rolled");
+        while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
+        tree.set(view("12:30:01", true));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(tree.wake(), Some(std::time::Duration::ZERO), "switched");
+        while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
+        tree.set(view("12:30:01", true));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(tree.wake(), None, "the same again");
     }
 
     #[test]

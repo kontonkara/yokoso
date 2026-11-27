@@ -29,8 +29,12 @@ shot blue
 [ "$(pixel 500 28)" != "$light" ] || fail "the accent did not change the bar: $light"
 [ "$(theme seed | jq -c 'map(. * 255 | round)')" = '[51,102,255,255]' ] || fail "the seed is $(theme seed)"
 
-# At rest after the change: nothing is drawn but the clock's minute.
+# At rest after the change: nothing is drawn but the clock's minute, and
+# that rolls in: measured clear of a minute's turning.
 sleep 1.2
+if [ "$(date +%S)" -ge 55 ]; then
+	sleep "$(awk "BEGIN { print 61 - $(date +%S) - $(date +%N) / 1e9 }")"
+fi
 frames=$("$binary" msg stats | jq .frames)
 sleep 2
 [ $(($("$binary" msg stats | jq .frames) - frames)) -le 1 ] || fail "frames go on after the look changed"

@@ -16,3 +16,24 @@ then=$(says)
 [ "$then" != "$first" ] || fail "the clock stood at $first"
 sleep 1.1
 [ "$(says)" != "$then" ] || fail "the clock stood at $then"
+
+# On the screen too, every second: each one's digits rolled in, never
+# standing where they started.
+read -r cx cw <<EOT
+$("$binary" msg dump | jq -r '[.bars[] | select(.place | startswith("Screen")) | .clock][0] | "\(.[0] | floor) \(.[2] | ceil)"')
+EOT
+clock_seen() {
+	# Past the half of a second: a roll begun at its start has ended.
+	sleep "$(awk "BEGIN { f = $(date +%N) / 1e9; print (f < 0.6 ? 0.6 : 1.6) - f }")"
+	shot "clock-$1"
+	magick "$last_shot" -crop "$((cw + 40))x64+$((cx - 20))+0" +repage "$out/clock-$1-cut.png"
+}
+# Pixels plainly unlike between two: a digit that changed, not a sliver of
+# one rolling in.
+unlike() { magick compare -metric AE -fuzz 30% "$out/clock-$1-cut.png" "$out/clock-$2-cut.png" null: 2>&1 | cut -d" " -f1; }
+clock_seen 0
+for second in 1 2 3 4; do
+	clock_seen "$second"
+	[ "$(awk "BEGIN { print ($(unlike $((second - 1)) "$second") > 1) }")" = 1 ] ||
+		fail "the screen showed the same clock two seconds running: clock-$second.png"
+done
