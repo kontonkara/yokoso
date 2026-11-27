@@ -19,6 +19,7 @@ use crate::config;
 
 use store::{Key, Store};
 
+mod bar_page;
 mod store;
 
 /// The app id it goes by, and finds itself by in niri.
@@ -140,6 +141,8 @@ pub enum Msg {
     Set(Key, toml::Value),
     /// A setting back to the config's.
     Reset(Key),
+    /// Settings of one row back to the config's.
+    ResetKeys(Vec<Key>),
     /// Everything back to the config: asked first, done on the second press.
     ResetAll,
     /// The accent's field, as typed.
@@ -163,6 +166,21 @@ pub enum Msg {
     /// A notification as if from the app of a rule, with its words; or
     /// from no app in particular.
     TryNote(Option<usize>),
+    /// What a click runs, shown or put away.
+    Advanced,
+    /// A screen the bar is on, or not, by its description.
+    Screen(String, bool),
+    /// A part up (-1) or down (1) in its place, by place and part.
+    ModuleMove(usize, usize, i32),
+    /// A part to another place.
+    ModuleTo(usize, usize, usize),
+    ModuleRemove(usize, usize),
+    /// A part on the bar, at its end.
+    ModuleAdd(crate::config::Module),
+    /// A VPN name to add, as typed; added; one removed.
+    VpnNew(String),
+    VpnAdd,
+    VpnRemove(usize),
 }
 
 const THEME: Key = &["look", "theme"];
@@ -230,6 +248,14 @@ pub struct Settings {
     narrow: bool,
     /// Too narrow for controls beside their names: below them.
     stacked: bool,
+    /// What a click runs shows.
+    advanced: bool,
+    /// A VPN name to add, as typed.
+    vpn_new: String,
+    /// The screens there are, as the app last told; new ones build the
+    /// page anew.
+    outputs: std::cell::RefCell<Vec<Output>>,
+    outputs_new: std::cell::Cell<bool>,
 }
 
 /// Narrower than this, logical pixels, the pages show by their icons.
@@ -274,6 +300,10 @@ impl Settings {
             stale: true,
             narrow: kept.size.0 < NARROW as u32,
             stacked: kept.size.0 < STACKED as u32,
+            advanced: false,
+            vpn_new: String::new(),
+            outputs: std::cell::RefCell::new(Vec::new()),
+            outputs_new: std::cell::Cell::new(false),
             kept,
         }
     }
@@ -295,6 +325,12 @@ impl Settings {
                 if key == ACCENT {
                     self.accent = None;
                 }
+            }
+            Msg::ResetKeys(keys) => {
+                for key in keys {
+                    self.apply(Msg::Reset(key));
+                }
+                return;
             }
             Msg::ResetAll if self.confirming => {
                 self.problem = self.store.reset_all().err();
@@ -326,27 +362,49 @@ impl Settings {
                     Err(None) => Some("No pill: the shell is not running".into()),
                 };
             }
-            Msg::Typed(key, place, text) => {
-                match place {
-                    // A rule's command: words, at least one.
-                    Some(at) => {
-                        let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-                        if !words.is_empty() {
-                            self.change_rules(|rules| {
-                                if let Some(rule) = rules.get_mut(at) {
-                                    rule.run = words;
-                                }
-                            });
-                        }
-                    }
-                    // A time of day, or none.
-                    None => {
-                        if time_ok(&text) {
-                            self.problem = self.store.set(key, toml::Value::String(text.clone())).err();
-                        }
+            Msg::Typed(key, place, text) => self.take_typed(key, place, text),
+            Msg::Advanced => self.advanced = !self.advanced,
+            Msg::Screen(screen, on) => self.set_screen(screen, on),
+            Msg::ModuleMove(section, at, by) => self.change_modules(|places| {
+                let parts = &mut places[section];
+                let to = at as i64 + i64::from(by);
+                if at < parts.len() && to >= 0 && (to as usize) < parts.len() {
+                    parts.swap(at, to as usize);
+                }
+            }),
+            Msg::ModuleTo(section, at, to) => self.change_modules(|places| {
+                if section != to && at < places[section].len() {
+                    let module = places[section].remove(at);
+                    places[to].push(module);
+                }
+            }),
+            Msg::ModuleRemove(section, at) => self.change_modules(|places| {
+                if at < places[section].len() {
+                    places[section].remove(at);
+                }
+            }),
+            Msg::ModuleAdd(module) => self.change_modules(|places| places[2].push(module)),
+            Msg::VpnNew(text) => self.vpn_new = text,
+            Msg::VpnAdd => {
+                let name = self.vpn_new.trim().to_owned();
+                if !name.is_empty() {
+                    let mut names = self.store.config.bar.network.vpn.clone();
+                    names.push(name);
+                    let value = toml::Value::Array(names.into_iter().map(toml::Value::String).collect());
+                    self.problem = self.store.set(bar_page::VPN, value).err();
+                    if self.problem.is_none() {
+                        self.vpn_new.clear();
                     }
                 }
-                self.typed.insert((key, place), text);
+            }
+            Msg::VpnRemove(at) => {
+                self.typed.retain(|(key, _), _| *key != bar_page::VPN);
+                let mut names = self.store.config.bar.network.vpn.clone();
+                if at < names.len() {
+                    names.remove(at);
+                }
+                let value = toml::Value::Array(names.into_iter().map(toml::Value::String).collect());
+                self.problem = self.store.set(bar_page::VPN, value).err();
             }
             Msg::RuleApp(at, app) => self.change_rules(|rules| {
                 if let Some(rule) = rules.get_mut(at) {
@@ -432,29 +490,6 @@ impl Settings {
         };
     }
 
-    /// Whether a field typed in still says what is in force, or says what
-    /// can't be written yet: then it stays as typed.
-    fn still_typed(&self, key: Key, place: Option<usize>, text: &str) -> bool {
-        let notifications = &self.store.config.notifications;
-        match place {
-            Some(at) => {
-                let words: Vec<&str> = text.split_whitespace().collect();
-                words.is_empty()
-                    || notifications
-                        .rules
-                        .get(at)
-                        .is_some_and(|rule| rule.run.iter().map(String::as_str).eq(words))
-            }
-            None => {
-                let now = if key == QUIET_FROM {
-                    &notifications.quiet_from
-                } else {
-                    &notifications.quiet_until
-                };
-                !time_ok(text) || now == text
-            }
-        }
-    }
     /// A file changed on disk: the window shows it, and looks as the shell.
     fn reload(&mut self, ui: &mut Ui<Self>) {
         let was = (self.store.config.look.clone(), self.store.config.motion.clone());
@@ -515,8 +550,8 @@ impl Settings {
             Page::Look => content.extend(self.look()),
             Page::Osd => content.extend(self.osd()),
             Page::Notifications => content.extend(self.notifications()),
+            Page::Bar => content.extend(self.bar_page()),
             Page::About => content.push(self.about()),
-            _ => {}
         }
         El::row(
             sizes.pad * 2.0,
@@ -584,8 +619,14 @@ impl Settings {
     }
 
     fn setting_at(&self, key: Key, name: &str, about: &str, control: El<Msg>, below: bool) -> El<Msg> {
+        self.setting_of(key, &[key], name, about, control, below)
+    }
+
+    /// A setting of several keys, `key` naming it: changed if any is, all
+    /// back at once.
+    fn setting_of(&self, key: Key, keys: &[Key], name: &str, about: &str, control: El<Msg>, below: bool) -> El<Msg> {
         let sizes = &self.theme.sizes;
-        let changed = self.store.changed(key);
+        let changed = keys.iter().any(|key| self.store.changed(key));
         let dot = if changed {
             El::block(Ink::Primary, 3.0)
         } else {
@@ -612,7 +653,7 @@ impl Settings {
                 El::press(
                     0.0,
                     vec![El::icon("reset").ink(Ink::OnSurfaceVariant)],
-                    Some(Msg::Reset(key)),
+                    Some(Msg::ResetKeys(keys.to_vec())),
                 )
                 .padding(Edges::all(8.0))
                 .tooltip("Back to the config's")
@@ -821,11 +862,8 @@ impl Settings {
     }
 
     /// A time of day or none, written once it is one.
-    fn time_field(&self, key: Key, now: &str) -> El<Msg> {
-        let typed = self.typed.get(&(key, None)).cloned().unwrap_or_else(|| now.to_owned());
-        El::field(typed.clone(), "none", Some(move |text| Msg::Typed(key, None, text)))
-            .invalid(!time_ok(&typed))
-            .width(Size::Fixed(110.0))
+    fn time_field(&self, key: Key) -> El<Msg> {
+        self.typed_field(key, None, "none", Size::Fixed(110.0))
     }
 
     fn notifications(&self) -> Vec<El<Msg>> {
@@ -834,7 +872,7 @@ impl Settings {
         let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
         let time = |key: Key, now: &str, name: &str, about: &str| {
             let typed = self.typed.get(&(key, None)).map_or(now, String::as_str);
-            let mut control = vec![self.time_field(key, now).key(("time", key.join(".")))];
+            let mut control = vec![self.time_field(key).key(("time", key.join(".")))];
             if !time_ok(typed) {
                 control.push(El::text("A time as 23:00, or none", Type::Small).ink(Ink::Error));
             }
@@ -1080,7 +1118,11 @@ impl Shell for Settings {
     type Key = ();
     type Message = ();
 
-    fn surfaces(&self, _: &[Output]) -> Vec<((), Spec)> {
+    fn surfaces(&self, outputs: &[Output]) -> Vec<((), Spec)> {
+        if *self.outputs.borrow() != outputs {
+            *self.outputs.borrow_mut() = outputs.to_vec();
+            self.outputs_new.set(true);
+        }
         let spec = WindowSpec {
             title: "yokoso settings".into(),
             app_id: APP_ID.into(),
@@ -1126,6 +1168,9 @@ impl Shell for Settings {
 
     fn layout(&mut self, _: (), view: &View, text: &mut Text) {
         self.kept.size = (view.width.round() as u32, view.height.round() as u32);
+        if self.outputs_new.take() {
+            self.stale = true;
+        }
         if (view.width < NARROW, view.width < STACKED) != (self.narrow, self.stacked) {
             (self.narrow, self.stacked) = (view.width < NARROW, view.width < STACKED);
             self.stale = true;
@@ -1228,6 +1273,7 @@ impl Settings {
                 json!(at_rect(self.tree.rect_of(("show", word)))),
             );
         }
+        self.bar_rects(&mut rects);
         for (name, seed) in ACCENTS {
             rects.insert(name.to_lowercase(), json!(at_rect(self.tree.rect_of(("swatch", seed)))));
         }
@@ -1268,6 +1314,8 @@ impl crate::ipc::Answer for Settings {
                 "speed": self.store.config.motion.speed,
                 "osd": { "duration": self.store.config.osd.duration, "hidden": self.store.config.osd.hidden },
                 "notifications": self.store.config.notifications,
+                "bar": self.store.config.bar,
+                "outputs": self.outputs.borrow().iter().map(|o| [o.name.clone(), o.description.clone()]).collect::<Vec<_>>(),
                 "rects": self.rects(),
                 "pages": Page::ALL.iter().map(|page| {
                     self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])

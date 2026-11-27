@@ -1,0 +1,81 @@
+# The bar's page: its edge, size, parts, clock, VPN names, screens and what
+# a click runs, written to overrides.toml as they are right; the shell's bar
+# changes as they are.
+. "${script%/*}/settings.inc"
+screen_bar() { "$binary" msg dump | jq -r "[.bars[] | select(.place | startswith(\"Screen\"))][0].$1"; }
+with_bar
+float
+niri msg action set-window-height --id "$id" 820
+sleep 0.5
+[ "$(dump page)" = bar ] || fail "it opened at $(dump page)"
+shot page
+
+# At the bottom: written, and the shell's bar goes there.
+pick bar.position 1
+grep -q '^position = "bottom"$' "$conf/overrides.toml" || fail "overrides.toml has: $(cat "$conf/overrides.toml")"
+sleep 0.6
+shot bottom
+[ "$(pixel 700 872)" != "$(pixel 700 3)" ] || fail "no bar at the bottom"
+press bar.position.reset
+sleep 0.6
+grep -q 'position' "$conf/overrides.toml" && fail "the reset left $(cat "$conf/overrides.toml")"
+
+# Its height, from the slider's start: a whole number.
+press bar.height 0.02
+grep -qE '^height = 2[4-9]$' "$conf/overrides.toml" || fail "the height is written as $(grep height "$conf/overrides.toml")"
+
+# Parts: the battery off, the clock to the end and up one, and the battery
+# back on, at the end.
+press module-remove.battery
+sleep 0.6
+[ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
+[ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
+pick module-place.clock 1
+[ "$(dump 'bar.center | length')" = 0 ] && [ "$(dump 'bar.right | last')" = clock ] || fail "the clock went to $(dump bar)"
+press module-up.clock
+sleep 0.3
+[ "$(dump 'bar.right | .[-2]')" = clock ] || fail "up one, the end is $(dump bar.right)"
+pick module-add 1
+[ "$(dump 'bar.right | last')" = battery ] || fail "added, the end is $(dump bar.right)"
+sleep 0.6
+[ "$(screen_bar battery)" != null ] || fail "the shell's bar has no battery back"
+shot parts
+# All three places back at once, the shell's bar with them.
+press bar.right.reset
+sleep 0.6
+[ "$(dump 'bar.center' | jq -c .)" = '["clock"]' ] && ! grep -qE '^(left|center|right) =' "$conf/overrides.toml" ||
+	fail "the parts' reset left $(dump bar.center) and $(grep -E '^(left|center|right)' "$conf/overrides.toml")"
+
+# The clock: what strftime does not take is not written, what it takes is.
+typed text.bar.clock.format "%H:%Q"
+grep -q '^format = "%H:%Q"$' "$conf/overrides.toml" && fail "a wrong format was written: $(cat "$conf/overrides.toml")"
+typed text.bar.clock.format "%H:%M:%S"
+grep -q '^format = "%H:%M:%S"$' "$conf/overrides.toml" || fail "the format is written as $(grep format "$conf/overrides.toml")"
+sleep 0.6
+bar time | grep -qE '^[0-9]{2}:[0-9]{2}:[0-9]{2}$' || fail "the shell's clock says $(bar time)"
+
+# VPN names: one added, and removed.
+typed vpn-new "Office"
+press vpn-add
+sleep 0.3
+grep -q '^vpn = \["Office"\]$' "$conf/overrides.toml" || fail "the names are written as $(grep vpn "$conf/overrides.toml")"
+press vpn-remove.0
+sleep 0.3
+grep -q '^vpn' "$conf/overrides.toml" && fail "removed, the names are $(grep vpn "$conf/overrides.toml")"
+
+# The screen it is on, chosen and let go: as the main one, it stays.
+screen=$(dump 'outputs[0][0]')
+press "screen.$screen"
+sleep 0.4
+grep -q '^screens = \[".*"\]$' "$conf/overrides.toml" || fail "the screens are written as $(grep screens "$conf/overrides.toml")"
+press "screen.$screen"
+sleep 0.4
+grep -q '^screens' "$conf/overrides.toml" && fail "let go, the screens are $(grep screens "$conf/overrides.toml")"
+
+# What a click runs: out of the way until asked for; words.
+[ "$(dump 'rects["text.bar.battery.on_click"]')" = null ] || fail "the commands show before they are asked for"
+press advanced
+sleep 0.3
+typed text.bar.battery.on_click "true now"
+grep -q '^on_click = \["true", "now"\]$' "$conf/overrides.toml" || fail "the command is written as $(grep on_click "$conf/overrides.toml")"
+shot advanced
