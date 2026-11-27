@@ -1509,6 +1509,9 @@ impl Bar {
             modules
                 .iter()
                 .filter_map(|module| self.module(place, *module))
+                // Moved to another place, a part glides there; new, it
+                // comes in, and taken off, it fades where it was.
+                .map(|part| part.glide().roams())
                 .collect()
         };
         let mut end = vec![El::spacer().width(Size::Fill(1.0))];
@@ -1572,6 +1575,20 @@ const BTN_RIGHT: u32 = 0x111;
 
 /// Timers fire this long after the change, never just before it.
 const SLACK: Duration = Duration::from_millis(5);
+
+/// The keys the bar's parts are laid out by, for `msg dump`.
+const PART_KEYS: [&str; 10] = [
+    "workspaces",
+    "media",
+    "clock",
+    "privacy",
+    "tray",
+    "layout",
+    "network",
+    "sound",
+    "battery",
+    "notifications",
+];
 
 /// The screens a bar goes on: those the config names, by description or
 /// connector; else the main one, the built-in screen or the first.
@@ -2267,6 +2284,12 @@ impl crate::ipc::Answer for Bar {
                         "role": format!("{:?}", node.role),
                         "rect": [node.rect.x, node.rect.y, node.rect.w, node.rect.h],
                     })).collect::<Vec<_>>(),
+                    "leaving": surface.tree.leaving_count(),
+                    // Where each part shows now, gliding: across, and how wide.
+                    "shown": (PART_KEYS
+                        .iter()
+                        .filter_map(|key| Some((key.to_string(), surface.tree.shown_of(*key).map(|r| json!([r.x, r.w]))?)))
+                        .collect::<serde_json::Map<_, _>>()),
                     "clock": surface.tree.rect_of("clock").map(|r| [r.x, r.y, r.w, r.h]),
                     "layout": surface.tree.rect_of("layout").map(|r| [r.x, r.y, r.w, r.h]),
                     "battery": surface.tree.rect_of("battery").map(|r| [r.x, r.y, r.w, r.h]),

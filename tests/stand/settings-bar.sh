@@ -29,6 +29,14 @@ grep -qE '^height = 2[4-9]$' "$conf/overrides.toml" || fail "the height is writt
 # place, here below its Add; up one by the arrows;
 # the battery back on at the end by that place's Add.
 press module-remove.battery
+# Taken off, it fades on the shell's bar where it was a moment.
+on_bar() { "$binary" msg dump | jq -r "[.bars[] | select(.place | startswith(\"Screen\"))][0] | $1"; }
+fading=
+for _ in $(seq 60); do
+	[ "$(on_bar '(.leaving // 0) >= 1')" = true ] && fading=1 && break
+	sleep 0.03
+done
+[ -n "$fading" ] || fail "taken off, the battery did not fade on the shell's bar"
 sleep 0.6
 [ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
 [ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
@@ -57,8 +65,16 @@ EOT
 read -r ex ey <<EOT
 $(origin | { read -r wx wy; "$binary" msg --settings dump | jq -r ".rects[\"module-add.2\"] | \"\\($wx + .[0] + .[2] / 2 | floor) \\($wy + .[1] + .[3] + 3 | floor)\""; })
 EOT
-drag "$cx" "$cy" "$ex" "$ey"
-sleep 0.3
+"${binary%/*}/examples/pointer" to "$cx" "$cy" down to $((cx + 2)) $((cy + 8)) to $(((cx + ex) / 2)) $(((cy + ey) / 2)) to "$ex" "$ey" wait 100 up
+# On the shell's bar it glides there: seen on its way, then where it is laid.
+gliding=
+for _ in $(seq 100); do
+	[ "$(on_bar '.shown.clock as $s | if $s == null or .clock == null then false else ($s[0] - .clock[0] | fabs > 1) end')" = true ] && gliding=1 && break
+	sleep 0.02
+done
+[ -n "$gliding" ] || fail "the shell's bar clock did not glide to its new place"
+sleep 0.8
+[ "$(on_bar '.shown.clock[0] - .clock[0] | fabs < 0.5')" = true ] || fail "the shell's bar clock did not come to its place: $(on_bar '[.shown.clock, .clock]')"
 [ "$(dump 'bar.center | length')" = 0 ] && [ "$(dump 'bar.right | last')" = clock ] || fail "the clock went to $(dump bar)"
 [ "$(screen_bar clock)" != null ] || fail "the shell's bar lost its clock"
 # Focused by a click, it takes the arrows: up one in its place.
