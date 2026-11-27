@@ -210,24 +210,95 @@ pub struct Debug {
     pub overlay: bool,
 }
 
-/// How the shell looks: dark or light, and the color its scheme grows from.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+/// How the shell looks: whose colors, dark or light, and the accent.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
+    pub palette: Source,
+    /// For Material's colors; a base16 scheme is dark or light itself.
     pub theme: Shade,
-    /// "#rrggbb".
-    #[serde(deserialize_with = "color", serialize_with = "color_out")]
-    pub accent: Color,
+    /// "#rrggbb", or a base16 slot, "base09"; none for the palette's own:
+    /// base09 of a scheme, Material's peach.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Accent>,
 }
 
-impl Default for Look {
-    fn default() -> Self {
-        let palette = Palette::default();
-        Self {
-            theme: if palette.dark { Shade::Dark } else { Shade::Light },
-            accent: palette.seed,
+/// Where the colors come from.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    /// Stylix's scheme where there is one, else Material's.
+    #[default]
+    Auto,
+    /// Stylix's base16 scheme, `$XDG_CONFIG_HOME/stylix/palette.json`.
+    Stylix,
+    /// Material 3's, made from the accent.
+    Material,
+}
+
+/// An accent: a color, or a slot of the base16 scheme.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Accent {
+    Color(Color),
+    Slot(usize),
+}
+
+impl Accent {
+    /// "#rrggbb" or "base08" to "base0F", any case.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Some(slot) = text.to_lowercase().strip_prefix("base0") {
+            return usize::from_str_radix(slot, 16)
+                .ok()
+                .filter(|_| slot.len() == 1)
+                .map(Accent::Slot);
+        }
+        (text.len() == 7 && text.starts_with('#'))
+            .then(|| Color::hex(text))
+            .flatten()
+            .map(Accent::Color)
+    }
+
+    pub fn word(self) -> String {
+        match self {
+            Accent::Color(color) => {
+                let [r, g, b, _] = color.0.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                format!("#{r:02x}{g:02x}{b:02x}")
+            }
+            Accent::Slot(slot) => format!("base{slot:02X}"),
         }
     }
+}
+
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Accent::parse(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!(
+                "not an accent: {text:?}, want \"#rrggbb\" or a slot, \"base09\""
+            ))
+        })
+    }
+}
+
+impl Serialize for Accent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.word())
+    }
+}
+
+/// Stylix's base16 scheme, as it writes it for anything to read, beside
+/// yokoso's config: none where there is none, or it can't be read.
+pub fn stylix() -> Option<[Color; 16]> {
+    let path = dir().parent()?.join("stylix/palette.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mut base = [Color::WHITE; 16];
+    for (slot, color) in base.iter_mut().enumerate() {
+        let hex = json.get(format!("base{slot:02X}"))?.as_str()?;
+        *color = Color::hex(&format!("#{}", hex.trim_start_matches('#')))?;
+    }
+    Some(base)
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -295,9 +366,30 @@ impl Config {
     /// The theme the shell draws with: the look and the motion asked for,
     /// the rest as it comes.
     pub fn theme(&self) -> Theme {
+        let scheme = match self.look.palette {
+            Source::Material => None,
+            Source::Auto | Source::Stylix => stylix(),
+        };
+        self.theme_with(scheme)
+    }
+
+    /// The theme, with `scheme` as the base16 one there is.
+    pub fn theme_with(&self, scheme: Option<[Color; 16]>) -> Theme {
+        let seed = match (self.look.accent, &scheme) {
+            (Some(Accent::Color(color)), _) => color,
+            (Some(Accent::Slot(slot)), Some(base)) => base[slot.min(15)],
+            (None, Some(base)) => base[0x9],
+            (_, None) => Palette::default().seed,
+        };
+        let dark = match &scheme {
+            // A scheme whose background is darker than its text is dark.
+            Some(base) => base[0].0[..3].iter().sum::<f32>() < base[5].0[..3].iter().sum::<f32>(),
+            None => self.look.theme == Shade::Dark,
+        };
         let palette = Palette {
-            seed: self.look.accent,
-            dark: self.look.theme == Shade::Dark,
+            seed,
+            dark,
+            base16: scheme,
             ..Palette::default()
         };
         let preset = match self.motion.preset {
@@ -412,6 +504,17 @@ pub fn watch(dir: PathBuf, changed: impl Fn(Result<Config, String>) + Send + 'st
             WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO | WatchMask::CREATE | WatchMask::DELETE,
         )
         .map_err(|error| format!("{}: {error}", dir.display()))?;
+    // Stylix's scheme beside it: a rebuild that changes it changes the look.
+    if let Some(stylix) = dir
+        .parent()
+        .map(|config| config.join("stylix"))
+        .filter(|stylix| stylix.is_dir())
+    {
+        let _ = inotify.watches().add(
+            &stylix,
+            WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO | WatchMask::CREATE | WatchMask::DELETE,
+        );
+    }
     std::thread::Builder::new()
         .name("config".into())
         .spawn(move || {
@@ -422,7 +525,7 @@ pub fn watch(dir: PathBuf, changed: impl Fn(Result<Config, String>) + Send + 'st
                 };
                 let ours = events
                     .filter_map(|event| event.name.map(|name| name.to_string_lossy().into_owned()))
-                    .any(|name| FILES.contains(&name.as_str()));
+                    .any(|name| FILES.contains(&name.as_str()) || name == "palette.json");
                 if !ours {
                     continue;
                 }
@@ -490,8 +593,31 @@ mod tests {
     }
 
     #[test]
-    fn no_look_nor_motion_is_the_theme_chosen_live() {
-        assert_eq!(Config::default().theme(), Theme::default());
+    fn no_look_nor_motion_and_no_scheme_is_the_theme_chosen_live() {
+        assert_eq!(Config::default().theme_with(None), Theme::default());
+    }
+
+    #[test]
+    fn a_scheme_gives_the_colors_and_its_base09_or_the_slot_asked_for_the_accent() {
+        let base: [Color; 16] =
+            std::array::from_fn(|slot| Color::hex(&format!("#{:02x}{:02x}{:02x}", slot * 16, slot * 8, 40)).unwrap());
+        let mut config = Config::default();
+        let theme = config.theme_with(Some(base));
+        assert_eq!((theme.colors.surface, theme.palette.seed), (base[0], base[9]));
+        assert!(theme.palette.dark, "its background darker than its text");
+        config.look.accent = Accent::parse("base0D");
+        assert_eq!(config.theme_with(Some(base)).palette.seed, base[0xD]);
+        config.look.accent = Accent::parse("#123456");
+        assert_eq!(
+            config.theme_with(Some(base)).palette.seed,
+            Color::hex("#123456").unwrap()
+        );
+        // Material's asked for: no scheme, whatever there is.
+        config.look.palette = Source::Material;
+        assert_eq!(config.theme().palette.base16, None);
+        assert_eq!(Accent::parse("base10"), None);
+        assert_eq!(Accent::parse("BASE0f"), Some(Accent::Slot(15)));
+        assert_eq!(Accent::Slot(9).word(), "base09");
     }
 
     #[test]
@@ -503,7 +629,7 @@ mod tests {
                 "[look]\ntheme = \"light\"\naccent = \"#3366ff\"\n[motion]\npreset = \"calm\"\nspeed = 2\nmode = \"reduced\"\n",
             )],
         );
-        let theme = load(&dir).unwrap().theme();
+        let theme = load(&dir).unwrap().theme_with(None);
         assert!(!theme.palette.dark);
         assert_eq!(theme.palette.seed, Color::hex("#3366ff").unwrap());
         assert_eq!(theme.motion.global, Preset::Calm.params());

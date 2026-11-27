@@ -192,6 +192,7 @@ pub enum Msg {
     VpnRemove(usize),
 }
 
+const PALETTE: Key = &["look", "palette"];
 const THEME: Key = &["look", "theme"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
@@ -529,12 +530,10 @@ impl Settings {
                 crate::notify::send(app, "A test notification".into(), body);
             }
             Msg::Accent(text) => {
-                let color = (text.len() == 7 && text.starts_with('#'))
-                    .then(|| Color::hex(&text))
-                    .flatten();
+                let accent = crate::config::Accent::parse(&text);
                 self.accent = Some(text);
-                if let Some(color) = color {
-                    self.problem = self.store.set(ACCENT, toml::Value::String(hex(color))).err();
+                if let Some(accent) = accent {
+                    self.problem = self.store.set(ACCENT, toml::Value::String(accent.word())).err();
                 }
             }
         }
@@ -573,6 +572,11 @@ impl Settings {
             .filter(|((key, place), text)| self.still_typed(key, *place, text))
             .collect();
         self.follow(was);
+        // Stylix's scheme may have changed with nothing in the config.
+        let theme = self.store.config.theme();
+        if theme != self.theme {
+            self.theme = theme;
+        }
         self.stale = true;
         ui.dirty_all();
     }
@@ -867,11 +871,35 @@ impl Settings {
 
     fn look(&self) -> Vec<El<Msg>> {
         let config = &self.store.config;
-        let accent = config.look.accent;
-        let mut swatches: Vec<El<Msg>> = ACCENTS
-            .iter()
-            .map(|(name, seed)| {
-                let color = Color::hex(seed).unwrap_or(Color::WHITE);
+        let scheme = self.theme.palette.base16;
+        let shown = hex(self.theme.palette.seed);
+        // With a scheme, its accents by slot; else a few to pick at once.
+        let offered: Vec<(String, String, Color)> = match scheme {
+            Some(base) => (0x8..=0xF)
+                .map(|slot| {
+                    let word = crate::config::Accent::Slot(slot).word();
+                    (word.clone(), word, base[slot])
+                })
+                .collect(),
+            None => ACCENTS
+                .iter()
+                .map(|(name, seed)| {
+                    (
+                        (*name).to_owned(),
+                        (*seed).to_owned(),
+                        Color::hex(seed).unwrap_or(Color::WHITE),
+                    )
+                })
+                .collect(),
+        };
+        let chosen = config.look.accent.map(|accent| accent.word());
+        let swatches: Vec<El<Msg>> = offered
+            .into_iter()
+            .map(|(name, word, color)| {
+                let on = match &chosen {
+                    Some(chosen) => *chosen == word,
+                    None => hex(color) == shown,
+                };
                 El::press(
                     0.0,
                     vec![
@@ -879,41 +907,63 @@ impl Settings {
                             .width(Size::Fixed(22.0))
                             .height(Size::Fixed(22.0)),
                     ],
-                    Some(Msg::Set(ACCENT, toml::Value::String((*seed).into()))),
+                    Some(Msg::Set(ACCENT, toml::Value::String(word.clone()))),
                 )
-                .selected(hex(accent) == *seed)
+                .selected(on)
                 .padding(Edges::all(5.0))
-                .tooltip(*name)
-                .key(("swatch", *seed))
+                .tooltip(name)
+                .key(("swatch", word))
             })
             .collect();
-        let typed = self.accent.clone().unwrap_or_else(|| hex(accent));
-        let typed_ok = typed.len() == 7 && typed.starts_with('#') && Color::hex(&typed).is_some();
-        swatches.push(
-            El::field(typed, "#rrggbb", Some(Msg::Accent))
-                .invalid(!typed_ok)
-                .width(Size::Fixed(110.0))
-                .key("accent-field"),
-        );
+        let typed = self.accent.clone().or(chosen).unwrap_or(shown);
+        let typed_ok = crate::config::Accent::parse(&typed).is_some();
+        // A color or slot of its own, typed: under the swatches, as there
+        // may be eight of them.
+        let field = El::field(typed, "#rrggbb or base09", Some(Msg::Accent))
+            .invalid(!typed_ok)
+            .width(Size::Fixed(180.0))
+            .key("accent-field");
         vec![
             self.group(
                 "Look",
                 vec![
                     self.setting(
+                        PALETTE,
+                        "Colors",
+                        match (config.look.palette, scheme) {
+                            (crate::config::Source::Material, _) => "Material's, made from the accent.",
+                            (_, Some(_)) => "Stylix's scheme, as the rest of the desktop has it.",
+                            (_, None) => "No stylix scheme found: Material's, made from the accent.",
+                        },
+                        self.choice(
+                            PALETTE,
+                            &[
+                                ("auto", "Stylix's, if any"),
+                                ("stylix", "Stylix"),
+                                ("material", "Material"),
+                            ],
+                            &word(&config.look.palette),
+                        ),
+                    ),
+                    self.setting(
                         THEME,
                         "Theme",
                         "Dark or light, everywhere.",
-                        self.choice(
-                            THEME,
-                            &[("dark", "Dark"), ("light", "Light")],
-                            &word(&config.look.theme),
-                        ),
+                        if scheme.is_some() {
+                            El::text("As the scheme is", Type::Body).ink(Ink::OnSurfaceVariant)
+                        } else {
+                            self.choice(
+                                THEME,
+                                &[("dark", "Dark"), ("light", "Light")],
+                                &word(&config.look.theme),
+                            )
+                        },
                     ),
                     self.setting_below(
                         ACCENT,
                         "Accent",
                         "The color every tone is made from.",
-                        El::row(4.0, swatches),
+                        El::column(6.0, vec![El::row(4.0, swatches), field]).align(Align::Start),
                     ),
                 ],
             ),
@@ -1421,6 +1471,7 @@ impl Settings {
         let at_rect = |r: Option<Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
         let mut rects = serde_json::Map::new();
         let keys = [
+            PALETTE,
             THEME,
             ACCENT,
             PRESET,
@@ -1495,6 +1546,10 @@ impl Settings {
             rects.insert(format!("found.{at}"), json!(at_rect(self.tree.rect_of(("found", at)))));
         }
         rects.insert("search".into(), json!(at_rect(self.tree.rect_of("search"))));
+        for slot in 0x8..=0xF {
+            let word = crate::config::Accent::Slot(slot).word();
+            rects.insert(word.clone(), json!(at_rect(self.tree.rect_of(("swatch", word)))));
+        }
         for (name, seed) in ACCENTS {
             rects.insert(name.to_lowercase(), json!(at_rect(self.tree.rect_of(("swatch", seed)))));
         }
@@ -1536,7 +1591,9 @@ impl crate::ipc::Answer for Settings {
                 "changed": self.store.count(),
                 "confirming": self.confirming,
                 "theme": word(&self.store.config.look.theme),
-                "accent": hex(self.store.config.look.accent),
+                "accent": hex(self.theme.palette.seed),
+                "palette": word(&self.store.config.look.palette),
+                "base16": self.theme.palette.base16.is_some(),
                 "speed": self.store.config.motion.speed,
                 "osd": { "duration": self.store.config.osd.duration, "hidden": self.store.config.osd.hidden },
                 "notifications": self.store.config.notifications,

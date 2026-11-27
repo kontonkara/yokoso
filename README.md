@@ -89,8 +89,9 @@ duration = 1.5            # seconds after the last change
 hidden = []               # volume | mic | output | brightness | layout
 
 [look]
-theme = "dark"            # or "light"
-accent = "#f3a17a"        # the color the scheme grows from
+palette = "auto"          # stylix's base16 scheme if there is one; "stylix", "material"
+theme = "dark"            # or "light": for Material's, a scheme is what it is
+accent = "base09"         # a slot of the scheme, or "#rrggbb"; unset: base09, or Material's peach
 
 [motion]
 preset = "expressive"     # bouncy | snappy | calm | gentle
@@ -104,6 +105,9 @@ radius = 8
 [debug]
 overlay = false   # frame times over every surface
 ```
+
+Stylix's scheme is read from `$XDG_CONFIG_HOME/stylix/palette.json`, as stylix
+writes it, and read again when a rebuild changes it.
 
 `yokoso msg bar show`, `hide` or `toggle` puts the bar away and back.
 

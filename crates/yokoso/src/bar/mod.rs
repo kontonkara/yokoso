@@ -332,7 +332,9 @@ impl Bar {
         match loaded {
             Ok(config) => {
                 self.config_error = None;
-                if config != self.config {
+                // The look may change with nothing in the config: stylix's scheme.
+                let theme = config.theme();
+                if config != self.config || theme != self.theme {
                     tracing::info!("config changed");
                     let placed = |config: &Config| {
                         let bar = &config.bar;
@@ -341,9 +343,7 @@ impl Bar {
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
                     }
-                    if (&config.look, &config.motion) != (&self.config.look, &self.config.motion) {
-                        self.theme = config.theme();
-                    }
+                    self.theme = theme;
                     self.config = config;
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
@@ -2119,6 +2119,7 @@ impl crate::ipc::Answer for Bar {
                 "hidden": self.hidden,
                 "theme": {
                     "dark": self.theme.palette.dark,
+                    "base16": self.theme.palette.base16.is_some(),
                     "seed": self.theme.palette.seed.0,
                     "stiffness": self.theme.motion.global.stiffness,
                     "speed": self.theme.motion.speed,
