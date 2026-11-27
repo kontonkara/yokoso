@@ -100,3 +100,29 @@ sleep 0.5
 [ "$(notes '.toasts | length')" = 3 ] || fail "the two waiting are not in: $(notes .toasts)"
 move 200 500
 until_says .toasts '[]'
+
+# A toast that comes in leaves the keyboard where it was: typing in a
+# window goes on into it, a reply field in the toast or not.
+mkdir -p "$out/window-run"
+display="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+XDG_RUNTIME_DIR="$out/window-run" WAYLAND_DISPLAY="$display" YOKOSO_LOG=debug env -u __EGL_VENDOR_LIBRARY_FILENAMES \
+	"$binary" probe --window >"$out/probe.log" 2>&1 &
+own $!
+for _ in $(seq 50); do
+	grep -q KeyboardEnter "$out/probe.log" && break
+	sleep 0.1
+done
+grep -q KeyboardEnter "$out/probe.log" || fail "the window did not take the keyboard"
+# The column comes in anew with it.
+for _ in $(seq 30); do
+	[ "$(dump | jq '[.surfaces[] | select(.key | test("Toasts"))] | length')" = 0 ] && break
+	sleep 0.1
+done
+[ "$(dump | jq '[.surfaces[] | select(.key | test("Toasts"))] | length')" = 0 ] || fail "the column stayed"
+notify Chat 0 "" "Ann" "Still on?" 2 inline-reply Reply 0 0 >/dev/null
+until_says '.toasts | length' 1
+sleep 0.5
+grep -q KeyboardLeave "$out/probe.log" && fail "the toast took the keyboard from the window"
+wtype q
+sleep 0.2
+grep -q 'text: Some("q")' "$out/probe.log" || fail "what was typed did not reach the window"

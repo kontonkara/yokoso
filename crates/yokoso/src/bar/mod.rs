@@ -173,6 +173,8 @@ pub struct Bar {
     toast_notes: HashMap<u32, notify::Notification>,
     /// The toast last pressed: where keys go, as to its reply field.
     toast_keys: Option<u32>,
+    /// The keyboard is with the toasts' column: a reply being typed.
+    toast_typing: bool,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -248,6 +250,7 @@ impl Bar {
             toasts_on: None,
             toast_notes: HashMap::new(),
             toast_keys: None,
+            toast_typing: false,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -770,7 +773,11 @@ impl Bar {
             size: (toasts::STRIP as u32, 0),
             margin: (0, 0, 0, 0),
             exclusive_zone: 0,
-            keyboard: KeyboardInteractivity::OnDemand,
+            keyboard: if self.toasts_take_keys() {
+                KeyboardInteractivity::OnDemand
+            } else {
+                KeyboardInteractivity::None
+            },
             namespace: "yokoso-toasts".into(),
             through: false,
         };
@@ -912,6 +919,9 @@ impl Bar {
                     .retain(|id, _| toasts.list.iter().any(|t| t.id == *id) || toasts.waiting.contains(id));
                 if shell.toasts.is_empty() && shell.toasts_on.is_some() {
                     shell.toasts_on = None;
+                    // Gone with the column, whatever the keyboard said last:
+                    // the next one comes in without it.
+                    shell.toast_typing = false;
                     app.ui.refresh_surfaces();
                 }
                 TimeoutAction::Drop
@@ -932,7 +942,31 @@ impl Bar {
 
     /// Input on the toasts' column: to the toast under the pointer, its
     /// time standing still while it is there; keys to the one last pressed.
+    /// The toasts' column takes the keyboard only where a reply may be typed:
+    /// the pointer on a toast that takes one, or one being typed. Never as it
+    /// comes in: what had the keyboard keeps it.
+    fn toasts_take_keys(&self) -> bool {
+        self.toast_typing
+            || self
+                .toasts
+                .hovered
+                .is_some_and(|id| self.toast_notes.get(&id).is_some_and(|n| n.reply.is_some()))
+    }
+
     fn toasts_input(&mut self, ui: &mut Ui<Self>, place: Place, input: &Input) {
+        let took = self.toasts_take_keys();
+        match input {
+            Input::KeyboardEnter => self.toast_typing = true,
+            Input::KeyboardLeave => self.toast_typing = false,
+            _ => {}
+        }
+        self.toasts_input_to(ui, place, input);
+        if self.toasts_take_keys() != took {
+            ui.refresh_surfaces();
+        }
+    }
+
+    fn toasts_input_to(&mut self, ui: &mut Ui<Self>, place: Place, input: &Input) {
         let leave = |shell: &mut Self, ui: &mut Ui<Self>| {
             if let Some(gone) = shell.toasts.hovered
                 && let Some(tree) = shell.toasts.tree_mut(gone)
