@@ -530,6 +530,9 @@ impl<M: Clone> Tree<M> {
         let feel = theme.motion.feel(Part::Micro);
         let content = theme.motion.feel(Part::Content);
         // Icons pop on a bouncy spring, but for reduced and off motion.
+        // Digits roll in and settle, never past their place.
+        let mut roll = feel;
+        roll.params.damping = roll.params.damping.max(1.0);
         let mut pop = feel;
         pop.params = crate::motion::Preset::Bouncy.params();
         if theme.motion.mode == crate::motion::Mode::Reduced {
@@ -547,7 +550,7 @@ impl<M: Clone> Tree<M> {
                 }
             }
             moving |= state.appear.step(dt, &content);
-            moving |= state.roll.step(dt, &feel);
+            moving |= state.roll.step(dt, &roll);
             if state.pop.target < 1.0 {
                 if state.pop_wait > 0.0 && !off {
                     state.pop_wait -= dt;

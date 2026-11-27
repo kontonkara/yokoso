@@ -744,15 +744,27 @@ fn paint_bar(rect: Rect, scroll: f32, state: &State, frame: &mut Frame, theme: &
     frame.fill(thumb, width / 2.0, theme.colors.on_surface_variant.alpha(shown));
 }
 
-/// Text mid-roll: each changed character goes up and out as its new one
-/// comes up from below; the same ones stay. Where the count of characters
-/// changed, the whole line rolls.
+/// Text mid-roll: each changed character goes up and fades as its new one
+/// comes up from a little below and shows; the same ones stay. Where the
+/// count of characters changed, the whole line rolls. Half a line, the
+/// old gone before the new is all there: no glyph is cut at an edge.
 fn paint_rolling(t: &TextEl, rect: Rect, state: &State, paragraphs: &[Paragraph], frame: &mut Frame, theme: &Theme) {
     let color = ink(t.ink, theme);
     let roll = state.roll.value.clamp(0.0, 1.2);
     let line = paragraphs[0].height();
     let y = rect.y + ((rect.h - line) / 2.0).max(0.0);
-    let outer = frame.clip_within(Rect::new(rect.x, y, rect.w.max(paragraphs[0].width()), line));
+    let travel = line / 2.0;
+    let (gone, come) = (
+        color.alpha((1.0 - 1.5 * roll).clamp(0.0, 1.0)),
+        color.alpha((1.5 * roll - 0.5).clamp(0.0, 1.0)),
+    );
+    // Across, kept to the line; up and down, as far as it travels.
+    let outer = frame.clip_within(Rect::new(
+        rect.x,
+        y - line,
+        rect.w.max(paragraphs[0].width()),
+        3.0 * line,
+    ));
     let old_text = state.was.as_deref().unwrap_or_default();
     let count = t.text.chars().count();
     if paragraphs.len() == 1 + 2 * count {
@@ -779,18 +791,13 @@ fn paint_rolling(t: &TextEl, rect: Rect, state: &State, paragraphs: &[Paragraph]
             }
             flush(frame, same.take());
             let x = rect.x + left;
-            frame.text(before, x, y - roll * line, color.alpha((1.0 - roll).clamp(0.0, 1.0)));
-            frame.text(now, x, y + (1.0 - roll) * line, color);
+            frame.text(before, x, y - roll * travel, gone);
+            frame.text(now, x, y + (1.0 - roll) * travel, come);
         }
         flush(frame, same);
     } else if let [now, before] = paragraphs {
-        frame.text(
-            before,
-            rect.x,
-            y - roll * line,
-            color.alpha((1.0 - roll).clamp(0.0, 1.0)),
-        );
-        frame.text(now, rect.x, y + (1.0 - roll) * line, color);
+        frame.text(before, rect.x, y - roll * travel, gone);
+        frame.text(now, rect.x, y + (1.0 - roll) * travel, come);
     }
     frame.clip(outer);
 }
