@@ -145,8 +145,7 @@ pub(super) fn expand<M>(el: &mut El<M>, id: Id, cx: &mut Expand<'_, M>) {
         }
     }
     for (index, child) in el.children.iter_mut().enumerate() {
-        let name = child.key.unwrap_or(index as u64 ^ 0x5bd1_e995);
-        expand(child, mix(id, name), cx);
+        expand(child, super::child_id(id, child, index), cx);
     }
 }
 

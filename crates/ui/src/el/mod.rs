@@ -403,6 +403,9 @@ pub struct El<M> {
     /// Laid out somewhere new, it moves there on the small things' spring
     /// rather than jumps.
     pub glide: bool,
+    /// Keyed, it is the same element wherever it is in the tree: moved from
+    /// one parent to another, it keeps what it was and glides there.
+    pub roams: bool,
     /// What of a group can be dropped on it.
     pub drop: Option<DropEl<M>>,
 }
@@ -418,6 +421,7 @@ impl<M> El<M> {
             children: Vec::new(),
             stagger: false,
             glide: false,
+            roams: false,
             drop: None,
         }
     }
@@ -793,6 +797,9 @@ impl<M> El<M> {
     /// This element with `text` shown when the pointer rests on it a while.
     pub fn tooltip(self, text: impl Into<String>) -> Self {
         let (width, height) = (self.width, self.height);
+        // Keyed by what it holds, not by its place: moved among others, it
+        // is still the same, and so is all it holds.
+        let key = self.key.map(|key| key ^ 0x7f4a_7c15_9e37_79b9);
         let child = self
             .width(match width {
                 Size::Hug => Size::Hug,
@@ -802,10 +809,12 @@ impl<M> El<M> {
                 Size::Hug => Size::Hug,
                 _ => Size::Fill(1.0),
             });
-        Self::new(Kind::Tooltip { text: text.into() })
+        let mut tip = Self::new(Kind::Tooltip { text: text.into() })
             .width(width)
             .height(height)
-            .with(vec![child])
+            .with(vec![child]);
+        tip.key = key;
+        tip
     }
 
     /// For a row or a column: where its children sit across it.
@@ -846,6 +855,13 @@ impl<M> El<M> {
     /// Laid out somewhere new, it moves there rather than jumps.
     pub fn glide(mut self) -> Self {
         self.glide = true;
+        self
+    }
+
+    /// Keyed, the same element wherever it is laid: in another place, as a
+    /// part moved to another end of the bar, it keeps its state.
+    pub fn roams(mut self) -> Self {
+        self.roams = true;
         self
     }
 

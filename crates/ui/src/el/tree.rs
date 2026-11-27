@@ -4,6 +4,7 @@
 
 mod drag;
 mod field;
+mod leaving;
 mod list;
 mod menu;
 
@@ -40,6 +41,18 @@ const FINGER_STEP: f32 = 30.0;
 pub type Id = u64;
 
 const ROOT: Id = 0x9e37_79b9_7f4a_7c15;
+/// What roaming elements' ids come from, rather than their parents'.
+const ROAMING: Id = 0x2545_f491_4f6c_dd1d;
+
+/// The id of `child`, at `index` in a parent of id `parent`: from the
+/// parent's and its key, or its place without one; one that roams, from
+/// its key alone.
+pub(super) fn child_id<M>(parent: Id, child: &El<M>, index: usize) -> Id {
+    match child.key {
+        Some(key) if child.roams => mix(ROAMING, key),
+        key => mix(parent, key.unwrap_or(index as u64 ^ 0x5bd1_e995)),
+    }
+}
 
 /// What an element is, for accessibility.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +298,10 @@ pub struct Tree<M> {
     /// Where each node was last laid out: scrolls move what they hold
     /// from there.
     laid: Vec<Rect>,
+    /// The nodes are of the description as it is: laid out since it was set.
+    laid_out: bool,
+    /// What glided and is gone, fading where it was.
+    leaving: Vec<leaving::Leaving<M>>,
     /// How far the scrolls each node is in had gone when it was laid out:
     /// what glides heads for the place unscrolled, and a scroll never sets
     /// it gliding.
@@ -324,6 +341,8 @@ impl<M> Default for Tree<M> {
             pointer: None,
             spare: HashMap::new(),
             laid: Vec::new(),
+            laid_out: false,
+            leaving: Vec::new(),
             unscroll: Vec::new(),
             described: false,
             bar_wake: None,
@@ -336,8 +355,7 @@ fn walk<'a, M>(el: &'a El<M>, id: Id, parent: Option<usize>, out: &mut Vec<(&'a 
     let here = out.len();
     out.push((el, id, parent));
     for (index, child) in el.children.iter().enumerate() {
-        let name = child.key.unwrap_or(index as u64 ^ 0x5bd1_e995);
-        walk(child, mix(id, name), Some(here), out);
+        walk(child, child_id(id, child, index), Some(here), out);
     }
 }
 
@@ -352,8 +370,7 @@ fn harvest<M>(el: &mut El<M>, id: Id, out: &mut HashMap<Id, Vec<(u64, El<M>)>>) 
         return;
     }
     for (index, child) in el.children.iter_mut().enumerate() {
-        let name = child.key.unwrap_or(index as u64 ^ 0x5bd1_e995);
-        harvest(child, mix(id, name), out);
+        harvest(child, child_id(id, child, index), out);
     }
 }
 
@@ -369,11 +386,15 @@ fn mix(parent: Id, name: u64) -> Id {
 impl<M: Clone> Tree<M> {
     /// The shell's new description: laid out before the next paint.
     pub fn set(&mut self, el: El<M>) {
+        // What glided and is gone, as it showed, to fade where it was.
+        let leaving = self.leaving_for(&el);
         // The rows its lists had built, for those gone to fade away.
         if let Some(mut old) = self.el.take() {
             harvest(&mut old, ROOT, &mut self.spare);
+            self.keep_leaving(&mut old, leaving);
         }
         self.el = Some(el);
+        self.laid_out = false;
         self.stale = true;
         self.described = true;
         for state in self.states.values_mut() {
@@ -400,6 +421,12 @@ impl<M: Clone> Tree<M> {
     /// The rect of the element keyed `key`, after layout.
     pub fn rect_of(&self, key: impl std::hash::Hash) -> Option<Rect> {
         self.node_of(key).map(|node| node.rect)
+    }
+    /// Where the element keyed `key` shows now: gliding, on its way there.
+    pub fn shown_of(&self, key: impl std::hash::Hash) -> Option<Rect> {
+        let id = self.node_of(key)?.id;
+        let at = self.nodes.iter().position(|node| node.id == id)?;
+        self.shown_rects().get(at).copied()
     }
 
     /// The element keyed `key` brought into view in each scroll it is in.
@@ -547,6 +574,7 @@ impl<M: Clone> Tree<M> {
             }
         }
         moving |= self.update_lists(dt, now, theme);
+        moving |= self.update_leaving(dt, theme);
         self.blink_in = self.blink(now);
         moving
     }
@@ -602,6 +630,9 @@ impl<M: Clone> Tree<M> {
         let rects = layout::layout(el, space, measure);
         let mut all = Vec::new();
         walk(el, ROOT, None, &mut all);
+        // Laid out before: what glides and is new comes in, rather than at
+        // the first layout, when all is new.
+        let first = self.laid.is_empty();
         let mut seen = HashSet::new();
         self.pending.clear();
         // What each element lets its children show in.
@@ -675,6 +706,11 @@ impl<M: Clone> Tree<M> {
                 state.wait = *turn as f32 * STAGGER;
                 *turn += 1;
                 comes = Some(state.wait);
+            } else if fresh && el.glide && !first {
+                // New among what was there: it comes in where it is laid.
+                state.appear.snap(0.0);
+                state.wait = 0.0;
+                comes = Some(0.0);
             } else if fresh {
                 comes = parent.and_then(|parent| entering[parent]);
             }
@@ -707,6 +743,7 @@ impl<M: Clone> Tree<M> {
             });
         }
         self.laid = self.nodes.iter().map(|node| node.rect).collect();
+        self.laid_out = true;
         self.unscroll = unscroll;
         // What is gone forgets its state.
         self.states.retain(|id, _| seen.contains(id));
@@ -1341,6 +1378,8 @@ impl<M: Clone> Tree<M> {
         frame.clip(outer);
         frame.alpha(base_alpha);
         frame.set_offset(base_offset.0, base_offset.1);
+        // What is leaving, over what closes up after it.
+        self.paint_leaving(frame, theme);
         // Open menus over everything but tooltips.
         let bounds = self.bounds();
         for (menu, rect, state, laid) in popups {
@@ -1808,6 +1847,63 @@ mod tests {
         let state = tree.state(id).unwrap();
         assert_eq!(state.was.as_deref(), Some("12:30"));
         assert!(state.roll.is_moving());
+    }
+
+    #[test]
+    fn what_roams_glides_to_another_parent_and_what_is_new_or_gone_fades() {
+        let part = |name: &'static str| {
+            El::<()>::block(Ink::Primary, 2.0)
+                .width(Size::Fixed(20.0))
+                .height(Size::Fixed(10.0))
+                .glide()
+                .roams()
+                .key(name)
+        };
+        // Two places side by side, each with its parts.
+        let bar = |start: Vec<&'static str>, end: Vec<&'static str>| {
+            El::row(
+                0.0,
+                vec![
+                    El::row(0.0, start.into_iter().map(part).collect())
+                        .width(Size::Fill(1.0))
+                        .key("start"),
+                    El::row(0.0, end.into_iter().map(part).collect())
+                        .width(Size::Fill(1.0))
+                        .key("end"),
+                ],
+            )
+        };
+        let space = Rect::new(0.0, 0.0, 200.0, 20.0);
+        let mut tree = Tree::<()>::default();
+        tree.set(bar(vec!["clock", "tray"], vec![]));
+        tree.layout_with(space, &mut measure);
+        let id = |tree: &Tree<()>, key: &str| tree.node_of(key).unwrap().id;
+        let clock = id(&tree, "clock");
+        // At the first layout all is new: nothing comes in.
+        assert_eq!(tree.state(clock).unwrap().appear.value, 1.0);
+        // The clock to the other place: the same element, gliding there.
+        tree.set(bar(vec!["tray"], vec!["clock"]));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(id(&tree, "clock"), clock);
+        assert_eq!(tree.wake(), Some(std::time::Duration::ZERO));
+        tree.update(1.0 / 60.0, 0.0, &Theme::default());
+        let at = tree.nodes().iter().position(|node| node.id == clock).unwrap();
+        let shown = tree.shown_rects()[at].x;
+        assert!(shown > 0.0 && shown < tree.nodes()[at].rect.x, "on its way: {shown}");
+        while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
+        // A new one comes in; one taken off fades where it was.
+        tree.set(bar(vec!["tray", "media"], vec![]));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(tree.state(id(&tree, "media")).unwrap().appear.value, 0.0);
+        assert_eq!(tree.leaving_count(), 1);
+        assert_eq!(tree.wake(), Some(std::time::Duration::ZERO));
+        while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
+        assert_eq!(tree.leaving_count(), 0, "faded away");
+        assert_eq!(tree.state(id(&tree, "media")).unwrap().appear.value, 1.0);
+        // All of it gone, as a page turned: nothing stays behind.
+        tree.set(El::column(0.0, vec![El::text("another page", Type::Body).key("page")]));
+        tree.layout_with(space, &mut measure);
+        assert_eq!(tree.leaving_count(), 0);
     }
 
     #[test]
