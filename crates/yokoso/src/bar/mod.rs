@@ -198,6 +198,8 @@ pub struct Bar {
     /// what draws at rest, when something does.
     cause: &'static str,
     redrawn: std::collections::BTreeMap<&'static str, u64>,
+    /// The clock's timer, armed anew when its format changes.
+    clock_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     /// A tray menu asked for, on this screen: it opens as it comes.
     menu_asked: Option<(OutputId, String)>,
     /// Each screen's connector and logical width, as the surfaces were asked
@@ -261,6 +263,7 @@ impl Bar {
             tip_watched: false,
             cause: "start",
             redrawn: std::collections::BTreeMap::new(),
+            clock_timer: None,
             menu_asked: None,
             screens: RefCell::default(),
         }
@@ -289,13 +292,22 @@ impl Bar {
         bar.media_asks = Some(mpris::listen(move |playing| {
             sender.send(Message::Media(playing)).is_ok()
         }));
-        let first = clock::next_change(&clock::now(), &bar.config.bar.clock);
-        let _ = ui
+        bar.arm_clock(ui);
+    }
+
+    /// The clock's timer, anew: at its next change, as its format has it now.
+    fn arm_clock(&mut self, ui: &mut Ui<Self>) {
+        if let Some(old) = self.clock_timer.take() {
+            ui.handle().remove(old);
+        }
+        let first = clock::next_change(&clock::now(), &self.config.bar.clock);
+        self.clock_timer = ui
             .handle()
             .insert_source(Timer::from_duration(first + SLACK), |_, _, app| {
                 let next = app.shell.tick(&mut app.ui);
                 TimeoutAction::ToDuration(next + SLACK)
-            });
+            })
+            .ok();
     }
 
     /// The clock's tick: what it says now, and how long until it changes.
@@ -344,7 +356,12 @@ impl Bar {
                         ui.refresh_surfaces();
                     }
                     self.theme = theme;
+                    // Seconds shown now, or no longer: the clock ticks as its format has it.
+                    let clocked = config.bar.clock != self.config.bar.clock;
                     self.config = config;
+                    if clocked {
+                        self.arm_clock(ui);
+                    }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
                     self.changed(ui);
