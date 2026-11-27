@@ -34,6 +34,13 @@ click
 until_says rows 5
 [ "$(notes .unread)" = 0 ] || fail "still $(notes .unread) new with the history open"
 shot history
+# Its head fits: the title, quiet's word and switch, clear and settings side
+# by side within the panel's padding, the title with room for its word.
+popup | jq -e '.to as $to | .shows.head as $h
+	| $h[0][0] >= $to[0] + 9 and $h[0][2] >= 90
+	and ([range(1; $h | length)] | all($h[. - 1][0] + $h[. - 1][2] <= $h[.][0] + 0.5))
+	and $h[-1][0] + $h[-1][2] <= $to[0] + $to[2] - 9' >/dev/null ||
+	fail "the history's head does not fit: $(popup | jq -c '[.to, .shows.head]')"
 # Chat, the newest app, first: a click on its row folds its two away.
 read -r x y <<EOT
 $(row 0)

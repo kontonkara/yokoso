@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use yokoso_ui::{
-    el::{Align, ButtonStyle, Edges, El, Ink, Size, Type},
+    el::{Align, Edges, El, Ink, Size, Type},
     theme::Theme,
 };
 
@@ -121,14 +121,22 @@ pub fn view(list: &[Notification], rows: &[Row], quiet: bool, theme: &Theme) -> 
         vec![
             El::text("Notifications", Type::Title)
                 .weight(600.0)
-                .width(Size::Fill(1.0)),
-            El::text("Do not disturb", Type::Label).ink(faint),
+                .width(Size::Fill(1.0))
+                .key("title"),
+            El::text("Do not disturb", Type::Label).ink(faint).key("quiet-label"),
             El::toggle(quiet, false, Some(Msg::Quiet)).key("quiet"),
-            El::button(
-                "Clear",
-                ButtonStyle::Text,
+            // Icons, the words above taking what room there is.
+            El::press(
+                0.0,
+                vec![El::icon("trash").ink(if list.is_empty() {
+                    Ink::Own(theme.colors.on_surface.alpha(0.3))
+                } else {
+                    faint
+                })],
                 (!list.is_empty()).then_some(Msg::HistoryClear(None)),
             )
+            .padding(Edges::all(6.0))
+            .tooltip("Clear all")
             .key("clear"),
             El::press(
                 0.0,

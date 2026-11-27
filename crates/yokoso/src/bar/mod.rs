@@ -2160,6 +2160,9 @@ impl crate::ipc::Answer for Bar {
                             "history": rows,
                             "quiet": open.panel.tree.rect_of("quiet").map(|r| [r.x, r.y, r.w, r.h]),
                             "settings": open.panel.tree.rect_of("settings").map(|r| [r.x, r.y, r.w, r.h]),
+                            "head": (["title", "quiet-label", "quiet", "clear", "settings"].map(|key| {
+                                open.panel.tree.rect_of(key).map(|r| [r.x, r.y, r.w, r.h])
+                            })),
                         }),
                         popup::Shows::Calendar { shown } => {
                             // The arrows' icons, and the Saturday and Sunday of the first week below them.
