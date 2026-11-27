@@ -792,6 +792,67 @@ mod tests {
     }
 
     #[test]
+    fn what_glides_in_a_scroll_shows_where_the_scroll_moved_it_and_takes_its_own_along() {
+        let view = |first: bool| {
+            let gliding = El::press(
+                0.0,
+                vec![El::text("g", crate::el::Type::Body).key("words")],
+                Some(Msg::Select(99)),
+            )
+            .width(Size::Fixed(100.0))
+            .height(Size::Fixed(50.0))
+            .glide()
+            .key("glides");
+            let mut rows: Vec<El<Msg>> = (0..10)
+                .map(|at| {
+                    El::button(format!("b{at}"), crate::el::ButtonStyle::Text, Some(Msg::Select(at)))
+                        .height(Size::Fixed(50.0))
+                })
+                .collect();
+            rows.insert(if first { 4 } else { 6 }, gliding);
+            El::column(0.0, vec![El::scroll(El::column(0.0, rows)).height(Size::Fixed(200.0))])
+        };
+        let mut tree = Tree::default();
+        tree.set(view(true));
+        lay(&mut tree);
+        lay(&mut tree);
+        let at = |tree: &Tree<Msg>, key: &str| {
+            let id = tree.node_of(key).unwrap().id;
+            tree.nodes().iter().position(|node| node.id == id).unwrap()
+        };
+        // Scrolled 100 down without laying out again: it shows 100 up, as all else.
+        tree.input(&Input::PointerMove { x: 10.0, y: 10.0 });
+        tree.input(&Input::Scroll(Scroll {
+            steps_y: 1.0,
+            ..Default::default()
+        }));
+        settle_unlaid(&mut tree);
+        let (glides, words) = (at(&tree, "glides"), at(&tree, "words"));
+        let shown = tree.shown_rects();
+        assert_eq!(shown[glides], tree.nodes()[glides].rect, "where the scroll moved it");
+        assert_eq!(shown[words], tree.nodes()[words].rect);
+        // Laid out two rows lower, it glides there and what it holds goes with it.
+        tree.set(view(false));
+        lay(&mut tree);
+        tree.update(1.0 / 60.0, 0.0, &Theme::default());
+        let shown = tree.shown_rects();
+        let (glides, words) = (at(&tree, "glides"), at(&tree, "words"));
+        let moving = shown[glides].y - tree.nodes()[glides].rect.y;
+        assert!(moving < -1.0, "not yet there: {moving}");
+        assert_eq!(
+            shown[words].y - tree.nodes()[words].rect.y,
+            moving,
+            "its words go with it"
+        );
+    }
+
+    fn settle_unlaid(tree: &mut Tree<Msg>) {
+        for _ in 0..480 {
+            tree.update(1.0 / 240.0, 0.0, &Theme::default());
+        }
+    }
+
+    #[test]
     fn the_keyboard_brings_what_it_goes_to_into_view() {
         let mut tree = scrolled();
         for _ in 0..5 {

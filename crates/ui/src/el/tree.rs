@@ -1197,11 +1197,39 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    /// Where each element shows now: where it is, or for one that glides,
+    /// where its springs have come to, moved as far as a scroll moved it
+    /// since; what it holds goes with it.
+    pub fn shown_rects(&self) -> Vec<Rect> {
+        let Some(el) = &self.el else { return Vec::new() };
+        let mut all = Vec::new();
+        walk(el, ROOT, None, &mut all);
+        let mut carried: Vec<(f32, f32)> = Vec::with_capacity(self.nodes.len());
+        let mut shown = Vec::with_capacity(self.nodes.len());
+        for ((el, id, _), (at, node)) in all.iter().zip(self.nodes.iter().enumerate()) {
+            let from = node.parent.map_or((0.0, 0.0), |parent| carried[parent]);
+            let laid = self.laid.get(at).copied().unwrap_or(node.rect);
+            let state = self.states.get(id).filter(|state| el.glide && state.placed);
+            // A glide is in laid out places, the parent's move in it already.
+            let (by, size) = match state {
+                Some(state) => {
+                    let [x, y, w, h] = state.place.map(|spring| spring.value);
+                    ((x - laid.x, y - laid.y), (w, h))
+                }
+                None => (from, (node.rect.w, node.rect.h)),
+            };
+            carried.push(by);
+            shown.push(Rect::new(node.rect.x + by.0, node.rect.y + by.1, size.0, size.1));
+        }
+        shown
+    }
+
     /// Paints every element, the state only read.
     pub fn paint(&self, frame: &mut Frame, theme: &Theme) {
         let Some(el) = &self.el else { return };
         let mut all = Vec::new();
         walk(el, ROOT, None, &mut all);
+        let shown = self.shown_rects();
         // What the tree is painted inside already, as a panel's shape: every
         // element's own clip is kept inside it too.
         let outer = frame.current_clip();
@@ -1217,7 +1245,7 @@ impl<M: Clone> Tree<M> {
         // coming in or fading away less, and less and more again while a
         // press waits on the system, its icon and words pulsing.
         let mut passed: Vec<f32> = Vec::with_capacity(self.nodes.len());
-        for ((el, id, _), node) in all.iter().zip(&self.nodes) {
+        for (((el, id, _), node), &rect) in all.iter().zip(&self.nodes).zip(&shown) {
             let Some(state) = self.states.get(id) else { continue };
             let focused = state.focus.value > 0.0;
             let laid = self.paragraphs.get(id).map_or(&[][..], Vec::as_slice);
@@ -1247,12 +1275,6 @@ impl<M: Clone> Tree<M> {
                 clip = want;
                 frame.clip(clip);
             }
-            let rect = if el.glide && state.placed {
-                let [x, y, w, h] = state.place.map(|spring| spring.value);
-                Rect::new(x, y, w, h)
-            } else {
-                node.rect
-            };
             kinds::paint(el, rect, state, laid, focused, frame, theme);
             // Fields and rolling text clip their own: the element's clip comes
             // back after.
