@@ -391,6 +391,11 @@ pub fn write_rules(settings_app_id: &str) -> bool {
     if let Err(error) = &written {
         tracing::warn!(%error, path = %path.display(), "niri's rules not written");
     }
+    // niri's watcher may have missed it, as when it started just now: it
+    // reads its config again at once.
+    if written.is_ok() {
+        act(serde_json::json!({ "LoadConfigFile": { "path": null } }));
+    }
     written.is_ok()
 }
 

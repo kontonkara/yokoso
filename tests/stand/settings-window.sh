@@ -102,5 +102,5 @@ done
 [ "$(dump page)" = notifications ] || fail "opened again, it is at $(dump page)"
 # The rules were there before it opened: niri floated it by them alone.
 [ "$(floating)" = true ] ||
-	fail "opened again, it does not float"
+	fail "opened again, it does not float: $(niri msg -j windows | jq -c "[.[] | {app_id, is_floating}]")"
 may_quit=1

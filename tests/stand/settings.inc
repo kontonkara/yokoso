@@ -2,10 +2,13 @@
 conf=$XDG_CONFIG_HOME/yokoso
 dump() { "$binary" msg --settings dump | jq -r ".$1"; }
 bar() { "$binary" msg dump | jq -r ".$1"; }
-# The window, floating: niri says where a floating window is.
+# The window, floating (niri says where a floating window is), at the top
+# left and 680 wide, whatever niri chose: the scripts count on room below.
 float() {
 	id=$(niri msg -j windows | jq '.[] | select(.app_id == "yokoso-settings") | .id')
 	niri msg action move-window-to-floating --id "$id"
+	niri msg action set-window-width --id "$id" 680
+	niri msg action move-floating-window --id "$id" -x 62 -y 28
 	sleep 0.4
 }
 origin() {
