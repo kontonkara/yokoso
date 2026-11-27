@@ -304,9 +304,9 @@ impl Settings {
                     self.typed_field(key, None, "nothing", Size::Fill(1.0)),
                 )
             }));
-            groups.push(self.group("What a click runs", advanced));
+            groups.push(self.group("What a click runs", advanced).key("advanced-open"));
         } else {
-            groups.push(El::column(sizes.gap, advanced).align(Align::Start));
+            groups.push(El::column(sizes.gap, advanced).align(Align::Start).key("advanced-shut"));
         }
         groups
     }

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
-    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Kind, Size, Type, tree::Tree},
     input::Input,
     text::Text,
     theme::Theme,
@@ -632,7 +632,6 @@ impl Settings {
                         );
                     }
                     let item = El::press(sizes.gap, inside, Some(Msg::Page(*page)))
-                        .selected(on)
                         .padding(Edges::xy(sizes.pad, 0.0))
                         .width(Size::Fill(1.0))
                         .height(Size::Fixed(sizes.control + 8.0));
@@ -644,7 +643,29 @@ impl Settings {
                 })
                 .collect(),
         )
-        .width(Size::Fixed(if self.narrow { sizes.control + 8.0 + 4.0 } else { 200.0 }));
+        .width(Size::Fill(1.0));
+        // The mark of the page shown, under its item: it glides to the next.
+        let item = sizes.control + 8.0;
+        let at = Page::ALL.iter().position(|page| *page == self.kept.page).unwrap_or(0);
+        let mark = El::column(
+            0.0,
+            vec![
+                El::new(Kind::Spacer)
+                    .width(Size::Fill(1.0))
+                    .height(Size::Fixed(at as f32 * (item + 4.0))),
+                El::block(
+                    Ink::Own(self.theme.colors.secondary_container),
+                    (item / 2.0).min(self.theme.sizes.radius),
+                )
+                .width(Size::Fill(1.0))
+                .height(Size::Fixed(item))
+                .glide()
+                .key("page-mark"),
+            ],
+        )
+        .width(Size::Fill(1.0));
+        let nav =
+            El::stack(vec![mark, nav]).width(Size::Fixed(if self.narrow { sizes.control + 8.0 + 4.0 } else { 200.0 }));
         let page = self.kept.page;
         let mut content = vec![
             El::text(page.name(), Type::Headline).weight(600.0),
@@ -684,7 +705,15 @@ impl Settings {
                                     right: sizes.gap,
                                     ..Edges::all(0.0)
                                 })
-                                .key("page"),
+                                .stagger()
+                                .key((
+                                    "content",
+                                    if self.query.trim().is_empty() {
+                                        page.word()
+                                    } else {
+                                        "found"
+                                    },
+                                )),
                         )
                         .key("scroll"),
                     ],
@@ -1224,7 +1253,7 @@ impl Settings {
                     RULES,
                     "Rules",
                     "The first that fits a notification decides what comes of it.",
-                    El::column(sizes.gap, rules).width(Size::Fill(1.0)),
+                    El::column(sizes.gap, rules).stagger().width(Size::Fill(1.0)),
                 )],
             ),
         ]

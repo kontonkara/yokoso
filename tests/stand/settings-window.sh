@@ -76,6 +76,19 @@ frames=$("$binary" msg --settings stats | jq .frames)
 sleep 2
 [ "$("$binary" msg --settings stats | jq .frames)" = "$frames" ] || fail "frames go on at rest"
 
+# Another page comes in moving: its parts rise one after another and the
+# mark under its item glides there; then all rests again.
+"$binary" settings osd
+sleep 0.5
+moved=$(($("$binary" msg --settings stats | jq .frames) - frames))
+[ "$moved" -ge 8 ] || fail "the page came in $moved frames, without moving"
+sleep 1.5
+frames=$("$binary" msg --settings stats | jq .frames)
+sleep 1
+[ "$("$binary" msg --settings stats | jq .frames)" = "$frames" ] || fail "frames go on after the page came in"
+"$binary" settings notifications
+sleep 1
+
 # Escape closes it; opened again, it is where it was left.
 wtype -k Escape
 sleep 0.5
