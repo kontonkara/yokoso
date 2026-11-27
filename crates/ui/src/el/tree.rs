@@ -727,11 +727,10 @@ impl<M: Clone> Tree<M> {
         if let Some((x, y)) = self.pointer {
             let now = self.hit(x, y);
             if now != self.hovered {
-                self.set_spring(self.hovered, |s| s.hover.to(0.0));
+                self.hover_between(self.hovered, now);
                 if let Some(id) = now {
                     self.list_hover(id, Some(y));
                 }
-                self.set_spring(now, |s| s.hover.to(1.0));
                 self.hovered = now;
             }
         }
@@ -804,8 +803,7 @@ impl<M: Clone> Tree<M> {
                         if let Some(gone) = self.hovered {
                             self.list_hover(gone, None);
                         }
-                        self.set_spring(self.hovered, |s| s.hover.to(0.0));
-                        self.set_spring(now, |s| s.hover.to(1.0));
+                        self.hover_between(self.hovered, now);
                         self.hovered = now;
                         redraw = true;
                         wake = self.rest_on(now);
@@ -813,7 +811,7 @@ impl<M: Clone> Tree<M> {
                 }
                 Input::PointerLeave => {
                     let gone = self.hovered.take();
-                    self.set_spring(gone, |s| s.hover.to(0.0));
+                    self.hover_between(gone, None);
                     self.rest_on(None);
                     redraw = true;
                 }
@@ -1209,6 +1207,35 @@ impl<M: Clone> Tree<M> {
         }
         let on_scroll = self.press_el(id)?.on_scroll.clone()?;
         Some(on_scroll(steps))
+    }
+
+    /// What shows the pointer on it: the element it is on, and each button
+    /// that holds it, as a workspace holds its windows.
+    fn hover_held(&self, id: Option<Id>) -> Vec<Id> {
+        let mut held = Vec::new();
+        let mut at = id.and_then(|id| self.nodes.iter().position(|node| node.id == id));
+        while let Some(index) = at {
+            let node = &self.nodes[index];
+            if held.is_empty() || (node.role == Role::Button && node.interactive) {
+                held.push(node.id);
+            }
+            at = node.parent;
+        }
+        held
+    }
+
+    /// The pointer gone from `gone` to `now`: what showed it lets go, and
+    /// what shows it now lights up, what holds both staying lit.
+    fn hover_between(&mut self, gone: Option<Id>, now: Option<Id>) {
+        let lit = self.hover_held(now);
+        for id in self.hover_held(gone) {
+            if !lit.contains(&id) {
+                self.set_spring(Some(id), |s| s.hover.to(0.0));
+            }
+        }
+        for id in lit {
+            self.set_spring(Some(id), |s| s.hover.to(1.0));
+        }
     }
 
     fn set_spring(&mut self, id: Option<Id>, change: impl FnOnce(&mut State)) {
@@ -1781,6 +1808,55 @@ mod tests {
         let state = tree.state(id).unwrap();
         assert_eq!(state.was.as_deref(), Some("12:30"));
         assert!(state.roll.is_moving());
+    }
+
+    #[test]
+    fn a_button_stays_lit_with_the_pointer_on_a_button_in_it() {
+        let mut tree = Tree::<u32>::default();
+        let inner = El::press(
+            0.0,
+            vec![
+                El::block(Ink::Primary, 2.0)
+                    .width(Size::Fixed(20.0))
+                    .height(Size::Fixed(20.0)),
+            ],
+            Some(2),
+        )
+        .key("window");
+        tree.set(El::row(
+            0.0,
+            vec![
+                El::press(0.0, vec![inner], Some(1))
+                    .padding(Edges::all(10.0))
+                    .key("workspace"),
+            ],
+        ));
+        tree.layout_with(Rect::new(0.0, 0.0, 200.0, 100.0), &mut |_: &El<u32>, _| (20.0, 20.0));
+        let lit = |tree: &Tree<u32>, key: &str| tree.state(tree.node_of(key).unwrap().id).unwrap().hover.target;
+        // Beside the window, in the workspace: the workspace is lit.
+        tree.input(&Input::PointerMove { x: 3.0, y: 33.0 });
+        assert_eq!((lit(&tree, "workspace"), lit(&tree, "window")), (1.0, 0.0));
+        // On the window: both.
+        tree.input(&Input::PointerMove { x: 15.0, y: 45.0 });
+        assert_eq!((lit(&tree, "workspace"), lit(&tree, "window")), (1.0, 1.0));
+        // And a click there is the window's.
+        tree.input(&Input::Press {
+            button: BTN_LEFT,
+            x: 15.0,
+            y: 45.0,
+        });
+        assert_eq!(
+            tree.input(&Input::Release {
+                button: BTN_LEFT,
+                x: 15.0,
+                y: 45.0
+            })
+            .messages,
+            vec![2]
+        );
+        // Off both, neither.
+        tree.input(&Input::PointerLeave);
+        assert_eq!((lit(&tree, "workspace"), lit(&tree, "window")), (0.0, 0.0));
     }
 
     #[test]
