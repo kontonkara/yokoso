@@ -13,8 +13,10 @@ origin() {
 }
 # The page scrolled for a thing to be in the window, the pointer on the page.
 seen() {
+	# The search stays over the page: always in view.
+	[ "$1" = search ] && return 0
 	for _ in $(seq 30); do
-		where=$("$binary" msg --settings dump | jq -r ".size[1] as \$h | .rects[\"$1\"] | if . == null then \"gone\" elif .[1] + .[3] > \$h - 16 then \"below\" elif .[1] < 16 then \"above\" else \"in\" end")
+		where=$("$binary" msg --settings dump | jq -r "(.rects.scroll // [0, 0, 0, .size[1]]) as \$s | (.scroll // [0, 0]) as \$at | .rects[\"$1\"] | if . == null then \"gone\" elif .[1] + .[3] > \$s[1] + \$s[3] - 8 and \$at[0] < \$at[1] then \"below\" elif .[1] < \$s[1] + 8 and \$at[0] > 0 then \"above\" else \"in\" end")
 		case $where in
 		in) return 0 ;;
 		gone) fail "no $1 in the window" ;;

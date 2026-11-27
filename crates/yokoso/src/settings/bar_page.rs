@@ -294,7 +294,7 @@ impl Settings {
             )
             .key("advanced"),
         ];
-        if self.advanced {
+        if self.advanced || self.indexing.get().is_some() {
             advanced.extend(ON_CLICK.iter().map(|(key, name)| {
                 self.setting_below(
                     key,

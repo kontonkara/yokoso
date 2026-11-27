@@ -381,6 +381,13 @@ impl<M: Clone> Tree<M> {
         self.node_of(key).map(|node| node.rect)
     }
 
+    /// The element keyed `key` brought into view in each scroll it is in.
+    pub fn bring_into_view(&mut self, key: impl std::hash::Hash) {
+        if let Some(id) = self.node_of(key).map(|node| node.id) {
+            self.reveal(id);
+        }
+    }
+
     /// The state of the element keyed `key`.
     pub fn state_of(&self, key: impl std::hash::Hash) -> Option<&State> {
         self.node_of(key).and_then(|node| self.states.get(&node.id))

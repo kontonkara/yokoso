@@ -177,6 +177,12 @@ pub enum Msg {
     ModuleRemove(usize, usize),
     /// A part on the bar, at its end.
     ModuleAdd(crate::config::Module),
+    /// What is searched for, as typed.
+    Search(String),
+    /// Return in the search: to the first found.
+    SearchGo,
+    /// To a setting found: its page, the setting brought into view and marked.
+    Goto(Page, Key),
     /// A VPN name to add, as typed; added; one removed.
     VpnNew(String),
     VpnAdd,
@@ -228,6 +234,15 @@ const ACCENTS: [(&str, &str); 6] = [
     ("Green", "#81c784"),
 ];
 
+/// A setting as a search sees it.
+#[derive(Clone, Debug)]
+struct Found {
+    page: Page,
+    key: Key,
+    name: String,
+    about: String,
+}
+
 pub struct Settings {
     store: Store,
     /// What the last change could not be, said until the next one.
@@ -250,6 +265,17 @@ pub struct Settings {
     stacked: bool,
     /// What a click runs shows.
     advanced: bool,
+    /// What is searched for: while there is any, what is found shows.
+    query: String,
+    /// The setting gone to from a search: marked until the next change.
+    marked: Option<Key>,
+    /// To be brought into view once laid out.
+    reveal: Option<Key>,
+    /// Brought into view at the last layout: a frame is wanted to move.
+    revealing: bool,
+    /// While pages are built to search them: the page, and what they hold.
+    indexing: std::cell::Cell<Option<Page>>,
+    index: std::cell::RefCell<Vec<Found>>,
     /// A VPN name to add, as typed.
     vpn_new: String,
     /// The screens there are, as the app last told; new ones build the
@@ -301,6 +327,12 @@ impl Settings {
             narrow: kept.size.0 < NARROW as u32,
             stacked: kept.size.0 < STACKED as u32,
             advanced: false,
+            query: String::new(),
+            marked: None,
+            reveal: None,
+            revealing: false,
+            indexing: std::cell::Cell::new(None),
+            index: std::cell::RefCell::new(Vec::new()),
             vpn_new: String::new(),
             outputs: std::cell::RefCell::new(Vec::new()),
             outputs_new: std::cell::Cell::new(false),
@@ -312,6 +344,9 @@ impl Settings {
         let was = (self.store.config.look.clone(), self.store.config.motion.clone());
         if !matches!(message, Msg::ResetAll) {
             self.confirming = false;
+        }
+        if !matches!(message, Msg::Goto(..) | Msg::SearchGo) {
+            self.marked = None;
         }
         match message {
             Msg::Page(page) => {
@@ -361,6 +396,23 @@ impl Settings {
                     Err(Some(error)) => Some(format!("No pill: {error}")),
                     Err(None) => Some("No pill: the shell is not running".into()),
                 };
+            }
+            Msg::Search(text) => self.query = text,
+            Msg::SearchGo => {
+                if let Some(found) = self.found().first() {
+                    self.apply(Msg::Goto(found.page, found.key));
+                    return;
+                }
+            }
+            Msg::Goto(page, key) => {
+                self.query.clear();
+                self.kept.page = page;
+                self.kept.write();
+                self.marked = Some(key);
+                self.reveal = Some(key);
+                if bar_page::ON_CLICK.iter().any(|(click, _)| *click == key) {
+                    self.advanced = true;
+                }
             }
             Msg::Typed(key, place, text) => self.take_typed(key, place, text),
             Msg::Advanced => self.advanced = !self.advanced,
@@ -546,27 +598,44 @@ impl Settings {
         if let Some(banner) = self.banner() {
             content.push(banner);
         }
-        match page {
-            Page::Look => content.extend(self.look()),
-            Page::Osd => content.extend(self.osd()),
-            Page::Notifications => content.extend(self.notifications()),
-            Page::Bar => content.extend(self.bar_page()),
-            Page::About => content.push(self.about()),
+        if !self.query.trim().is_empty() {
+            content = vec![El::text("Found", Type::Headline).weight(600.0)];
+            content.extend(self.results(&self.found()));
+        } else {
+            match page {
+                Page::Look => content.extend(self.look()),
+                Page::Osd => content.extend(self.osd()),
+                Page::Notifications => content.extend(self.notifications()),
+                Page::Bar => content.extend(self.bar_page()),
+                Page::About => content.push(self.about()),
+            }
         }
+        let search = El::field(self.query.clone(), "Search settings", Some(Msg::Search))
+            .on_submit(Msg::SearchGo)
+            .width(Size::Fill(1.0))
+            .key("search");
         El::row(
             sizes.pad * 2.0,
             vec![
                 nav,
-                El::scroll(
-                    El::column(sizes.gap, content)
-                        .align(Align::Start)
-                        .padding(Edges {
-                            right: sizes.gap,
-                            ..Edges::all(0.0)
-                        })
-                        .key("page"),
+                El::column(
+                    sizes.gap,
+                    vec![
+                        search,
+                        El::scroll(
+                            El::column(sizes.gap, content)
+                                .align(Align::Start)
+                                .padding(Edges {
+                                    right: sizes.gap,
+                                    ..Edges::all(0.0)
+                                })
+                                .key("page"),
+                        )
+                        .key("scroll"),
+                    ],
                 )
-                .key("scroll"),
+                .width(Size::Fill(1.0))
+                .height(Size::Fill(1.0)),
             ],
         )
         .align(Align::Start)
@@ -574,6 +643,72 @@ impl Settings {
         .fill()
     }
 
+    /// The settings `query` finds, on every page: each of its words in the
+    /// setting's name, its line, its key or its page's name.
+    fn found(&self) -> Vec<Found> {
+        self.index.borrow_mut().clear();
+        for page in [Page::Bar, Page::Notifications, Page::Osd, Page::Look] {
+            self.indexing.set(Some(page));
+            let _ = match page {
+                Page::Bar => self.bar_page(),
+                Page::Notifications => self.notifications(),
+                Page::Osd => self.osd(),
+                _ => self.look(),
+            };
+        }
+        self.indexing.set(None);
+        let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
+        self.index
+            .borrow()
+            .iter()
+            .filter(|found| {
+                let all = format!(
+                    "{} {} {} {}",
+                    found.name,
+                    found.about,
+                    found.key.join("."),
+                    found.page.name()
+                )
+                .to_lowercase();
+                words.iter().all(|word| all.contains(word))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// What a search finds, each a way to its setting.
+    fn results(&self, found: &[Found]) -> Vec<El<Msg>> {
+        let sizes = &self.theme.sizes;
+        if found.is_empty() {
+            return vec![El::text("Nothing found", Type::Body).ink(Ink::OnSurfaceVariant)];
+        }
+        found
+            .iter()
+            .enumerate()
+            .map(|(at, found)| {
+                El::press(
+                    sizes.gap,
+                    vec![
+                        El::icon(found.page.icon()).ink(Ink::OnSurfaceVariant),
+                        El::column(
+                            2.0,
+                            vec![
+                                El::text(found.name.clone(), Type::Body).weight(500.0),
+                                El::text(format!("{} · {}", found.page.name(), found.key.join(".")), Type::Small)
+                                    .ink(Ink::OnSurfaceVariant),
+                            ],
+                        )
+                        .align(Align::Start)
+                        .width(Size::Fill(1.0)),
+                    ],
+                    Some(Msg::Goto(found.page, found.key)),
+                )
+                .padding(Edges::xy(sizes.pad, sizes.gap / 2.0))
+                .width(Size::Fill(1.0))
+                .key(("found", at))
+            })
+            .collect()
+    }
     /// What is wrong, over the page: a file that can't be read, or a change
     /// that could not be made.
     fn banner(&self) -> Option<El<Msg>> {
@@ -626,6 +761,14 @@ impl Settings {
     /// back at once.
     fn setting_of(&self, key: Key, keys: &[Key], name: &str, about: &str, control: El<Msg>, below: bool) -> El<Msg> {
         let sizes = &self.theme.sizes;
+        if let Some(page) = self.indexing.get() {
+            self.index.borrow_mut().push(Found {
+                page,
+                key,
+                name: name.to_owned(),
+                about: about.to_owned(),
+            });
+        }
         let changed = keys.iter().any(|key| self.store.changed(key));
         let dot = if changed {
             El::block(Ink::Primary, 3.0)
@@ -661,19 +804,29 @@ impl Settings {
             );
         }
         let control = control.key(("control", key.join(".")));
-        if !below {
+        let setting = if below {
+            El::column(
+                sizes.gap / 2.0,
+                vec![
+                    El::row(sizes.gap, row),
+                    El::row(sizes.gap, vec![El::spacer().width(Size::Fixed(6.0)), control]).width(Size::Fill(1.0)),
+                ],
+            )
+            .align(Align::Start)
+        } else {
             row.push(control);
-            return El::row(sizes.gap, row).key(("setting", key.join(".")));
-        }
-        El::column(
-            sizes.gap / 2.0,
-            vec![
-                El::row(sizes.gap, row),
-                El::row(sizes.gap, vec![El::spacer().width(Size::Fixed(6.0)), control]).width(Size::Fill(1.0)),
-            ],
-        )
-        .align(Align::Start)
-        .key(("setting", key.join(".")))
+            El::row(sizes.gap, row)
+        };
+        // Gone to from a search: marked, as chosen things are.
+        let setting = if self.marked == Some(key) {
+            El::press(0.0, vec![setting.width(Size::Fill(1.0))], None)
+                .selected(true)
+                .padding(Edges::xy(sizes.gap / 2.0, sizes.gap / 2.0))
+                .width(Size::Fill(1.0))
+        } else {
+            setting
+        };
+        setting.key(("setting", key.join(".")))
     }
 
     /// A card of settings under a title.
@@ -839,7 +992,7 @@ impl Settings {
                     self.setting_below(
                         OSD_HIDDEN,
                         "Shows",
-                        "What changes it shows; the rest change quietly.",
+                        "Volume, microphone, output, brightness, layout: what it shows a change of.",
                         El::column(sizes.gap / 2.0, kinds).width(Size::Fill(1.0)),
                     ),
                 ],
@@ -1137,6 +1290,13 @@ impl Shell for Settings {
 
     fn input(&mut self, ui: &mut Ui<Self>, key: (), input: &Input) {
         let response = self.tree.input(input);
+        // Escape clears a search first, and then closes.
+        if response.escaped && !self.query.is_empty() {
+            self.query.clear();
+            self.stale = true;
+            ui.dirty(key);
+            return;
+        }
         if response.escaped {
             self.closed(ui, key);
             return;
@@ -1159,10 +1319,14 @@ impl Shell for Settings {
     }
 
     fn wake(&self, _: ()) -> Option<std::time::Duration> {
+        if self.revealing {
+            return Some(std::time::Duration::ZERO);
+        }
         self.tree.wake()
     }
 
     fn update(&mut self, _: (), time: &FrameTime) -> bool {
+        self.revealing = false;
         self.tree.update(time.dt as f32, time.now, &self.theme)
     }
 
@@ -1181,6 +1345,11 @@ impl Shell for Settings {
         }
         if self.tree.needs_layout(view) {
             self.tree.layout(view, text, &self.theme);
+        }
+        if let Some(key) = self.reveal.take() {
+            self.tree.bring_into_view(("setting", key.join(".")));
+            // It glides there from the next frame: one is asked for.
+            self.revealing = true;
         }
     }
 
@@ -1274,6 +1443,10 @@ impl Settings {
             );
         }
         self.bar_rects(&mut rects);
+        for at in 0..20usize {
+            rects.insert(format!("found.{at}"), json!(at_rect(self.tree.rect_of(("found", at)))));
+        }
+        rects.insert("search".into(), json!(at_rect(self.tree.rect_of("search"))));
         for (name, seed) in ACCENTS {
             rects.insert(name.to_lowercase(), json!(at_rect(self.tree.rect_of(("swatch", seed)))));
         }
@@ -1301,6 +1474,9 @@ impl crate::ipc::Answer for Settings {
             }
             Some("dump") => Ok(json!({
                 "page": self.kept.page.word(),
+                "query": self.query,
+                "marked": self.marked.map(|key| key.join(".")),
+                "found": if self.query.trim().is_empty() { Vec::new() } else { self.found().iter().map(|found| found.key.join(".")).collect() },
                 "size": self.kept.size,
                 "dark": self.theme.palette.dark,
                 "narrow": self.narrow,
