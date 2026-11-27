@@ -286,6 +286,8 @@ pub struct Settings {
     marked: Option<Key>,
     /// To be brought into view once laid out.
     reveal: Option<Key>,
+    /// A group just opened, to be brought into view once it is laid out.
+    reveal_group: Option<&'static str>,
     /// Brought into view at the last layout: a frame is wanted to move.
     revealing: bool,
     /// While pages are built to search them: the page, and what they hold.
@@ -347,6 +349,7 @@ impl Settings {
             query: String::new(),
             marked: None,
             reveal: None,
+            reveal_group: None,
             revealing: false,
             indexing: std::cell::Cell::new(None),
             index: std::cell::RefCell::new(Vec::new()),
@@ -454,7 +457,13 @@ impl Settings {
                 self.take_typed(key, None, format!("{hour:02}:{minute:02}"));
                 self.typed.remove(&(key, None));
             }
-            Msg::Advanced => self.advanced = !self.advanced,
+            Msg::Advanced => {
+                self.advanced = !self.advanced;
+                // Opened, it comes into view as it unfolds: no scrolling after it.
+                if self.advanced {
+                    self.reveal_group = Some("advanced-open");
+                }
+            }
             Msg::Screen(screen, on) => self.set_screen(screen, on),
             Msg::ModuleDrop(module, to, place) => self.change_modules(|places| {
                 for parts in places.iter_mut() {
@@ -1516,6 +1525,10 @@ impl Shell for Settings {
         if let Some(key) = self.reveal.take() {
             self.tree.bring_into_view(("setting", key.join(".")));
             // It glides there from the next frame: one is asked for.
+            self.revealing = true;
+        }
+        if let Some(group) = self.reveal_group.take() {
+            self.tree.bring_into_view(group);
             self.revealing = true;
         }
     }

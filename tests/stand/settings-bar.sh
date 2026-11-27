@@ -88,7 +88,10 @@ grep -q '^screens' "$conf/overrides.toml" && fail "let go, the screens are $(gre
 # What a click runs: out of the way until asked for; words.
 [ "$(dump 'rects["text.bar.battery.on_click"]')" = null ] || fail "the commands show before they are asked for"
 press advanced
-sleep 0.3
+sleep 0.6
+# Opened, all of it comes into view as it unfolds: its last field too.
+[ "$(dump 'rects["text.bar.privacy.on_click"] as $f | .rects.scroll as $s | $f[1] + $f[3] <= $s[1] + $s[3] and $f[1] >= $s[1]')" = true ] ||
+	fail "opened, its last field is out of view: $(dump 'rects["text.bar.privacy.on_click"]') in $(dump rects.scroll)"
 typed text.bar.battery.on_click "true now"
 grep -q '^on_click = \["true", "now"\]$' "$conf/overrides.toml" || fail "the command is written as $(grep on_click "$conf/overrides.toml")"
 shot advanced
