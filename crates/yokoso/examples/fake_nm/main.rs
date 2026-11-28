@@ -8,6 +8,10 @@
 //!   busctl --user call org.freedesktop.NetworkManager /stand stand.Network Strength y 40
 //!   busctl --user call org.freedesktop.NetworkManager /stand stand.Network Burst u 500
 
+// What the manager is being rebuilt on, not in use yet.
+#[allow(dead_code)]
+mod names;
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
