@@ -1,5 +1,6 @@
 //! yokoso: a desktop shell for Wayland.
 
+mod apps;
 mod backlight;
 mod bar;
 mod config;
@@ -26,6 +27,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page]          (the settings window: bar, notifications, osd, look, about)
        yokoso validate [file]          (the config and its overrides, or one file)
+       yokoso apps                     (the applications there are to launch: id, name, command)
        yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
@@ -50,6 +52,10 @@ fn main() -> ExitCode {
         Some("msg") if args.len() > 1 => ipc::send("yokoso", &args[1..]),
         Some("settings") => settings(args.get(1)),
         Some("validate") => validate(args.get(1)),
+        Some("apps") => {
+            apps();
+            Ok(())
+        }
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -64,6 +70,19 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("yokoso: {error}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// The applications there are to launch, one a line: id, name, command.
+fn apps() {
+    use std::io::Write;
+    let mut apps = apps::Apps::default();
+    let mut out = std::io::stdout().lock();
+    for app in apps.now() {
+        // Read by something that stopped reading, as head: done.
+        if writeln!(out, "{}\t{}\t{}", app.id, app.name, app.exec.join(" ")).is_err() {
+            return;
         }
     }
 }
