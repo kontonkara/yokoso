@@ -21,6 +21,7 @@ pub struct Config {
     pub bar: Bar,
     pub notifications: Notifications,
     pub osd: Osd,
+    pub launcher: Launcher,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -735,6 +736,15 @@ fn time_of_day<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Stri
         )));
     }
     Ok(time)
+}
+
+/// The launcher.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Launcher {
+    /// What runs a terminal application, as `kitty -e`; empty for
+    /// `xdg-terminal-exec`, else the first terminal installed.
+    pub terminal: String,
 }
 
 /// The OSD: what changed, a moment at the bottom of the main screen.

@@ -7,6 +7,7 @@ mod config;
 mod demo;
 mod icon_theme;
 mod ipc;
+mod launch;
 mod mpris;
 mod niri;
 mod nm;
@@ -16,6 +17,7 @@ mod panel;
 mod probe;
 mod pw;
 mod rfkill;
+mod search;
 mod settings;
 mod sni;
 mod upower;
@@ -27,7 +29,8 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page]          (the settings window: bar, notifications, osd, look, about)
        yokoso validate [file]          (the config and its overrides, or one file)
-       yokoso apps                     (the applications there are to launch: id, name, command)
+       yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
+       yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
@@ -53,9 +56,10 @@ fn main() -> ExitCode {
         Some("settings") => settings(args.get(1)),
         Some("validate") => validate(args.get(1)),
         Some("apps") => {
-            apps();
+            apps(args.get(1));
             Ok(())
         }
+        Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -75,16 +79,74 @@ fn main() -> ExitCode {
 }
 
 /// The applications there are to launch, one a line: id, name, command.
-fn apps() {
+/// With `query`, those it finds, best first, as the launcher has them.
+fn apps(query: Option<&String>) {
     use std::io::Write;
     let mut apps = apps::Apps::default();
+    let apps = apps.now();
     let mut out = std::io::stdout().lock();
-    for app in apps.now() {
+    let lines: Vec<String> = match query {
+        None => apps
+            .iter()
+            .map(|app| format!("{}\t{}\t{}", app.id, app.name, app.exec.join(" ")))
+            .collect(),
+        Some(query) => search::search(apps, query, &search::Launches::load(), &[], &[], now())
+            .into_iter()
+            .map(|hit| match hit {
+                search::Hit::App(at) => format!("{}\t{}", apps[at].id, apps[at].name),
+                search::Hit::Action(at, number) => {
+                    let (app, action) = (&apps[at], &apps[at].actions[number]);
+                    format!("{}/{}\t{} — {}", app.id, action.id, app.name, action.name)
+                }
+            })
+            .collect(),
+    };
+    for line in lines {
         // Read by something that stopped reading, as head: done.
-        if writeln!(out, "{}\t{}\t{}", app.id, app.name, app.exec.join(" ")).is_err() {
+        if writeln!(out, "{line}").is_err() {
             return;
         }
     }
+}
+
+/// Seconds since the epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Starts the application `which` (`id`, or `id/action`) as the launcher
+/// would, `typed` the words it was found by, and keeps that it was.
+fn launch(which: &str, typed: Option<&String>) -> Result<(), String> {
+    let mut apps = apps::Apps::default();
+    let apps = apps.now();
+    let (id, action) = match which.split_once('/') {
+        Some((id, action)) => (id, Some(action)),
+        None => (which, None),
+    };
+    let app = apps
+        .iter()
+        .find(|app| app.id == id)
+        .ok_or_else(|| format!("no application {id}"))?;
+    let action = match action {
+        Some(action) => Some(
+            app.actions
+                .iter()
+                .position(|known| known.id == action)
+                .ok_or_else(|| format!("{id} has no action {action}"))?,
+        ),
+        None => None,
+    };
+    let terminal = launch::terminal(
+        &config::load(&config::dir()).unwrap_or_default().launcher.terminal,
+        apps,
+    );
+    launch::start(app, action, &terminal, None)?;
+    let mut launches = search::Launches::load();
+    launches.launched(&app.id, typed.map_or("", String::as_str), now());
+    launches.save();
+    Ok(())
 }
 
 /// The demo of every element.
