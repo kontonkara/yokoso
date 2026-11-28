@@ -132,6 +132,8 @@ pub mod active_reason {
     pub const NONE: u32 = 1;
     pub const USER_DISCONNECTED: u32 = 2;
     pub const DEVICE_DISCONNECTED: u32 = 3;
+    pub const NO_SECRETS: u32 = 9;
+    pub const LOGIN_FAILED: u32 = 10;
     pub const CONNECTION_REMOVED: u32 = 11;
 }
 
@@ -197,6 +199,30 @@ impl Fault {
         Fault {
             name: format!("{NM}.{kind}"),
             text: text.into(),
+        }
+    }
+}
+
+/// Refused on the bus under its own name, as the manager refuses.
+impl zbus::DBusError for Fault {
+    fn create_reply(&self, call: &zbus::message::Header<'_>) -> zbus::Result<zbus::Message> {
+        zbus::Message::error(call, self.name.as_str()).build(&(self.text.as_str(),))
+    }
+
+    fn name(&self) -> zbus::names::ErrorName<'_> {
+        zbus::names::ErrorName::try_from(self.name.as_str()).expect("an error name")
+    }
+
+    fn description(&self) -> Option<&str> {
+        Some(&self.text)
+    }
+}
+
+impl From<zbus::Error> for Fault {
+    fn from(error: zbus::Error) -> Fault {
+        Fault {
+            name: "org.freedesktop.zbus.Error".to_owned(),
+            text: error.to_string(),
         }
     }
 }
