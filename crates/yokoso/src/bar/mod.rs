@@ -2444,6 +2444,12 @@ impl crate::ipc::Answer for Bar {
             Some("control") if words.get(1).map(String::as_str) == Some("power") => {
                 control::power::answer(self, ui, &words[2..])
             }
+            // The control center's Bluetooth page, asked without the panel: the
+            // adapter and its devices; a device connected, paired, forgotten by
+            // its address, the pairing's question answered.
+            Some("control") if words.get(1).map(String::as_str) == Some("bluetooth") => {
+                control::bluetooth::answer(self, ui, &words[2..])
+            }
             // The settings window, at a page: another process.
             Some("settings") => {
                 open_settings(words.get(1).map(String::as_str));
