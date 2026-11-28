@@ -4,6 +4,7 @@
 pub mod app;
 pub mod atlas;
 pub mod clipboard;
+pub mod data_control;
 pub mod el;
 pub mod geometry;
 pub mod gpu;
