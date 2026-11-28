@@ -26,6 +26,20 @@ until_is '.size | tostring' '[1400,900]' "not over the whole screen"
 [ "$(dump '.power | tostring')" = '[false,false,false]' ] || fail "power without logind: $(dump '.power | tostring')"
 sleep 0.5
 shot first
+# At rest, waiting for the password: once the caret has stopped blinking,
+# a while after the field was last touched, no frames but the clock's.
+frames=-1
+for _ in $(seq 14); do
+	now=$("$binary" msg --greeter stats | jq .frames)
+	[ "$now" = "$frames" ] && break
+	frames=$now
+	sleep 1
+done
+clear_of_minute
+frames=$("$binary" msg --greeter stats | jq .frames)
+sleep 2
+now=$("$binary" msg --greeter stats | jq .frames)
+[ $((now - frames)) -le 1 ] || fail "$((now - frames)) frames in 2 s at rest"
 
 # A wrong password: refused, said so, the field empty, and asked again.
 wtype "nope"
