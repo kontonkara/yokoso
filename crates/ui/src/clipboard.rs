@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// The kinds of text we offer, and look for, best first.
-const TEXT: [&str; 4] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"];
+pub(crate) const TEXT: [&str; 4] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING"];
 
 #[derive(Default)]
 pub struct Clipboard {
