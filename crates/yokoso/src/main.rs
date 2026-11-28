@@ -37,7 +37,7 @@ mod upower;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: yokoso [shell [--window]]
-       yokoso probe [--window|--lock]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks)
+       yokoso probe [--window|--lock] [--idle SECONDS]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks; --idle SECONDS, idle timers said as they go off)
        yokoso probe [--clipboard]      (the same card, and the clipboard watched and logged)
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page|key]      (the settings window: bar, notifications, osd, look, about; or at a setting, as bar.height)
@@ -47,7 +47,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
-       yokoso msg [--settings|--greeter] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
+       yokoso msg [--settings|--greeter] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds], idle <seconds|off>)";
 
 fn main() -> ExitCode {
     // First, before any thread: it changes the environment.
@@ -67,6 +67,7 @@ fn main() -> ExitCode {
             args.iter().any(|arg| arg == "--window"),
             args.iter().any(|arg| arg == "--lock"),
             args.iter().any(|arg| arg == "--clipboard"),
+            &args,
         ),
         Some("demo") => demo(args.iter().any(|arg| arg == "--layer")),
         Some("msg") if args.get(1).is_some_and(|arg| arg == "--settings") && args.len() > 2 => {
@@ -335,7 +336,7 @@ fn shell(window: bool) -> Result<(), String> {
 /// The probe of stage 0: a card on every output, or in a window; with
 /// `lock`, on the session locked, to test the lock.
 /// With `clipboard`, it watches the clipboard too.
-fn probe(window: bool, lock: bool, clipboard: bool) -> Result<(), String> {
+fn probe(window: bool, lock: bool, clipboard: bool, args: &[String]) -> Result<(), String> {
     let dir = config::dir();
     let config = config::load(&dir).unwrap_or_else(|error| {
         tracing::warn!(%error, "config not read: the defaults are in force");
@@ -355,6 +356,7 @@ fn probe(window: bool, lock: bool, clipboard: bool) -> Result<(), String> {
         if clipboard {
             app.shell.watch_clipboard(&mut app.ui);
         }
+        app.shell.start(&mut app.ui, args)?;
         let sender = app.ui.sender();
         config::watch(dir, move |loaded| {
             let _ = sender.send(probe::Message::Config(loaded));

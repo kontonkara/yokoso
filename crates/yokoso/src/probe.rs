@@ -8,10 +8,13 @@ use yokoso_ui::{
         Anchor, Frame, FrameTime, KeyboardInteractivity, Layer, LayerSpec, Output, OutputId, Shell, Spec, Ui, View,
         WindowSpec,
     },
+    idle::{IdleEvent, IdleId},
     input::{Input, KeyState, Keysym, ScrollSource},
     lock::{LockEvent, LockState},
     text::{Paragraph, Style, Text},
 };
+
+mod idle;
 
 /// What the probe's services send it.
 pub enum Message {
@@ -63,6 +66,8 @@ pub struct Probe {
     locked: std::collections::HashMap<Place, Paragraph>,
     /// What it heard of the clipboard, where it was asked to watch it.
     clipboard: crate::probe_clipboard::Heard,
+    /// The idle timers of `--idle`.
+    idle: idle::Idle,
 }
 
 /// How long one way along the track takes, seconds.
@@ -89,6 +94,10 @@ impl Shell for Probe {
         self.heard = self.clipboard.event(event);
         self.field.clear();
         ui.dirty_all();
+    }
+
+    fn idle(&mut self, ui: &mut Ui<Self>, id: IdleId, event: IdleEvent) {
+        self.idle.heard(ui, id, event);
     }
 
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
@@ -187,6 +196,7 @@ impl Shell for Probe {
         if fresh {
             self.overlays.remove(&key);
         }
+        self.idle.layout(key, fresh, view.scale, text);
         if let Some((says, laid @ None)) = self.overlays.get_mut(&key) {
             let style = Style {
                 size: 11.0,
@@ -288,6 +298,11 @@ impl Shell for Probe {
     }
 
     fn damage(&mut self, key: Place) -> Option<Vec<Rect>> {
+        // The idle line changed: all of it, whatever else moved.
+        if self.idle.changed.remove(&key) {
+            self.moved.remove(&key);
+            return None;
+        }
         let card = self.card(key);
         let overlay = self.overlay_on().then(|| self.overlay_rect(key));
         self.moved
@@ -357,6 +372,7 @@ impl Shell for Probe {
             frame.text(typed, field.x + 12.0, field.y + 6.0, Color::WHITE);
             frame.text(heard, field.x + 12.0, field.y + 26.0, Color::WHITE.alpha(0.6));
         }
+        self.idle.render(key, frame, card);
         // The track and its square.
         let track = track(card);
         frame.fill(track, 16.0, Color::WHITE.alpha(0.08));
@@ -394,6 +410,16 @@ impl Probe {
     /// Watches the clipboard from now on: `probe --clipboard`.
     pub fn watch_clipboard(&mut self, ui: &mut Ui<Self>) {
         self.clipboard.watch(ui);
+    }
+
+    /// The probe's own modes, from the words it was run with: `--idle
+    /// SECONDS` sets its idle timers.
+    pub fn start(&mut self, ui: &mut Ui<Self>, args: &[String]) -> Result<(), String> {
+        if let Some(at) = args.iter().position(|arg| arg == "--idle") {
+            let seconds = args.get(at + 1).ok_or("--idle: how many seconds?")?;
+            self.idle.set(ui, Some(idle::seconds(seconds)?));
+        }
+        Ok(())
     }
 
     fn overlay_on(&self) -> bool {
@@ -514,6 +540,7 @@ impl crate::ipc::Answer for Probe {
                 ui.dirty_all();
                 Ok(json!(null))
             }
+            Some("idle") => self.idle.answer(ui, words.get(1)),
             Some("stats") => {
                 let stats = ui.stats();
                 Ok(json!({
@@ -535,6 +562,7 @@ impl crate::ipc::Answer for Probe {
                     LockState::Locked => "locked",
                 },
                 "clipboard": self.clipboard.dump(),
+                "idle": self.idle.dump(ui),
                 "outputs": ui.outputs().iter().map(|o| json!({
                     "name": o.name, "description": o.description, "size": o.size,
                 })).collect::<Vec<_>>(),
