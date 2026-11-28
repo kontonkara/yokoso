@@ -113,6 +113,9 @@ pub struct State {
     /// A scroll's: how far it was when what it holds was last laid out.
     pub laid_scroll: f32,
     pub hover_row: Option<usize>,
+    /// A field's list of times, open: the hour the field held when last
+    /// seen, for the light to follow one typed in.
+    pub seen_hour: Option<usize>,
     /// Where in its scrollbar's thumb the pointer holds it, while it drags it.
     pub grab: Option<f32>,
     /// Its scrollbar: how much of it shows, how wide it is, and when the
@@ -180,6 +183,7 @@ impl Default for State {
             max_scroll: 0.0,
             laid_scroll: 0.0,
             hover_row: None,
+            seen_hour: None,
             grab: None,
             bar_shown: Spring::new(BAR_REST),
             bar_wide: Spring::new(0.0),
@@ -748,6 +752,7 @@ impl<M: Clone> Tree<M> {
         }
         self.laid = self.nodes.iter().map(|node| node.rect).collect();
         self.laid_out = true;
+        self.follow_typed_time();
         self.unscroll = unscroll;
         // What is gone forgets its state.
         self.states.retain(|id, _| seen.contains(id));
@@ -1373,10 +1378,12 @@ impl<M: Clone> Tree<M> {
             {
                 popups.push((menu, node.rect, state, laid));
             }
-            if let Kind::Time(time) = &el.kind
+            // A field's list of times: its words come after the field's own.
+            if let Kind::Field(field) = &el.kind
+                && let Some(time) = &field.time
                 && state.value.value > 0.0
             {
-                times.push((time, node.rect, state, laid));
+                times.push((time, node.rect, state, laid.get(3..).unwrap_or_default()));
             }
         }
         frame.clip(outer);

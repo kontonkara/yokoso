@@ -21,7 +21,7 @@ pub fn role<M>(kind: &Kind<M>) -> Role {
         Kind::List(_) => Role::List,
         Kind::Scroll(_) => Role::Scroll,
         Kind::Field(_) => Role::TextField,
-        Kind::Menu(_) | Kind::Time(_) => Role::Menu,
+        Kind::Menu(_) => Role::Menu,
         _ => Role::Group,
     }
 }
@@ -36,7 +36,6 @@ pub fn interactive<M>(kind: &Kind<M>) -> bool {
         || matches!(kind, Kind::Tooltip { .. } | Kind::List(_) | Kind::Scroll(_))
         || matches!(kind, Kind::Field(field) if field.on_change.is_some())
         || matches!(kind, Kind::Menu(menu) if menu.on_pick.is_some())
-        || matches!(kind, Kind::Time(time) if time.on_pick.is_some())
         || matches!(kind, Kind::Press(press) if press.on_press.is_some() || press.on_middle.is_some() || press.on_secondary.is_some() || press.on_scroll.is_some() || press.drag.is_some() || press.on_arrows.is_some())
 }
 
@@ -150,7 +149,6 @@ pub fn measure<M>(el: &El<M>, max: Option<f32>, text: &mut Text, theme: &Theme, 
         Kind::Icon { .. } | Kind::Icons { .. } | Kind::Picture(_) => (theme.sizes.icon, theme.sizes.icon),
         Kind::Field(_) => (240.0f32.min(max.unwrap_or(f32::MAX)), super::field::height(theme)),
         Kind::Menu(menu) => super::menu::measure(menu, text, theme, scale, max),
-        Kind::Time(_) => super::time::measure(theme),
         Kind::Tile(tile) => {
             let title = text.layout(&tile.title, &tile_title(theme), scale, None, false);
             let width =
@@ -198,13 +196,15 @@ pub fn paragraphs<M>(
         return all;
     }
     if let Kind::Field(field) = &el.kind {
-        return super::field::paragraphs(field, text, theme, scale);
+        // Its own, then its list's words, where it has a list of times.
+        let mut all = super::field::paragraphs(field, text, theme, scale);
+        if field.time.is_some() {
+            all.extend(super::time::paragraphs(text, theme, scale));
+        }
+        return all;
     }
     if let Kind::Menu(menu) = &el.kind {
         return super::menu::paragraphs(menu, text, theme, scale);
-    }
-    if let Kind::Time(_) = &el.kind {
-        return super::time::paragraphs(text, theme, scale);
     }
     if let Kind::Tile(tile) = &el.kind {
         let room = tile_text_room(tile, rect, theme) + 0.5;
@@ -386,9 +386,11 @@ pub fn paint<M>(
             frame,
             theme,
         ),
-        Kind::Field(field) => super::field::paint(field, rect, state, paragraphs, focused, state.caps, frame, theme),
+        Kind::Field(field) => {
+            let own = &paragraphs[..paragraphs.len().min(3)];
+            super::field::paint(field, rect, state, own, focused, state.caps, frame, theme)
+        }
         Kind::Menu(menu) => super::menu::paint(menu, rect, state, paragraphs, focused, frame, theme),
-        Kind::Time(time) => super::time::paint(time, rect, state, focused, frame, theme),
         _ => {}
     }
 }

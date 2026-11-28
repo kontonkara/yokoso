@@ -1165,7 +1165,7 @@ impl Settings {
 
     /// A time of day or none, written once it is one.
     fn time_field(&self, key: Key) -> El<Msg> {
-        self.typed_field(key, None, "none", Size::Fixed(110.0))
+        self.typed_field(key, None, "none", Size::Fixed(128.0))
     }
 
     fn notifications(&self) -> Vec<El<Msg>> {
@@ -1177,11 +1177,11 @@ impl Settings {
             let at = chrono::NaiveTime::parse_from_str(now, "%H:%M").ok();
             use chrono::Timelike;
             let (hour, minute) = (at.map(|at| at.hour()), at.map(|at| at.minute()));
-            let picker = El::time(hour, minute, Some(move |h, m| Msg::Time(key, h, m)))
-                .tooltip("Pick a time")
-                .key(("time-pick", key.join(".")));
-            let field =
-                El::row(4.0, vec![self.time_field(key).key(("time", key.join("."))), picker]).align(Align::Center);
+            // Typed, or picked from the list a click on it opens.
+            let field = self
+                .time_field(key)
+                .time_list(hour, minute, move |h, m| Msg::Time(key, h, m))
+                .key(("time", key.join(".")));
             let mut control = vec![field];
             if !time_ok(typed) {
                 control.push(El::text("A time as 23:00, or none", Type::Small).ink(Ink::Error));
@@ -1626,11 +1626,7 @@ impl Settings {
             let name = key.join(".");
             rects.insert(
                 format!("time.{name}"),
-                json!(at_rect(self.tree.rect_of(("time", name.clone())))),
-            );
-            rects.insert(
-                format!("time-pick.{name}"),
-                json!(at_rect(self.tree.rect_of(("time-pick", name)))),
+                json!(at_rect(self.tree.rect_of(("time", name)))),
             );
         }
         for (word, _) in OSD_KINDS {

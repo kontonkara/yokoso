@@ -137,10 +137,12 @@ pub fn paint<M>(
     } else {
         0.0
     };
+    // A list of times under it: its arrow at the very end.
+    let list_room = if field.time.is_some() { icon + PAD / 2.0 } else { 0.0 };
     let inside = Rect::new(
         rect.x + PAD,
         rect.y,
-        (rect.w - 2.0 * PAD - caps_room - alert_room).max(0.0),
+        (rect.w - 2.0 * PAD - caps_room - alert_room - list_room).max(0.0),
         rect.h,
     );
     let outer = frame.clip_within(inside);
@@ -173,12 +175,26 @@ pub fn paint<M>(
         frame.fill(Rect::new(x + caret.x - 1.0, y, 2.0, height), 1.0, colors.primary);
     }
     frame.clip(outer);
-    if alert_room > 0.0 {
+    if list_room > 0.0 {
         let at = Rect::new(rect.right() - PAD - icon, rect.y + (rect.h - icon) / 2.0, icon, icon);
+        let open = state.value.value > 0.5;
+        frame.icon(
+            if open { "chevron-up" } else { "chevron-down" },
+            at,
+            colors.on_surface_variant,
+        );
+    }
+    if alert_room > 0.0 {
+        let at = Rect::new(
+            rect.right() - PAD - list_room - icon,
+            rect.y + (rect.h - icon) / 2.0,
+            icon,
+            icon,
+        );
         frame.icon("alert", at, colors.error);
     }
     if caps_room > 0.0 {
-        let x = rect.right() - PAD - alert_room - caps_word.width();
+        let x = rect.right() - PAD - alert_room - list_room - caps_word.width();
         let y = rect.y + (rect.h - caps_word.height()) / 2.0;
         frame.text(caps_word, x, y, colors.error);
     }

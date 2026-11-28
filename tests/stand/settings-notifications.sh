@@ -33,18 +33,25 @@ sleep 0.3
 	fail "the wrong time stayed: $(dump 'typed["notifications.quiet_from"]')"
 typed time.notifications.quiet_from "23:00"
 grep -q '^quiet_from = "23:00"$' "$conf/overrides.toml" || fail "the time was not written: $(cat "$conf/overrides.toml")"
-# Picked by its clock, the grid open at 23: the hour 07 written at once, then the minute :15.
-press time-pick.notifications.quiet_from
+# Picked from the list a click on the field opens, the hours scrolled to 23:
+# the hour 07 written at once, the light gone across to the minutes; the
+# minute :15 then, and the list closed.
+wtype -k Escape
+sleep 0.2
+press time.notifications.quiet_from
 sleep 0.3
-shot time-grid
-wtype -k Up -k Up -k Left -k Left -k Left -k Left
+[ "$(dump popover)" = 23 ] || fail "the list opened at $(dump popover), not at 23"
+shot time-list
+for _ in $(seq 16); do wtype -k Up; done
 wtype -k Return
 sleep 0.3
 grep -q '^quiet_from = "07:00"$' "$conf/overrides.toml" || fail "the hour was not written: $(cat "$conf/overrides.toml")"
-for _ in 1 2 3; do wtype -k Right; done
+[ "$(dump popover)" = 24 ] || fail "after the hour, the light is at $(dump popover), not on :00"
+wtype -k Down
 wtype -k Return
 sleep 0.3
 grep -q '^quiet_from = "07:15"$' "$conf/overrides.toml" || fail "the minute was not written: $(cat "$conf/overrides.toml")"
+[ "$(dump popover)" = null ] || fail "the list stayed open at $(dump popover)"
 
 # A rule: from Chat, hidden; its test is gone, as the rule says.
 press rule-add

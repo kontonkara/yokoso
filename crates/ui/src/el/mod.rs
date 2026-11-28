@@ -139,8 +139,8 @@ pub struct MenuEl<M> {
     pub on_pick: Option<std::rc::Rc<dyn Fn(usize) -> M>>,
 }
 
-/// A time of day to pick: the hour and minute now, and what a pick sends,
-/// the hour and minute it makes.
+/// The times a field offers in a list under it: the hour and minute it
+/// holds now, and what a pick sends, the hour and minute it makes.
 pub struct TimeEl<M> {
     pub hour: Option<u32>,
     pub minute: Option<u32>,
@@ -169,6 +169,8 @@ pub struct FieldEl<M> {
     pub on_leave: Option<M>,
     /// What it holds can't be taken: its outline in the error color.
     pub invalid: bool,
+    /// Times of day to pick from, in a list that opens under it.
+    pub time: Option<TimeEl<M>>,
 }
 
 /// A list's scrollbar lane, at its right while it has more than fits.
@@ -354,9 +356,6 @@ pub enum Kind<M> {
     /// A choice of a few, shown as its current one, the rest in a list that
     /// opens over everything. Disabled without a message to send.
     Menu(MenuEl<M>),
-    /// A clock button whose grid of hours and minutes opens over everything.
-    /// Disabled without a message to send.
-    Time(TimeEl<M>),
     /// Room and nothing else.
     Spacer,
     /// A plain shape in a color: a column of a map, a mark.
@@ -547,16 +546,6 @@ impl<M> El<M> {
         })
     }
 
-    /// A time of day to pick, by a clock button: `hour` and `minute` the
-    /// one now, where there is one.
-    pub fn time(hour: Option<u32>, minute: Option<u32>, on_pick: Option<impl Fn(u32, u32) -> M + 'static>) -> Self {
-        Self::new(Kind::Time(TimeEl {
-            hour,
-            minute,
-            on_pick: on_pick.map(|pick| std::rc::Rc::new(pick) as std::rc::Rc<dyn Fn(u32, u32) -> M>),
-        }))
-    }
-
     /// A choice among `items`, `selected` the current one.
     pub fn menu(
         items: Vec<String>,
@@ -586,6 +575,7 @@ impl<M> El<M> {
             on_submit: None,
             on_leave: None,
             invalid: false,
+            time: None,
         }))
     }
 
@@ -609,6 +599,25 @@ impl<M> El<M> {
     pub fn on_leave(mut self, message: M) -> Self {
         if let Kind::Field(field) = &mut self.kind {
             field.on_leave = Some(message);
+        }
+        self
+    }
+
+    /// For a field: times of day in a list under it, opened by a click on
+    /// it; `hour` and `minute` the one it holds, where it holds one. It is
+    /// still typed in.
+    pub fn time_list(
+        mut self,
+        hour: Option<u32>,
+        minute: Option<u32>,
+        on_pick: impl Fn(u32, u32) -> M + 'static,
+    ) -> Self {
+        if let Kind::Field(field) = &mut self.kind {
+            field.time = Some(TimeEl {
+                hour,
+                minute,
+                on_pick: Some(std::rc::Rc::new(on_pick)),
+            });
         }
         self
     }
