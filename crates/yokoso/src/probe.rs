@@ -1,5 +1,6 @@
 //! The probe: a card on every output, to see that the ground works before
-//! anything is built on it.
+//! anything is built on it. With `--lock` the card is on the session locked:
+//! a test of the lock, never a lock screen, as Escape alone opens it.
 
 use yokoso_ui::{
     Color, Rect,
@@ -8,6 +9,7 @@ use yokoso_ui::{
         WindowSpec,
     },
     input::{Input, KeyState, Keysym, ScrollSource},
+    lock::{LockEvent, LockState},
     text::{Paragraph, Style, Text},
 };
 
@@ -52,6 +54,13 @@ pub struct Probe {
     scrolled: String,
     /// Each place's field and what it heard, laid out; dropped when they change.
     field: std::collections::HashMap<Place, (Paragraph, Paragraph)>,
+    /// Locks the session and shows on the lock's surfaces. Set when the
+    /// compositor would not lock.
+    locker: Option<std::rc::Rc<std::cell::Cell<bool>>>,
+    /// The lock is asked for or held: its surfaces are wanted.
+    locking: bool,
+    /// Each place's line saying the session is locked, laid out.
+    locked: std::collections::HashMap<Place, Paragraph>,
 }
 
 /// How long one way along the track takes, seconds.
@@ -60,6 +69,9 @@ const SWEEP: f64 = 1.0;
 const WIDTH: f32 = 420.0;
 const HEIGHT: f32 = 380.0;
 const MARGIN: f32 = 24.0;
+
+/// What a locked output says above its card.
+const LOCKED: &str = "Locked by the probe, a test tool. Escape unlocks.";
 
 impl Shell for Probe {
     type Key = Place;
@@ -79,6 +91,13 @@ impl Shell for Probe {
                 size: (WIDTH as u32, HEIGHT as u32),
             };
             return vec![(Place::Window, Spec::Window(spec))];
+        }
+        if self.locker.is_some() {
+            return outputs
+                .iter()
+                .filter(|_| self.locking)
+                .map(|output| (Place::Output(output.id), Spec::Lock(output.id)))
+                .collect();
         }
         outputs
             .iter()
@@ -146,6 +165,16 @@ impl Shell for Probe {
         if fresh || !self.lines.contains_key(&key) {
             self.lines.insert(key, lines(text, view.scale));
             self.field.remove(&key);
+            self.locked.remove(&key);
+        }
+        if self.locker.is_some() && !self.locked.contains_key(&key) {
+            let style = Style {
+                size: 15.0,
+                weight: 600.0,
+                ..Style::default()
+            };
+            self.locked
+                .insert(key, text.layout(LOCKED, &style, view.scale, None, false));
         }
         if fresh {
             self.overlays.remove(&key);
@@ -214,6 +243,10 @@ impl Shell for Probe {
                         (Keysym::BackSpace, _) => {
                             self.typed.pop();
                         }
+                        (Keysym::Escape, _) if self.locker.is_some() => {
+                            self.locking = false;
+                            ui.unlock();
+                        }
                         (Keysym::Escape, _) => self.typed.clear(),
                         (_, Some(text)) => self.typed.push_str(text),
                         _ => {}
@@ -232,6 +265,20 @@ impl Shell for Probe {
         }
     }
 
+    fn lock_event(&mut self, ui: &mut Ui<Self>, event: LockEvent) {
+        if event == LockEvent::Locked {
+            return;
+        }
+        // No lock to show on, or none any more: nothing is left to do.
+        self.locking = false;
+        if event == LockEvent::Denied
+            && let Some(denied) = &self.locker
+        {
+            denied.set(true);
+        }
+        ui.quit();
+    }
+
     fn damage(&mut self, key: Place) -> Option<Vec<Rect>> {
         let card = self.card(key);
         let overlay = self.overlay_on().then(|| self.overlay_rect(key));
@@ -244,6 +291,15 @@ impl Shell for Probe {
         let card = self.card(key);
         let background = Color::hex("#1d1b20").unwrap_or(Color::BLACK);
         let radius = self.config.probe.radius;
+        if let Some(locked) = self.locked.get(&key) {
+            // All of the output, and nothing through it: what the session
+            // held shows nowhere around the card.
+            let view = frame.view();
+            let all = Rect::new(0.0, 0.0, view.width, view.height);
+            frame.fill(all, 0.0, Color::hex("#0f0d13").unwrap_or(Color::BLACK));
+            let x = card.x + (card.w - locked.width()) / 2.0;
+            frame.text(locked, x, card.y - locked.height() - 16.0, Color::WHITE);
+        }
         if key == Place::Window {
             frame.fill(card, 0.0, background);
         } else {
@@ -319,6 +375,14 @@ impl Probe {
         }
     }
 
+    /// The same probe, locking the session and showing on the lock's
+    /// surfaces. `denied` is set if the compositor would not lock.
+    pub fn locking(mut self, denied: std::rc::Rc<std::cell::Cell<bool>>) -> Self {
+        self.locker = Some(denied);
+        self.locking = true;
+        self
+    }
+
     fn overlay_on(&self) -> bool {
         self.overlay.unwrap_or(self.config.debug.overlay)
     }
@@ -351,11 +415,18 @@ impl Probe {
         }
     }
 
-    /// The card: in from the layer's edges, or all of a window.
+    /// The card: in from the layer's edges, all of a window, or in the
+    /// middle of a locked output.
     fn card(&self, key: Place) -> Rect {
         match (key, self.views.get(&key)) {
             (Place::Window, Some(view)) => Rect::new(0.0, 0.0, view.width, view.height),
             (Place::Window, None) => Rect::new(0.0, 0.0, WIDTH, HEIGHT),
+            (Place::Output(_), Some(view)) if self.locker.is_some() => Rect::new(
+                ((view.width - WIDTH) / 2.0).round(),
+                ((view.height - HEIGHT) / 2.0).round(),
+                WIDTH,
+                HEIGHT,
+            ),
             (Place::Output(_), _) => Rect::new(MARGIN, MARGIN, WIDTH, HEIGHT),
         }
     }
@@ -445,6 +516,11 @@ impl crate::ipc::Answer for Probe {
                 "accent": format!("{:?}", self.config.probe.accent.0),
                 "heard": self.heard,
                 "scrolled": self.scrolled,
+                "lock": match ui.lock_state() {
+                    LockState::None => "none",
+                    LockState::Asked => "asked",
+                    LockState::Locked => "locked",
+                },
                 "outputs": ui.outputs().iter().map(|o| json!({
                     "name": o.name, "description": o.description, "size": o.size,
                 })).collect::<Vec<_>>(),

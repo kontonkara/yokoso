@@ -34,7 +34,7 @@ mod upower;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: yokoso [shell [--window]]
-       yokoso probe [--window]         (a test card on every output, or in a window)
+       yokoso probe [--window|--lock]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks)
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page|key]      (the settings window: bar, notifications, osd, look, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
@@ -59,7 +59,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
         None | Some("shell") => shell(args.iter().any(|arg| arg == "--window")),
-        Some("probe") => probe(args.iter().any(|arg| arg == "--window")),
+        Some("probe") => probe(
+            args.iter().any(|arg| arg == "--window"),
+            args.iter().any(|arg| arg == "--lock"),
+        ),
         Some("demo") => demo(args.iter().any(|arg| arg == "--layer")),
         Some("msg") if args.get(1).is_some_and(|arg| arg == "--settings") && args.len() > 2 => {
             ipc::send(settings::SOCKET, &args[2..])
@@ -324,16 +327,25 @@ fn shell(window: bool) -> Result<(), String> {
     done
 }
 
-/// The probe of stage 0: a card on every output, or in a window.
-fn probe(window: bool) -> Result<(), String> {
+/// The probe of stage 0: a card on every output, or in a window; with
+/// `lock`, on the session locked, to test the lock.
+fn probe(window: bool, lock: bool) -> Result<(), String> {
     let dir = config::dir();
     let config = config::load(&dir).unwrap_or_else(|error| {
         tracing::warn!(%error, "config not read: the defaults are in force");
         config::Config::default()
     });
     let mut socket = None;
-    let done = yokoso_ui::app::run(probe::Probe::new(window, config), |app| {
+    let denied = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut probe = probe::Probe::new(window, config);
+    if lock {
+        probe = probe.locking(denied.clone());
+    }
+    let done = yokoso_ui::app::run(probe, |app| {
         socket = Some(ipc::listen(&app.ui, "yokoso")?);
+        if lock {
+            app.ui.lock()?;
+        }
         let sender = app.ui.sender();
         config::watch(dir, move |loaded| {
             let _ = sender.send(probe::Message::Config(loaded));
@@ -342,6 +354,9 @@ fn probe(window: bool) -> Result<(), String> {
     });
     if let Some(path) = socket {
         let _ = std::fs::remove_file(path);
+    }
+    if denied.get() {
+        return Err("the compositor would not lock the session: something else holds it locked".into());
     }
     done
 }
