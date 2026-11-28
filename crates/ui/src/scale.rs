@@ -75,6 +75,8 @@ macro_rules! silent {
     )*};
 }
 
+pub(crate) use silent;
+
 silent!(WpFractionalScaleManagerV1, WpViewporter, WpViewport);
 
 impl<S: Shell> Dispatch2<WpFractionalScaleV1, App<S>> for ScaleOf {

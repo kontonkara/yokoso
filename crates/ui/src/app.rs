@@ -411,6 +411,7 @@ pub struct Ui<S: Shell> {
     pub(crate) qh: QueueHandle<App<S>>,
     pub(crate) clipboard: crate::clipboard::Clipboard,
     pub(crate) data_control: crate::data_control::DataControl,
+    pub(crate) idle: crate::idle::Idle,
     /// The last input event's serial: what lets us set the clipboard.
     pub(crate) serial: u32,
     registry: RegistryState,
@@ -951,6 +952,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
             smithay_client_toolkit::data_device_manager::DataDeviceManagerState::bind(&globals, &qh).ok(),
         ),
         data_control: crate::data_control::DataControl::bind(&globals, &qh),
+        idle: crate::idle::Idle::bind(&globals, &qh),
         serial: 0,
         registry: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),

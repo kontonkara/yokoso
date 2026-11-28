@@ -6,6 +6,19 @@
 
 use std::time::Duration;
 
+use smithay_client_toolkit::{
+    dispatch2::Dispatch2,
+    reexports::{
+        client::{Connection, Proxy, QueueHandle, globals::GlobalList},
+        protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1,
+    },
+};
+
+use crate::{
+    app::{App, Shell, Ui},
+    scale::{Silent, silent},
+};
+
 #[cfg(test)]
 mod timers;
 
@@ -69,9 +82,64 @@ impl IdleTimer {
     }
 }
 
+/// What the compositor can tell of idleness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleSupport {
+    /// Nothing: timers are kept, and never go off.
+    None,
+    /// Only the idleness inhibitors hold off: a timer of input alone is held
+    /// off by them as the others are.
+    Inhibited,
+    /// Both kinds.
+    Full,
+}
+
+impl IdleSupport {
+    /// By the version of the compositor's notifier, where it has one: input
+    /// alone is told from the second on.
+    fn of(version: Option<u32>) -> Self {
+        match version {
+            None => Self::None,
+            Some(1) => Self::Inhibited,
+            Some(_) => Self::Full,
+        }
+    }
+}
+
+/// The process's side of idleness: the compositor's notifier, where it has
+/// one.
+pub struct Idle {
+    notifier: Option<ExtIdleNotifierV1>,
+}
+
+impl Idle {
+    pub(crate) fn bind<S: Shell>(globals: &GlobalList, qh: &QueueHandle<App<S>>) -> Self {
+        let notifier: Option<ExtIdleNotifierV1> = globals.bind(qh, 1..=2, Silent).ok();
+        tracing::debug!(version = notifier.as_ref().map(Proxy::version), "idle notifier");
+        Self { notifier }
+    }
+}
+
+impl<S: Shell> Ui<S> {
+    /// What the compositor can tell of idleness: for the shell to say where
+    /// its timers will never go off.
+    pub fn idle_support(&self) -> IdleSupport {
+        IdleSupport::of(self.idle.notifier.as_ref().map(Proxy::version))
+    }
+}
+
+silent!(ExtIdleNotifierV1);
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notifier_says_what_can_be_told() {
+        assert_eq!(IdleSupport::of(None), IdleSupport::None);
+        assert_eq!(IdleSupport::of(Some(1)), IdleSupport::Inhibited);
+        assert_eq!(IdleSupport::of(Some(2)), IdleSupport::Full);
+    }
 
     #[test]
     fn a_timer_says_its_time_in_whole_milliseconds() {
