@@ -360,6 +360,9 @@ impl Auth {
                 Msg::Typed(mut text) => {
                     std::mem::swap(&mut self.typed, &mut text);
                     polkit::wipe(&mut text);
+                    // The field is built again with what it holds now: its
+                    // caret is kept within that.
+                    self.stale = true;
                 }
                 Msg::Submit => self.submit(),
                 Msg::Cancel => self.finish(false),
