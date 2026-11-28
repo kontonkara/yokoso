@@ -427,6 +427,8 @@ pub struct Ui<S: Shell> {
     xdg: Option<XdgShell>,
     pub(crate) lock: crate::lock::Lock,
     scaling: Option<Scaling>,
+    /// The outputs' colours, where the compositor lets them be set.
+    pub(crate) gamma: crate::gamma::Gamma,
     presentation: Option<PresentationTimeState>,
     gpu: Gpu,
     painter: Painter,
@@ -552,6 +554,7 @@ impl<S: Shell> Ui<S> {
     }
 
     fn output_changed(&mut self, wl: &wl_output::WlOutput, gone: bool) {
+        self.gamma.output(wl, gone, &self.qh);
         let id = OutputId(wl.id().protocol_id());
         let old = self
             .outputs
@@ -971,6 +974,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         xdg: XdgShell::bind(&globals, &qh).ok(),
         lock: crate::lock::Lock::bind(&globals, &qh, &conn),
         scaling: Scaling::bind(&globals, &qh),
+        gamma: crate::gamma::Gamma::bind(&globals, &qh),
         presentation: Some(PresentationTimeState::bind(&globals, &qh)),
         qh,
         gpu,

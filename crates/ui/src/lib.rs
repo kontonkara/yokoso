@@ -6,6 +6,7 @@ pub mod atlas;
 pub mod clipboard;
 pub mod data_control;
 pub mod el;
+pub mod gamma;
 pub mod geometry;
 pub mod gpu;
 pub mod icons;
