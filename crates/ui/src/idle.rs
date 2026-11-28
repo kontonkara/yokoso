@@ -6,6 +6,9 @@
 
 use std::time::Duration;
 
+#[cfg(test)]
+mod timers;
+
 /// The shell's own name for one of its timers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct IdleId(pub u32);
@@ -28,6 +31,17 @@ pub struct IdleTimer {
     /// off: an idle inhibitor. False counts input alone, where the
     /// compositor can.
     pub respects_inhibitors: bool,
+}
+
+/// A timer as it is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IdleInfo {
+    pub id: IdleId,
+    pub timer: IdleTimer,
+    pub idle: bool,
+    /// The compositor counts for it: not so while there is no seat, or where
+    /// the compositor cannot tell idleness at all.
+    pub watched: bool,
 }
 
 impl IdleTimer {
