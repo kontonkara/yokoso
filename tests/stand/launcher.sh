@@ -220,3 +220,29 @@ done
 	fail "the settings window is at $("$binary" msg --settings dump | jq -r '"\(.page) \(.marked)"')"
 wtype -k Escape
 sleep 0.5
+
+# Typed on after a turn: a prefix, Tab, a tab's digit all leave the keys
+# with the search.
+"$binary" launcher open
+until_shown 1
+sleep 0.4
+wtype "/emoji "
+sleep 0.3
+wtype "party"
+sleep 0.3
+[ "$(launcher mode)" = Emoji ] && [ "$(launcher query)" = party ] ||
+	fail "typed after /emoji, it is in $(launcher mode) with $(launcher query)"
+wtype -k Tab
+sleep 0.3
+wtype "s"
+sleep 0.3
+[ "$(launcher mode)" = Files ] && [ "$(launcher query)" = partys ] ||
+	fail "typed after Tab, it is in $(launcher mode) with $(launcher query)"
+wtype -M ctrl 3 -m ctrl
+sleep 0.3
+wtype -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace "1+1"
+sleep 0.3
+[ "$(launcher mode)" = Calc ] && [ "$(launcher query)" = 1+1 ] ||
+	fail "typed after Ctrl+3, it is in $(launcher mode) with $(launcher query)"
+wtype -k Escape
+until_shown 0

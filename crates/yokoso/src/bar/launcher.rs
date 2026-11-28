@@ -334,6 +334,8 @@ impl Launcher {
             self.query = text[mode.prefix().len() + 1..].to_owned();
             // The search shows what is left: it is described anew.
             self.stale = true;
+            // Its search is a new one, to type on in.
+            self.focus_search = true;
         } else {
             self.query = text;
         }
@@ -648,6 +650,8 @@ impl Launcher {
     /// To the mode `mode`, what is typed kept.
     fn turn(&mut self, mode: Mode) {
         self.mode = Some(mode);
+        // Its search is a new one, to type on in.
+        self.focus_search = true;
         if self.query.starts_with('/') {
             self.query.clear();
         }
@@ -940,8 +944,6 @@ impl Launcher {
             let content = self.view();
             self.panel.set(content);
             self.stale = false;
-            // A mode turned to: its search is a new one, to type in.
-            self.focus_search |= self.panel.tree.rect_of(search).is_none();
         }
         self.panel.layout(view, text, theme);
         if self.focus_search && self.panel.tree.rect_of(search).is_some() {
