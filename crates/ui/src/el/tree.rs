@@ -166,6 +166,8 @@ pub struct State {
     /// whether it was ever placed.
     pub place: [Spring; 4],
     pub placed: bool,
+    /// A stretch of the day's: where its ends show, as shares of the day.
+    pub ends: [Spring; 2],
 }
 
 impl Default for State {
@@ -212,6 +214,7 @@ impl Default for State {
             wheel: 0.0,
             place: [Spring::pixels(0.0); 4],
             placed: false,
+            ends: [Spring::new(0.0); 2],
         }
     }
 }
@@ -556,6 +559,9 @@ impl<M: Clone> Tree<M> {
             }
             moving |= state.appear.step(dt, &content);
             moving |= state.roll.step(dt, &roll);
+            for end in &mut state.ends {
+                moving |= end.step(dt, &feel);
+            }
             if state.pop.target < 1.0 {
                 if state.pop_wait > 0.0 && !off {
                     state.pop_wait -= dt;
@@ -993,7 +999,7 @@ impl<M: Clone> Tree<M> {
                         messages.push(change);
                     } else if let Some(change) = self.focus.and_then(|id| self.arrows_key(id, key.keysym)) {
                         messages.push(change);
-                    } else if let Some(out) = self.focus.and_then(|id| self.day_key(id, key.keysym)) {
+                    } else if let Some(out) = self.focus.and_then(|id| self.day_key(id, key)) {
                         messages.extend(out);
                     } else if let Some(change) = self.focus.and_then(|id| self.slider_key(id, key.keysym)) {
                         messages.push(change);
@@ -1121,6 +1127,7 @@ impl<M: Clone> Tree<M> {
         };
         let id = self.nodes[order[next]].id;
         self.move_focus(Some(id));
+        self.day_entered(id, by > 0);
         self.reveal(id);
     }
 

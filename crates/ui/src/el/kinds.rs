@@ -90,6 +90,19 @@ pub fn settle<M>(kind: &Kind<M>, state: &mut State) -> bool {
         }
         state.text = t.text.clone();
     }
+    // A stretch of the day: each end glides to its time; one gone round
+    // past midnight is there at once, not across the whole day.
+    if let Kind::Day(day) = kind {
+        for (end, minutes) in state.ends.iter_mut().zip([day.from, day.until]) {
+            let to = minutes as f32 / super::day::DAY as f32;
+            if state.known && (end.target - to).abs() < 0.5 {
+                end.to(to);
+                moving |= end.is_moving();
+            } else {
+                end.snap(to);
+            }
+        }
+    }
     state.known = true;
     moving
 }

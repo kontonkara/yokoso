@@ -79,12 +79,13 @@ pub fn nearer<M>(day: &DayEl<M>, bar: Rect, x: f32) -> usize {
     usize::from(until < from)
 }
 
-/// The quiet stretch: one piece, or two where it goes over midnight.
-fn pieces(from: u32, until: u32) -> Vec<(u32, u32)> {
+/// The stretch, as shares of the day: one piece, or two where it goes
+/// over midnight.
+fn pieces(from: f32, until: f32) -> Vec<(f32, f32)> {
     if from <= until {
         vec![(from, until)]
     } else {
-        vec![(from, DAY), (0, until)]
+        vec![(from, 1.0), (0.0, until)]
     }
 }
 
@@ -102,13 +103,16 @@ pub fn paint<M>(
     let bar = bar(rect);
     let radius = theme.sizes.radius_inner * 2.0;
     frame.fill(bar, radius, colors.secondary_container);
+    // Its ends where their springs have come to, gliding as on a slider.
+    let shown = state.ends.map(|end| end.value.clamp(0.0, 1.0));
+    let across = |share: f32| bar.x + share * bar.w;
     let stretch = if enabled {
         colors.primary.alpha(0.55)
     } else {
         colors.on_surface.alpha(state::DISABLED_CONTAINER)
     };
-    for (start, end) in pieces(day.from, day.until) {
-        let (left, right) = (x_of(bar, start), x_of(bar, end));
+    for (start, end) in pieces(shown[0], shown[1]) {
+        let (left, right) = (across(start), across(end));
         frame.fill(Rect::new(left, bar.y, (right - left).max(0.0), bar.h), radius, stretch);
     }
     // The hours: a mark across the bar, its number under it.
@@ -133,7 +137,7 @@ pub fn paint<M>(
     // The handles, each with its time above it; the one the keys move
     // ringed while focused. Close together, the times keep apart.
     let lit = state.hover_row.unwrap_or(0);
-    let xs = [x_of(bar, day.from), x_of(bar, day.until)];
+    let xs = shown.map(across);
     for (at, &x) in xs.iter().enumerate() {
         let handle = Rect::new(x - HANDLE.0 / 2.0, bar.y + (bar.h - HANDLE.1) / 2.0, HANDLE.0, HANDLE.1);
         let ink = if enabled { colors.primary } else { stretch };
@@ -179,7 +183,7 @@ mod tests {
 
     #[test]
     fn over_midnight_it_is_two_pieces() {
-        assert_eq!(pieces(22 * 60, 7 * 60), vec![(1320, DAY), (0, 420)]);
-        assert_eq!(pieces(60, 120), vec![(60, 120)]);
+        assert_eq!(pieces(0.75, 0.25), vec![(0.75, 1.0), (0.0, 0.25)]);
+        assert_eq!(pieces(0.25, 0.5), vec![(0.25, 0.5)]);
     }
 }

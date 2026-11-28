@@ -5,7 +5,7 @@ use super::{Id, Tree};
 use crate::{
     el::{DayEl, Kind, day},
     geometry::Rect,
-    input::Keysym,
+    input::{Key, Keysym},
 };
 
 impl<M: Clone> Tree<M> {
@@ -56,13 +56,35 @@ impl<M: Clone> Tree<M> {
         Self::day_set(stretch, self.day_end(id), day::minutes_at(bar, x, stretch.step))
     }
 
+    /// Focus come to the stretch `id`, going `forward`: its start lit, or
+    /// coming back, its end. Each end is a stop of its own.
+    pub(super) fn day_entered(&mut self, id: Id, forward: bool) {
+        if self.day(id).is_some()
+            && let Some(state) = self.states.get_mut(&id)
+        {
+            state.hover_row = Some(usize::from(!forward));
+        }
+    }
+
     /// A key on the focused stretch `id`: left and right move the lit end
     /// a step, round the clock; pages an hour; up and down light the other
-    /// end. None for a key it does not take.
-    pub(super) fn day_key(&mut self, id: Id, keysym: Keysym) -> Option<Option<M>> {
+    /// end; Tab goes from its start to its end, and Shift+Tab back. None
+    /// for a key it does not take, as Tab on from its end.
+    pub(super) fn day_key(&mut self, id: Id, key: &Key) -> Option<Option<M>> {
         let (stretch, _) = self.day(id)?;
         let step = stretch.step.max(1) as i64;
-        let by = match keysym {
+        let back = key.keysym == Keysym::ISO_Left_Tab || (key.keysym == Keysym::Tab && key.mods.shift);
+        if matches!(key.keysym, Keysym::Tab | Keysym::ISO_Left_Tab) {
+            let end = self.day_end(id);
+            if back == (end == 0) {
+                return None;
+            }
+            if let Some(state) = self.states.get_mut(&id) {
+                state.hover_row = Some(usize::from(!back));
+            }
+            return Some(None);
+        }
+        let by = match key.keysym {
             Keysym::Right => step,
             Keysym::Left => -step,
             Keysym::Page_Up => 60,
@@ -94,6 +116,7 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     enum Msg {
         Day(u32, u32),
+        Next,
     }
 
     /// `from` to `until` on a bar 480 across.
@@ -160,6 +183,91 @@ mod tests {
             tree.input(&key(Keysym::Left)).messages,
             vec![Msg::Day(23 * 60 + 45, 6 * 60 + 45)]
         );
+    }
+    #[test]
+    fn each_end_is_a_stop_of_its_own_for_tab() {
+        let mut tree = Tree::default();
+        tree.set(El::column(
+            0.0,
+            vec![
+                El::day(22 * 60, 7 * 60, Some(Msg::Day)).width(Size::Fixed(524.0)),
+                El::button("next", crate::el::ButtonStyle::Text, Some(Msg::Next)),
+            ],
+        ));
+        tree.layout_with(
+            Rect::new(0.0, 0.0, 600.0, 200.0),
+            &mut |el: &El<Msg>, max| match el.kind {
+                crate::el::Kind::Day(_) => day::measure(max),
+                _ => (40.0, 20.0),
+            },
+        );
+        let tab = |shift: bool| {
+            Input::Key(Key {
+                keysym: Keysym::Tab,
+                code: 0,
+                text: None,
+                state: KeyState::Pressed,
+                mods: Mods {
+                    shift,
+                    ..Mods::default()
+                },
+            })
+        };
+        // In: the start; Tab: the end; Tab: on to the next.
+        tree.input(&tab(false));
+        assert_eq!(
+            tree.input(&key(Keysym::Right)).messages,
+            vec![Msg::Day(22 * 60 + 15, 7 * 60)]
+        );
+        tree.input(&tab(false));
+        assert_eq!(
+            tree.input(&key(Keysym::Right)).messages,
+            vec![Msg::Day(22 * 60, 7 * 60 + 15)]
+        );
+        tree.input(&tab(false));
+        assert!(tree.input(&key(Keysym::Right)).messages.is_empty(), "off the stretch");
+        // Back: its end first, then its start.
+        tree.input(&tab(true));
+        assert_eq!(
+            tree.input(&key(Keysym::Left)).messages,
+            vec![Msg::Day(22 * 60, 6 * 60 + 45)]
+        );
+        tree.input(&tab(true));
+        assert_eq!(
+            tree.input(&key(Keysym::Left)).messages,
+            vec![Msg::Day(21 * 60 + 45, 7 * 60)]
+        );
+    }
+
+    #[test]
+    fn its_ends_glide_to_a_new_time_and_jump_round_midnight() {
+        let mut tree = tree(22 * 60, 7 * 60);
+        let state = |tree: &Tree<Msg>| tree.state(tree.nodes()[1].id).unwrap().ends;
+        let view = |from, until| {
+            El::column(
+                0.0,
+                vec![El::day(from, until, Some(Msg::Day)).width(Size::Fixed(524.0))],
+            )
+        };
+        let lay = |tree: &mut Tree<Msg>| {
+            tree.layout_with(
+                Rect::new(0.0, 0.0, 600.0, 200.0),
+                &mut |el: &El<Msg>, max| match el.kind {
+                    crate::el::Kind::Day(_) => day::measure(max),
+                    _ => (0.0, 0.0),
+                },
+            )
+        };
+        tree.set(view(22 * 60, 9 * 60));
+        lay(&mut tree);
+        assert_eq!(tree.wake(), Some(std::time::Duration::ZERO));
+        tree.update(1.0 / 60.0, 0.0, &crate::theme::Theme::default());
+        let end = state(&tree)[1].value * day::DAY as f32;
+        assert!(end > 7.0 * 60.0 && end < 9.0 * 60.0, "on its way: {end}");
+        // Round past midnight, at once.
+        tree.set(view(0, 9 * 60));
+        lay(&mut tree);
+        assert_eq!(state(&tree)[0].value, 0.0);
     }
 
     #[test]
