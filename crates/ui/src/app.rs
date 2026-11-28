@@ -484,6 +484,11 @@ impl<S: Shell> Ui<S> {
         self.stats
     }
 
+    /// The seats there are now.
+    pub(crate) fn seats(&self) -> Vec<wl_seat::WlSeat> {
+        self.seat.seats().collect()
+    }
+
     pub fn surface_info(&self) -> Vec<SurfaceInfo> {
         self.surfaces
             .iter()
@@ -1179,6 +1184,7 @@ impl<S: Shell> SeatHandler for App<S> {
 
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {
         self.ui.clipboard_device();
+        self.ui.idle_seat();
     }
 
     fn new_capability(
@@ -1218,7 +1224,9 @@ impl<S: Shell> SeatHandler for App<S> {
         }
     }
 
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        self.ui.idle_seat_gone(&seat);
+    }
 }
 
 impl<S: Shell> PointerHandler for App<S> {
