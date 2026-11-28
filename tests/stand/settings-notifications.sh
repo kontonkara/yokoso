@@ -22,36 +22,42 @@ press notifications.visible 0.02
 sleep 0.3
 grep -q '^visible = 1$' "$conf/overrides.toml" || fail "visible is written as $(grep visible "$conf/overrides.toml")"
 
-# Quiet times: what is not a time is not written; a time is.
-typed time.notifications.quiet_from "25:61"
-grep -q 'quiet_from' "$conf/overrides.toml" && fail "a wrong time was written: $(cat "$conf/overrides.toml")"
-shot wrong-time
-# Left, it goes back to what is in force.
-wtype -k Tab
+# Quiet hours: off, no day shows; switched on, ten at night to seven,
+# both written at once.
+[ "$(dump 'rects["quiet-day"]')" = null ] || fail "the day shows with quiet hours off"
+press notifications.quiet_from
+sleep 0.4
+grep -q '^quiet_from = "22:00"$' "$conf/overrides.toml" && grep -q '^quiet_until = "07:00"$' "$conf/overrides.toml" ||
+	fail "switched on, the quiet hours are written as $(grep quiet "$conf/overrides.toml")"
+# Where `minutes` is on the day's bar, in its middle up and down.
+day_at() {
+	seen quiet-day
+	read -r wx wy <<EOT2
+$(origin)
+EOT2
+	"$binary" msg --settings dump | jq -r ".rects[\"quiet-day\"] | \"\\($wx + .[0] + 22 + ($1 / 1440) * (.[2] - 44) | floor) \\($wy + .[1] + 34 | floor)\""
+}
+shot quiet-day
+# Its end dragged from seven to half past eight.
+read -r sx sy <<EOT
+$(day_at 420)
+EOT
+read -r ex ey <<EOT
+$(day_at 510)
+EOT
+drag "$sx" "$sy" "$ex" "$ey"
+grep -q '^quiet_until = "08:30"$' "$conf/overrides.toml" || fail "dragged, the end is $(grep quiet_until "$conf/overrides.toml")"
+# The keys: up to its start, then an hour back.
+wtype -k Up
+wtype -k Page_Down
 sleep 0.3
-[ "$(dump 'typed["notifications.quiet_from"]')" = null ] ||
-	fail "the wrong time stayed: $(dump 'typed["notifications.quiet_from"]')"
-typed time.notifications.quiet_from "23:00"
-grep -q '^quiet_from = "23:00"$' "$conf/overrides.toml" || fail "the time was not written: $(cat "$conf/overrides.toml")"
-# Picked from the list a click on the field opens, the hours scrolled to 23:
-# the hour 07 written at once, the light gone across to the minutes; the
-# minute :15 then, and the list closed.
-wtype -k Escape
-sleep 0.2
-press time.notifications.quiet_from
-sleep 0.3
-[ "$(dump popover)" = 23 ] || fail "the list opened at $(dump popover), not at 23"
-shot time-list
-for _ in $(seq 16); do wtype -k Up; done
-wtype -k Return
-sleep 0.3
-grep -q '^quiet_from = "07:00"$' "$conf/overrides.toml" || fail "the hour was not written: $(cat "$conf/overrides.toml")"
-[ "$(dump popover)" = 24 ] || fail "after the hour, the light is at $(dump popover), not on :00"
-wtype -k Down
-wtype -k Return
-sleep 0.3
-grep -q '^quiet_from = "07:15"$' "$conf/overrides.toml" || fail "the minute was not written: $(cat "$conf/overrides.toml")"
-[ "$(dump popover)" = null ] || fail "the list stayed open at $(dump popover)"
+grep -q '^quiet_from = "21:00"$' "$conf/overrides.toml" || fail "by the keys, the start is $(grep quiet_from "$conf/overrides.toml")"
+shot quiet-moved
+# Off: neither is written, and the day goes.
+press notifications.quiet_from
+sleep 0.4
+grep -qE '^quiet_(from|until)' "$conf/overrides.toml" && fail "switched off, still written: $(grep quiet "$conf/overrides.toml")"
+[ "$(dump 'rects["quiet-day"]')" = null ] || fail "the day stayed with quiet hours off"
 
 # A rule: from Chat, hidden; its test is gone, as the rule says.
 press rule-add

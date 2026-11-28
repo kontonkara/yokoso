@@ -96,6 +96,10 @@ sleep 0.6
 # The clock: what strftime does not take is not written, what it takes is.
 typed text.bar.clock.format "%H:%Q"
 grep -q '^format = "%H:%Q"$' "$conf/overrides.toml" && fail "a wrong format was written: $(cat "$conf/overrides.toml")"
+# Left, a wrong one goes back to what is in force.
+wtype -k Tab
+sleep 0.3
+[ "$(dump 'typed["bar.clock.format"]')" = null ] || fail "the wrong format stayed: $(dump 'typed["bar.clock.format"]')"
 typed text.bar.clock.format "%H:%M:%S"
 grep -q '^format = "%H:%M:%S"$' "$conf/overrides.toml" || fail "the format is written as $(grep format "$conf/overrides.toml")"
 sleep 0.6

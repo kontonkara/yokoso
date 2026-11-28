@@ -13,7 +13,7 @@ for word in bright height quiet; do
 	search "$word"
 	[ "$(dump 'found | length')" -gt 0 ] || fail "$word finds nothing"
 done
-[ "$(dump 'found | join(",")')" = "notifications.quiet_from,notifications.quiet_until,notifications.quiet_sharing" ] ||
+[ "$(dump 'found | join(",")')" = "notifications.quiet_from,notifications.quiet_sharing" ] ||
 	fail "quiet finds $(dump 'found | join(",")')"
 shot found
 

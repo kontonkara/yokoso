@@ -158,8 +158,10 @@ pub enum Msg {
     /// Focus moved off a typed field: what can't be written goes back to
     /// what is in force.
     TypedLeft(Key, Option<usize>),
-    /// A time picked for a key: hour and minute.
-    Time(Key, u32, u32),
+    /// Quiet hours on, from ten at night to seven, or off.
+    Quiet(bool),
+    /// The quiet stretch of the day, in minutes from midnight.
+    QuietDay(u32, u32),
     /// A rule's app or words, as typed.
     RuleApp(usize, String),
     RuleText(usize, String),
@@ -459,10 +461,13 @@ impl Settings {
                     self.typed.remove(&(key, place));
                 }
             }
-            Msg::Time(key, hour, minute) => {
-                self.typed.remove(&(key, None));
-                self.take_typed(key, None, format!("{hour:02}:{minute:02}"));
-                self.typed.remove(&(key, None));
+            Msg::Quiet(on) => {
+                let (from, until) = if on { ("22:00", "07:00") } else { ("", "") };
+                self.set_quiet(from, until);
+            }
+            Msg::QuietDay(from, until) => {
+                let word = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+                self.set_quiet(&word(from), &word(until));
             }
             Msg::Advanced => {
                 self.advanced = !self.advanced;
@@ -1163,31 +1168,51 @@ impl Settings {
         .width(Size::Fixed(220.0))
     }
 
-    /// A time of day or none, written once it is one.
-    fn time_field(&self, key: Key) -> El<Msg> {
-        self.typed_field(key, None, "none", Size::Fixed(128.0))
+    /// Quiet hours from `from` to `until`, both written; empty, none.
+    fn set_quiet(&mut self, from: &str, until: &str) {
+        for (key, time) in [(QUIET_FROM, from), (QUIET_UNTIL, until)] {
+            if let Err(error) = self.store.set(key, toml::Value::String(time.into())) {
+                self.problem = Some(error);
+                return;
+            }
+        }
+        self.problem = None;
+    }
+
+    /// Quiet hours: on or off, and while on, their stretch of the day on a
+    /// bar of its hours, each end dragged.
+    fn quiet_hours(&self) -> Vec<El<Msg>> {
+        let n = &self.store.config.notifications;
+        let minutes = |time: &str| {
+            use chrono::Timelike;
+            chrono::NaiveTime::parse_from_str(time, "%H:%M")
+                .ok()
+                .map(|at| at.hour() * 60 + at.minute())
+        };
+        let stretch = minutes(&n.quiet_from).zip(minutes(&n.quiet_until));
+        let on = stretch.is_some();
+        let mut rows = vec![self.setting_of(
+            QUIET_FROM,
+            &[QUIET_FROM, QUIET_UNTIL],
+            "Quiet hours",
+            "Each day at these hours, toasts are kept and not shown.",
+            El::toggle(on, false, Some(Msg::Quiet(!on))),
+            self.stacked,
+        )];
+        if let Some((from, until)) = stretch {
+            rows.push(
+                El::day(from, until, Some(Msg::QuietDay))
+                    .width(Size::Fill(1.0))
+                    .key("quiet-day"),
+            );
+        }
+        rows
     }
 
     fn notifications(&self) -> Vec<El<Msg>> {
         let sizes = &self.theme.sizes;
         let n = &self.store.config.notifications;
         let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
-        let time = |key: Key, now: &str, name: &str, about: &str| {
-            let typed = self.typed.get(&(key, None)).map_or(now, String::as_str);
-            let at = chrono::NaiveTime::parse_from_str(now, "%H:%M").ok();
-            use chrono::Timelike;
-            let (hour, minute) = (at.map(|at| at.hour()), at.map(|at| at.minute()));
-            // Typed, or picked from the list a click on it opens.
-            let field = self
-                .time_field(key)
-                .time_list(hour, minute, move |h, m| Msg::Time(key, h, m))
-                .key(("time", key.join(".")));
-            let mut control = vec![field];
-            if !time_ok(typed) {
-                control.push(El::text("A time as 23:00, or none", Type::Small).ink(Ink::Error));
-            }
-            self.setting(key, name, about, El::column(4.0, control).align(Align::Start))
-        };
         let mut rules: Vec<El<Msg>> = n
             .rules
             .iter()
@@ -1245,26 +1270,15 @@ impl Settings {
             ),
             self.group(
                 "Quiet",
-                vec![
-                    time(
-                        QUIET_FROM,
-                        &n.quiet_from,
-                        "Quiet from",
-                        "Each day from this time, kept and not shown.",
-                    ),
-                    time(
-                        QUIET_UNTIL,
-                        &n.quiet_until,
-                        "Quiet until",
-                        "Until this time. None for no quiet times.",
-                    ),
-                    self.setting(
+                self.quiet_hours()
+                    .into_iter()
+                    .chain([self.setting(
                         QUIET_SHARING,
                         "Quiet while sharing",
                         "While the screen is shared or recorded.",
                         toggle(QUIET_SHARING, n.quiet_sharing),
-                    ),
-                ],
+                    )])
+                    .collect(),
             ),
             self.group(
                 "Rules",
@@ -1622,13 +1636,7 @@ impl Settings {
                 rects.insert(format!("{name}.{at}"), json!(at_rect(self.tree.rect_of((name, at)))));
             }
         }
-        for key in [QUIET_FROM, QUIET_UNTIL] {
-            let name = key.join(".");
-            rects.insert(
-                format!("time.{name}"),
-                json!(at_rect(self.tree.rect_of(("time", name)))),
-            );
-        }
+        rects.insert("quiet-day".into(), json!(at_rect(self.tree.rect_of("quiet-day"))));
         for (word, _) in OSD_KINDS {
             rects.insert(
                 format!("show.{word}"),
