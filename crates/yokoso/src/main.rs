@@ -1,5 +1,8 @@
 //! yokoso: a desktop shell for Wayland.
 
+// The dump is one large `json!`.
+#![recursion_limit = "256"]
+
 mod apps;
 mod backlight;
 mod bar;
