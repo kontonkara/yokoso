@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use futures_util::{FutureExt, StreamExt};
-use zbus::{Connection, OwnedObjectPath, Proxy};
+use futures_util::{FutureExt, StreamExt, stream::select};
+use zbus::{Connection, MatchRule, MessageStream, OwnedObjectPath, Proxy};
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
@@ -135,16 +135,45 @@ async fn watch(send: &impl Fn(Power) -> bool) -> zbus::Result<()> {
     let listening = Connection::system().await?;
     let bus = Connection::system().await?;
     let device = Proxy::new(&bus, UPOWER, DISPLAY, DEVICE).await?;
-    let properties = Proxy::new(&listening, UPOWER, DISPLAY, "org.freedesktop.DBus.Properties").await?;
-    let mut changes = properties.receive_signal("PropertiesChanged").await?;
+    let changed = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .path(DISPLAY)
+        .build()?;
+    // UPower coming or going: what it said is no longer known.
+    let owner = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .sender("org.freedesktop.DBus")
+        .member("NameOwnerChanged")
+        .arg(0, UPOWER)
+        .build()?;
+    let mut changes = select(
+        MessageStream::for_match_rule(changed, &listening, None).await?,
+        MessageStream::for_match_rule(owner, &listening, None).await?,
+    );
+    let owner_changed = |wake: &zbus::Result<zbus::Message>| {
+        let member = wake
+            .as_ref()
+            .ok()
+            .and_then(|message| message.header().member().cloned());
+        member.is_some_and(|member| member == "NameOwnerChanged")
+    };
     // Read once: it changes over months.
     let wear = wear(&bus, &device).await;
     if !send(read(&device, wear).await?) {
         return Ok(());
     }
-    while changes.next().await.is_some() {
+    while let Some(wake) = changes.next().await {
         // A burst is read once.
-        while let Some(Some(_)) = changes.next().now_or_never() {}
+        let mut moved = owner_changed(&wake);
+        while let Some(Some(wake)) = changes.next().now_or_never() {
+            moved |= owner_changed(&wake);
+        }
+        // What the one gone said is kept on the proxy: begin anew.
+        if moved {
+            break;
+        }
         if !send(read(&device, wear).await?) {
             return Ok(());
         }

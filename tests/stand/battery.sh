@@ -24,7 +24,7 @@ unlike() {
 }
 
 until_says .battery.charge '"Discharging"'
-until_says '.battery.percentage == 70' true
+until_says '.battery.percentage? == 70' true
 until_says .battery.about '"70%, 3 h 30 min left · 12.0 W"'
 [ "$(dump | jq -c '.bars[0].battery')" != null ] || fail "a battery, and no part for it"
 read -r x y w h <<EOT
@@ -36,7 +36,7 @@ shot discharging
 # Plugged in: the bolt comes before the icon, and the part is wider by it.
 upower Set 'a{sv}' 4 Percentage d 40 State u 1 TimeToFull x 2400 TimeToEmpty x 0
 until_says .battery.charge '"Charging"'
-until_says '.battery.percentage == 40' true
+until_says '.battery.percentage? == 40' true
 until_says .battery.about '"40%, full in 40 min · 12.0 W"'
 sleep 0.4
 read -r _ _ wider _ <<EOT
@@ -100,7 +100,7 @@ until_says .battery '"NoBattery"'
 until_says '.bars[0].battery' null
 shot none
 upower Set 'a{sv}' 1 IsPresent b true
-until_says '.battery.percentage == 86' true
+until_says '.battery.percentage? == 86' true
 until_says '.bars[0].battery != null' true
 
 # UPower gone: nothing is known, and no part. Started again, it is found
@@ -110,5 +110,5 @@ until_says .battery '"Unknown"'
 until_says '.bars[0].battery' null
 "$fake_upower" >"$out/fake_upower-again.log" 2>&1 &
 own $!
-until_says '.battery.percentage == 70' true 8
+until_says '.battery.percentage? == 70' true 8
 until_says '.bars[0].battery != null' true
