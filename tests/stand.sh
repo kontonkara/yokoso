@@ -36,7 +36,11 @@ export XDG_RUNTIME_DIR=$work/run XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$wo
 # The data home too: what a script writes there, as desktop entries, stays
 # the stand's.
 export XDG_DATA_HOME=$work/data
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/yokoso" "$XDG_DATA_HOME"
+# And a home of its own, for what goes by HOME alone; cargo keeps its own,
+# as a script may build a helper.
+export CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
+export HOME=$work/home
+mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/yokoso" "$XDG_DATA_HOME" "$HOME"
 # The integrated GPU only, through Mesa: the discrete one stays asleep.
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=gles2 WLR_HEADLESS_OUTPUTS=1
 export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
@@ -75,6 +79,10 @@ EOT
 dbus-daemon --config-file="$work/bus.conf" --nofork --nopidfile >"$work/bus.log" 2>&1 &
 bus_pid=$!
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+# The system's bus is the stand's too: what the shell asks of the machine's
+# services is answered by a script's own stand-ins, or by no one; never by
+# the machine.
+export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
 for _ in $(seq 50); do
 	[ -S "$XDG_RUNTIME_DIR/bus" ] && break
 	sleep 0.05

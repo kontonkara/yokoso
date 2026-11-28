@@ -24,11 +24,11 @@ grep -q 'position' "$conf/overrides.toml" && fail "the reset left $(cat "$conf/o
 press bar.height 0.02
 grep -qE '^height = 2[4-9]$' "$conf/overrides.toml" || fail "the height is written as $(grep height "$conf/overrides.toml")"
 
-# Parts, laid out as on the bar: the battery off by its cross; the clock
+# Parts, laid out as on the bar: the bell off by its cross; the clock
 # dragged from the middle to the end's last place, let go anywhere in that
 # place, here below its Add; up one by the arrows;
-# the battery back on at the end by that place's Add.
-press module-remove.battery
+# the bell back on at the end by that place's Add.
+press module-remove.notifications
 # Taken off, it fades on the shell's bar where it was a moment.
 on_bar() { "$binary" msg dump | jq -r "[.bars[] | select(.place | startswith(\"Screen\"))][0] | $1"; }
 fading=
@@ -36,10 +36,10 @@ for _ in $(seq 60); do
 	[ "$(on_bar '(.leaving // 0) >= 1')" = true ] && fading=1 && break
 	sleep 0.03
 done
-[ -n "$fading" ] || fail "taken off, the battery did not fade on the shell's bar"
+[ -n "$fading" ] || fail "taken off, the bell did not fade on the shell's bar"
 sleep 0.6
-[ "$(dump 'bar.right | index("battery")')" = null ] || fail "the battery is still on: $(dump bar.right)"
-[ "$(screen_bar battery)" = null ] || fail "the shell's bar still has its battery"
+[ "$(dump 'bar.right | index("notifications")')" = null ] || fail "the bell is still on: $(dump bar.right)"
+[ "$(screen_bar notifications)" = null ] || fail "the shell's bar still has its bell"
 seen module-add.2
 # Held over the end, the clock shows there, the others making room, though
 # nothing is written yet; Escape puts it back.
@@ -83,9 +83,9 @@ wtype -k Up
 sleep 0.3
 [ "$(dump 'bar.right | .[-2]')" = clock ] || fail "up one, the end is $(dump bar.right)"
 pick module-add.2 0
-[ "$(dump 'bar.right | last')" = battery ] || fail "added, the end is $(dump bar.right)"
+[ "$(dump 'bar.right | last')" = notifications ] || fail "added, the end is $(dump bar.right)"
 sleep 0.6
-[ "$(screen_bar battery)" != null ] || fail "the shell's bar has no battery back"
+[ "$(screen_bar notifications)" != null ] || fail "the shell's bar has no bell back"
 shot parts
 # All three places back at once, the shell's bar with them.
 press bar.right.reset
