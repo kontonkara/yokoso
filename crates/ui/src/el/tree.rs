@@ -2,6 +2,7 @@
 //! element's id, rect and role after layout, and what it keeps between
 //! rebuilds — its springs and the like — by its id.
 
+mod day;
 mod drag;
 mod field;
 mod leaving;
@@ -830,6 +831,9 @@ impl<M: Clone> Tree<M> {
                     if let Some(change) = self.pressed.and_then(|id| self.slide_to(id, *x)) {
                         messages.push(change);
                     }
+                    if let Some(change) = self.pressed.and_then(|id| self.day_to(id, *x)) {
+                        messages.push(change);
+                    }
                     if let Some(id) = self.pressed.filter(|id| self.field(*id).is_some()) {
                         self.field_drag(id, *x);
                         redraw = true;
@@ -875,6 +879,7 @@ impl<M: Clone> Tree<M> {
                         self.set_spring(Some(id), |s| s.press.to(1.0));
                         redraw = true;
                         messages.extend(self.slide_to(id, *x));
+                        messages.extend(self.day_press(id, *x));
                         if self.bar_press(id, *x, *y) {
                             self.stale = true;
                         }
@@ -988,6 +993,8 @@ impl<M: Clone> Tree<M> {
                         messages.push(change);
                     } else if let Some(change) = self.focus.and_then(|id| self.arrows_key(id, key.keysym)) {
                         messages.push(change);
+                    } else if let Some(out) = self.focus.and_then(|id| self.day_key(id, key.keysym)) {
+                        messages.extend(out);
                     } else if let Some(change) = self.focus.and_then(|id| self.slider_key(id, key.keysym)) {
                         messages.push(change);
                     } else {

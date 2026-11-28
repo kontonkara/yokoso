@@ -2,6 +2,7 @@
 //! light and built anew when the shell's state changes; what an element
 //! keeps between rebuilds lives in the tree, by its id.
 
+pub mod day;
 pub mod edit;
 pub mod field;
 pub mod kinds;
@@ -137,6 +138,16 @@ pub struct MenuEl<M> {
     /// What it says with nothing chosen.
     pub placeholder: String,
     pub on_pick: Option<std::rc::Rc<dyn Fn(usize) -> M>>,
+}
+
+/// A stretch of the day, in minutes from midnight: where it starts and
+/// ends, ending before it starts where it goes over midnight; the step its
+/// ends go by, and what a change sends, both ends as they are then.
+pub struct DayEl<M> {
+    pub from: u32,
+    pub until: u32,
+    pub step: u32,
+    pub on_change: Option<std::rc::Rc<dyn Fn(u32, u32) -> M>>,
 }
 
 /// The times a field offers in a list under it: the hour and minute it
@@ -356,6 +367,8 @@ pub enum Kind<M> {
     /// A choice of a few, shown as its current one, the rest in a list that
     /// opens over everything. Disabled without a message to send.
     Menu(MenuEl<M>),
+    /// A stretch of the day on a bar of its hours, its two ends dragged.
+    Day(DayEl<M>),
     /// Room and nothing else.
     Spacer,
     /// A plain shape in a color: a column of a map, a mark.
@@ -544,6 +557,17 @@ impl<M> El<M> {
             every,
             ink: Ink::OnSurfaceVariant,
         })
+    }
+
+    /// A stretch of the day, `from` to `until` in minutes from midnight,
+    /// its ends going by quarters of an hour.
+    pub fn day(from: u32, until: u32, on_change: Option<impl Fn(u32, u32) -> M + 'static>) -> Self {
+        Self::new(Kind::Day(DayEl {
+            from,
+            until,
+            step: 15,
+            on_change: on_change.map(|change| std::rc::Rc::new(change) as std::rc::Rc<dyn Fn(u32, u32) -> M>),
+        }))
     }
 
     /// A choice among `items`, `selected` the current one.

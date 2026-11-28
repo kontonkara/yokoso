@@ -14,7 +14,7 @@ pub fn role<M>(kind: &Kind<M>) -> Role {
         Kind::Text(_) => Role::Text,
         Kind::Button { .. } | Kind::Press(_) => Role::Button,
         Kind::Toggle { .. } => Role::Toggle,
-        Kind::Slider(_) => Role::Slider,
+        Kind::Slider(_) | Kind::Day(_) => Role::Slider,
         Kind::Card { .. } => Role::Card,
         Kind::Tile(_) => Role::Tile,
         Kind::Tooltip { .. } => Role::Tooltip,
@@ -32,6 +32,7 @@ pub fn interactive<M>(kind: &Kind<M>) -> bool {
         kind,
         Kind::Button { on_press: Some(_), .. } | Kind::Toggle { on_toggle: Some(_), .. }
     ) || matches!(kind, Kind::Slider(slider) if slider.on_change.is_some())
+        || matches!(kind, Kind::Day(day) if day.on_change.is_some())
         || matches!(kind, Kind::Tile(tile) if tile.on_press.is_some())
         || matches!(kind, Kind::Tooltip { .. } | Kind::List(_) | Kind::Scroll(_))
         || matches!(kind, Kind::Field(field) if field.on_change.is_some())
@@ -155,6 +156,7 @@ pub fn measure<M>(el: &El<M>, max: Option<f32>, text: &mut Text, theme: &Theme, 
                 TILE_PAD + theme.sizes.icon + TILE_PAD * 0.75 + title.width().ceil() + tile_more(tile) + TILE_PAD;
             (width.max(160.0).min(max.unwrap_or(f32::MAX)), TILE_HEIGHT)
         }
+        Kind::Day(_) => super::day::measure(max),
         Kind::Slider(slider) => {
             let label = if slider.show_value { VALUE_ROOM } else { 0.0 };
             ((240.0 + label).min(max.unwrap_or(f32::MAX)), HANDLE.1)
@@ -205,6 +207,9 @@ pub fn paragraphs<M>(
     }
     if let Kind::Menu(menu) = &el.kind {
         return super::menu::paragraphs(menu, text, theme, scale);
+    }
+    if let Kind::Day(day) = &el.kind {
+        return super::day::paragraphs(day, text, theme, scale);
     }
     if let Kind::Tile(tile) = &el.kind {
         let room = tile_text_room(tile, rect, theme) + 0.5;
@@ -335,6 +340,7 @@ pub fn paint<M>(
             paint_toggle(*on, *pending, on_toggle.is_some(), rect, state, focused, frame, theme);
         }
         Kind::Slider(slider) => paint_slider(slider, rect, state, paragraph, focused, frame, theme),
+        Kind::Day(day) => super::day::paint(day, rect, state, paragraphs, focused, frame, theme),
         Kind::Card { style, .. } => {
             let radius = theme.sizes.radius;
             match style {
