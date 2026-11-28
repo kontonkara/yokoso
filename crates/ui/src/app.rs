@@ -41,6 +41,7 @@ use crate::{
     geometry::{Color, Rect},
     gpu::{Gpu, Target},
     icons::Icons,
+    idle::{IdleEvent, IdleId},
     input::{Input, Key, KeyState, Keysym, Mods, Scroll, ScrollSource},
     paint::Painter,
     scale::{Scaled, Scaling},
@@ -151,6 +152,10 @@ pub trait Shell: Sized + 'static {
     /// The clipboard, once watched with `Ui::watch_clipboard`: what another
     /// program put on it, and what was read of it when asked for.
     fn clipboard(&mut self, _ui: &mut Ui<Self>, _event: crate::data_control::Event) {}
+
+    /// The timer `id` went off, with nothing from the user for its time, or
+    /// the user is back.
+    fn idle(&mut self, _ui: &mut Ui<Self>, _id: IdleId, _event: IdleEvent) {}
 
     /// Update: advances `key`'s state to `time`. True while something on it
     /// still moves.
