@@ -741,6 +741,29 @@ mod tests {
     }
 
     #[test]
+    fn rows_gone_from_under_a_resting_pointer_are_not_lit() {
+        let view = |rows: usize| {
+            El::column(
+                0.0,
+                vec![
+                    El::list(rows, 20.0, |at| El::text(format!("row {at}"), crate::el::Type::Body))
+                        .height(Size::Fixed(200.0)),
+                ],
+            )
+        };
+        let mut tree = Tree::default();
+        tree.set(view(10));
+        lay(&mut tree);
+        tree.input(&Input::PointerMove { x: 10.0, y: 70.0 });
+        let list = tree.nodes()[1].id;
+        assert_eq!(tree.state(list).unwrap().hover_row, Some(3));
+        // Fewer rows, as a search narrowed: nothing under the pointer now.
+        tree.set(view(2));
+        lay(&mut tree);
+        assert_eq!(tree.state(list).unwrap().hover_row, None);
+    }
+
+    #[test]
     fn a_scroll_goes_as_far_as_its_child_is_taller_and_the_wheel_moves_it() {
         let mut tree = scrolled();
         let scroll = tree.nodes()[1].id;

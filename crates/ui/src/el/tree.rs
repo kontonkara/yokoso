@@ -785,6 +785,9 @@ impl<M: Clone> Tree<M> {
                     self.list_hover(id, Some(y));
                 }
                 self.hovered = now;
+            } else if let Some(id) = now {
+                // The same list, its rows changed under the pointer.
+                self.list_hover(id, Some(y));
             }
         }
     }
