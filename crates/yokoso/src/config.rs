@@ -747,6 +747,8 @@ pub struct Launcher {
     pub terminal: String,
     /// Where `?` searches the web: an address with `%s` for the words.
     pub web: String,
+    /// The folder files are found in, `~` the home; empty for the home.
+    pub files: String,
 }
 
 impl Default for Launcher {
@@ -754,6 +756,7 @@ impl Default for Launcher {
         Self {
             terminal: String::new(),
             web: "https://duckduckgo.com/?q=%s".into(),
+            files: String::new(),
         }
     }
 }

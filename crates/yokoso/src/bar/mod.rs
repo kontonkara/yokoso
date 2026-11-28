@@ -46,6 +46,8 @@ pub enum Message {
     Niri(niri::Event),
     /// What `qalc` made of what the launcher asked of it.
     Qalc(String, Option<String>),
+    /// The files under the launcher's folder, listed.
+    Files(std::sync::Arc<Vec<std::path::PathBuf>>),
     Power(upower::Power),
     Net(nm::Net),
     Airplane(bool),
@@ -1338,9 +1340,10 @@ impl Bar {
         };
         self.launcher.terminal = self.config.launcher.terminal.clone();
         self.launcher.web = self.config.launcher.web.clone();
+        self.launcher.files_root = self.config.launcher.files.clone();
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
-        self.launcher_qalc(ui);
+        self.launcher_threads(ui);
         if self.launcher_on != Some(output) {
             self.launcher_on = Some(output);
             ui.refresh_surfaces();
@@ -1382,12 +1385,21 @@ impl Bar {
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
         }
-        self.launcher_qalc(ui);
+        self.launcher_threads(ui);
     }
 
-    /// What the launcher wants of `qalc`, asked on a thread of its own: the
-    /// answer comes back as a message, the launcher never waiting on it.
-    fn launcher_qalc(&mut self, ui: &mut Ui<Self>) {
+    /// What the launcher wants done on threads of their own: the files
+    /// listed, `qalc` asked; the answers come back as messages, the launcher
+    /// never waiting on them.
+    fn launcher_threads(&mut self, ui: &mut Ui<Self>) {
+        if self.launcher.take_files() {
+            let root = crate::files::root(&self.launcher.files_root);
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("files".into()).spawn(move || {
+                let files = crate::files::list(&root);
+                let _ = sender.send(Message::Files(std::sync::Arc::new(files)));
+            });
+        }
         if let Some(asked) = self.launcher.take_qalc() {
             let sender = ui.sender();
             let _ = std::thread::Builder::new().name("qalc".into()).spawn(move || {
@@ -1770,6 +1782,7 @@ impl Shell for Bar {
             Message::Notes(_) => "notifications",
             Message::Brightness(_) => "brightness",
             Message::Qalc(..) => "launcher",
+            Message::Files(_) => "launcher",
         };
         match message {
             Message::Config(loaded) => self.apply(ui, *loaded),
@@ -1859,6 +1872,12 @@ impl Shell for Bar {
                     let seen = battery::looks(&power) != battery::looks(&self.power);
                     self.power = power;
                     self.changed_if(ui, seen);
+                }
+            }
+            Message::Files(files) => {
+                self.launcher.files_listed(files);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
                 }
             }
             Message::Qalc(asked, answer) => {

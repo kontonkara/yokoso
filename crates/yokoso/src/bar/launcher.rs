@@ -44,10 +44,11 @@ pub enum Mode {
     Windows,
     Calc,
     Emoji,
+    Files,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Apps, Mode::Windows, Mode::Calc, Mode::Emoji];
+    pub const ALL: [Mode; 5] = [Mode::Apps, Mode::Windows, Mode::Calc, Mode::Emoji, Mode::Files];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -55,6 +56,7 @@ impl Mode {
             Mode::Windows => "Windows",
             Mode::Calc => "Calc",
             Mode::Emoji => "Emoji",
+            Mode::Files => "Files",
         }
     }
 
@@ -65,6 +67,7 @@ impl Mode {
             Mode::Windows => "/win",
             Mode::Calc => "/calc",
             Mode::Emoji => "/emoji",
+            Mode::Files => "/file",
         }
     }
 
@@ -74,6 +77,7 @@ impl Mode {
             Mode::Windows => "screen",
             Mode::Calc => "calc",
             Mode::Emoji => "emoji",
+            Mode::Files => "folder",
         }
     }
 }
@@ -100,6 +104,8 @@ enum Row {
     /// A sum and what it comes to.
     Calc(String, String),
     Emoji(&'static emojis::Emoji),
+    /// A file listed, by its place in the list.
+    File(usize),
 }
 
 /// What a row shows at its start.
@@ -146,6 +152,15 @@ pub struct Launcher {
     /// What `qalc` made of what was typed, and what is to be asked of it.
     qalc: Option<(String, String)>,
     ask_qalc: Option<String>,
+    /// The files under the folder set, listed once each time it opens:
+    /// the last list is used till the next is there.
+    files: std::sync::Arc<Vec<std::path::PathBuf>>,
+    files_fresh: bool,
+    ask_files: bool,
+    /// A list being made now: not asked for again till it is there.
+    files_listing: bool,
+    /// The folder files are found in, as the config has it.
+    pub files_root: String,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
@@ -194,6 +209,7 @@ impl Launcher {
     /// Opens with `text` typed, on a screen `size` across and down, the
     /// windows there are as `windows`.
     pub fn open(&mut self, size: (f32, f32), text: &str, windows: Vec<Window>) {
+        self.files_fresh = false;
         self.view = size;
         self.windows = windows;
         self.launches = Launches::load();
@@ -282,6 +298,18 @@ impl Launcher {
             Mode::Windows => self.windows_found(&query).into_iter().map(Row::Window).collect(),
             Mode::Calc => self.sum(&query).into_iter().collect(),
             Mode::Emoji => self.emoji_found(&query).into_iter().map(Row::Emoji).collect(),
+            Mode::Files => {
+                if !self.files_fresh && !self.files_listing {
+                    self.ask_files = true;
+                    self.files_listing = true;
+                }
+                let files = self.files.clone();
+                crate::files::found(&files, &query)
+                    .into_iter()
+                    .filter_map(|path| files.iter().position(|known| known == path))
+                    .map(Row::File)
+                    .collect()
+            }
         };
         self.chosen = 0;
     }
@@ -301,6 +329,22 @@ impl Launcher {
             self.ask_qalc = Some(query.to_owned());
         }
         None
+    }
+
+    /// Whether the files are to be listed now: once.
+    pub fn take_files(&mut self) -> bool {
+        std::mem::take(&mut self.ask_files)
+    }
+
+    /// The files listed: found among from now on.
+    pub fn files_listed(&mut self, files: std::sync::Arc<Vec<std::path::PathBuf>>) {
+        self.files = files;
+        self.files_fresh = true;
+        self.files_listing = false;
+        if self.tab() == Mode::Files {
+            self.find();
+            self.stale = true;
+        }
     }
 
     /// What is to be asked of `qalc` now, if anything: once.
@@ -438,6 +482,12 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::File(at) => {
+                if let Some(path) = self.files.get(at) {
+                    self.run("open", vec!["xdg-open".into(), path.to_string_lossy().into_owned()]);
+                }
+                Done::Close
+            }
             Row::Emoji(emoji) => {
                 self.launches.picked(emoji.as_str());
                 self.launches.save();
@@ -485,6 +535,16 @@ impl Launcher {
         }
         let (icon, own, name, sub) = match row {
             Row::Emoji(_) => unreachable!("shown above"),
+            Row::File(at) => {
+                let path = &self.files[at];
+                let own = if path.is_dir() { "folder" } else { "file" };
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let place = path.parent().map(crate::files::said);
+                (None, own, name, place)
+            }
             Row::App(hit) => match self.app_of(hit) {
                 Some((app, Some(number))) => {
                     let action = &app.actions[number];
@@ -716,6 +776,7 @@ impl Launcher {
                 Row::Mode(mode) => format!("mode:{}", mode.name()),
                 Row::Calc(_, result) => format!("calc:{result}"),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
+                Row::File(at) => format!("file:{}", self.files[*at].display()),
             })
             .collect();
         let shape = self.panel.shape();

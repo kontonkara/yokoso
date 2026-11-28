@@ -95,7 +95,7 @@ sleep 0.5
 # A lone slash: the modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # A prefix and a space: to its mode, the rest left to type.
 wtype "win "
 sleep 0.4
@@ -172,5 +172,26 @@ until_shown 0
 until_shown 1
 sleep 0.3
 [ "$(launcher 'hits[0]')" = "emoji:🎉" ] || fail "the one picked is not first: $(launcher 'hits[0]')"
+wtype -k Escape
+until_shown 0
+
+# Files: under the folder set, found by name once listed; folders too.
+mkdir -p "$out/files/notes/zyxw-old" "$out/files/.hidden"
+: >"$out/files/notes/zyxw-plan.md"
+: >"$out/files/zyxw-report.ods"
+: >"$out/files/.hidden/zyxw-secret"
+printf '[launcher]\nfiles = "%s"\n' "$out/files" >"$XDG_CONFIG_HOME/yokoso/config.toml"
+sleep 1
+"$binary" launcher open "/file zyxw"
+until_shown 1
+for _ in $(seq 30); do
+	[ "$(launcher 'hits | length')" -ge 3 ] && break
+	sleep 0.1
+done
+[ "$(launcher mode)" = Files ] || fail "/file went to $(launcher mode)"
+[ "$(launcher 'hits | map(sub(".*/"; "")) | join(",")')" = "zyxw-report.ods,zyxw-old,zyxw-plan.md" ] ||
+	fail "files found: $(launcher hits)"
+sleep 0.4
+shot files
 wtype -k Escape
 until_shown 0

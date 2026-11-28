@@ -6,6 +6,7 @@ mod bar;
 mod calc;
 mod config;
 mod demo;
+mod files;
 mod icon_theme;
 mod ipc;
 mod launch;
