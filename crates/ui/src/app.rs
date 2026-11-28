@@ -420,6 +420,8 @@ pub struct Ui<S: Shell> {
     /// How much larger than its own logical pixels everything is drawn.
     zoom: f32,
     quit: bool,
+    /// The windows asked to take the whole of their output.
+    full: Vec<S::Key>,
 }
 
 impl<S: Shell> Ui<S> {
@@ -498,6 +500,17 @@ impl<S: Shell> Ui<S> {
 
     pub fn quit(&mut self) {
         self.quit = true;
+    }
+
+    /// The window `key` over the whole of its output, as a login screen is:
+    /// the one there is, and the one made later.
+    pub fn fullscreen(&mut self, key: S::Key) {
+        if !self.full.contains(&key) {
+            self.full.push(key);
+        }
+        if let Some(Role::Window(window)) = self.surfaces.iter().find(|s| s.key == key).map(|s| &s.role) {
+            window.set_fullscreen(None);
+        }
     }
 
     pub(crate) fn set_scale(&mut self, wl: &wl_surface::WlSurface, scale: f32) {
@@ -612,6 +625,9 @@ impl<S: Shell> Ui<S> {
                 let window = xdg.create_window(wl, WindowDecorations::RequestServer, &self.qh);
                 window.set_title(window_spec.title.clone());
                 window.set_app_id(window_spec.app_id.clone());
+                if self.full.contains(&key) {
+                    window.set_fullscreen(None);
+                }
                 window.commit();
                 (Role::Window(window), window_spec.size)
             }
@@ -904,6 +920,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         stats: Stats::default(),
         zoom: 1.0,
         quit: false,
+        full: Vec::new(),
     };
     let mut app = App { shell, ui };
     start(&mut app)?;
