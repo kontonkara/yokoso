@@ -21,6 +21,7 @@ use store::{Key, Store};
 
 mod bar_page;
 mod export;
+mod session_page;
 mod store;
 
 /// The app id it goes by, and finds itself by in niri.
@@ -36,11 +37,19 @@ pub enum Page {
     Notifications,
     Osd,
     Look,
+    Session,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 5] = [Page::Bar, Page::Notifications, Page::Osd, Page::Look, Page::About];
+    pub const ALL: [Page; 6] = [
+        Page::Bar,
+        Page::Notifications,
+        Page::Osd,
+        Page::Look,
+        Page::Session,
+        Page::About,
+    ];
 
     fn name(self) -> &'static str {
         match self {
@@ -48,6 +57,7 @@ impl Page {
             Page::Notifications => "Notifications",
             Page::Osd => "OSD",
             Page::Look => "Look & motion",
+            Page::Session => "Session",
             Page::About => "About",
         }
     }
@@ -58,6 +68,7 @@ impl Page {
             Page::Notifications => "bell",
             Page::Osd => "volume",
             Page::Look => "palette",
+            Page::Session => "shield",
             Page::About => "info",
         }
     }
@@ -69,6 +80,7 @@ impl Page {
             Page::Notifications => "How long they show, quiet times, history and rules.",
             Page::Osd => "The pill that shows a change of volume, brightness or layout.",
             Page::Look => "Dark or light, the accent, and how things move.",
+            Page::Session => "The dialog that asks for a password when an app needs more rights.",
             Page::About => "The version, and where the config and the state are kept.",
         }
     }
@@ -80,6 +92,7 @@ impl Page {
             Page::Notifications => "notifications",
             Page::Osd => "osd",
             Page::Look => "look",
+            Page::Session => "session",
             Page::About => "about",
         }
     }
@@ -733,6 +746,7 @@ impl Settings {
         } else {
             match page {
                 Page::Look => content.extend(self.look()),
+                Page::Session => content.extend(self.session_page()),
                 Page::Osd => content.extend(self.osd()),
                 Page::Notifications => content.extend(self.notifications()),
                 Page::Bar => content.extend(self.bar_page()),
@@ -783,12 +797,13 @@ impl Settings {
     /// Every setting on every page, as a search sees them.
     fn index_all(&self) {
         self.index.borrow_mut().clear();
-        for page in [Page::Bar, Page::Notifications, Page::Osd, Page::Look] {
+        for page in [Page::Bar, Page::Notifications, Page::Osd, Page::Look, Page::Session] {
             self.indexing.set(Some(page));
             let _ = match page {
                 Page::Bar => self.bar_page(),
                 Page::Notifications => self.notifications(),
                 Page::Osd => self.osd(),
+                Page::Session => self.session_page(),
                 _ => self.look(),
             };
         }
@@ -1650,6 +1665,8 @@ impl Settings {
             QUIET_UNTIL,
             QUIET_SHARING,
             RULES,
+            session_page::POLKIT,
+            session_page::HELPER,
         ];
         for key in keys {
             let name = key.join(".");

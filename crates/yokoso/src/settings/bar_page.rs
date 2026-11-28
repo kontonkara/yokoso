@@ -92,6 +92,7 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (!text.is_empty() && crate::bar::clock::check(text).is_ok()).then(|| toml::Value::String(text.into()))
         }
         None if ON_CLICK.iter().any(|(click, _)| *click == key) => Some(toml::Value::Array(words())),
+        None if key == super::session_page::HELPER => Some(toml::Value::String(text.trim().into())),
         None => time_ok(text).then(|| toml::Value::String(text.into())),
     }
 }
@@ -110,6 +111,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == ON_CLICK[1].0 => bar.network.on_click.join(" "),
         None if key == ON_CLICK[2].0 => bar.sound.on_click.join(" "),
         None if key == ON_CLICK[3].0 => bar.privacy.on_click.join(" "),
+        None if key == super::session_page::HELPER => config.polkit.helper.clone(),
         None if key == super::QUIET_FROM => n.quiet_from.clone(),
         None => n.quiet_until.clone(),
     }
@@ -559,6 +561,7 @@ impl Settings {
         for key in [CLOCK_FORMAT, DATE_FORMAT]
             .into_iter()
             .chain(ON_CLICK.iter().map(|(key, _)| *key))
+            .chain([super::session_page::HELPER])
         {
             let name = key.join(".");
             put(format!("text.{name}"), self.tree.rect_of(("control", name.clone())));
