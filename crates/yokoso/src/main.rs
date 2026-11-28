@@ -10,6 +10,8 @@ mod calc;
 mod config;
 mod demo;
 mod files;
+mod greetd;
+mod greeter;
 mod icon_theme;
 mod ipc;
 mod launch;
@@ -40,7 +42,8 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
-       yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
+       yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
+       yokoso msg [--settings|--greeter] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
     // First, before any thread: it changes the environment.
@@ -61,8 +64,12 @@ fn main() -> ExitCode {
         Some("msg") if args.get(1).is_some_and(|arg| arg == "--settings") && args.len() > 2 => {
             ipc::send(settings::SOCKET, &args[2..])
         }
+        Some("msg") if args.get(1).is_some_and(|arg| arg == "--greeter") && args.len() > 2 => {
+            ipc::send(greeter::SOCKET, &args[2..])
+        }
         Some("msg") if args.len() > 1 => ipc::send("yokoso", &args[1..]),
         Some("settings") => settings(args.get(1)),
+        Some("greeter") => greeter(),
         Some("validate") => validate(args.get(1)),
         Some("apps") => {
             apps(args.get(1));
@@ -384,6 +391,25 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         config::watch(dir, move |_| {
             let _ = sender.send(());
         })?;
+        Ok(())
+    });
+    if let Some(path) = socket {
+        let _ = std::fs::remove_file(path);
+    }
+    done
+}
+
+/// The greeter: the login screen, for greetd to run in a compositor of its
+/// own.
+fn greeter() -> Result<(), String> {
+    let config = config::load(&config::dir()).unwrap_or_else(|error| {
+        tracing::warn!(%error, "config not read: the defaults are in force");
+        config::Config::default()
+    });
+    let mut socket = None;
+    let done = yokoso_ui::app::run(greeter::Greeter::new(&config), |app| {
+        socket = Some(ipc::listen(&app.ui, greeter::SOCKET)?);
+        greeter::Greeter::start(&mut app.ui, &mut app.shell);
         Ok(())
     });
     if let Some(path) = socket {
