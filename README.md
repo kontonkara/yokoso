@@ -151,6 +151,8 @@ down and `yokoso-fallback.service` runs `$XDG_CONFIG_HOME/yokoso/fallback`, a
 script of your own that brings back what yokoso took over, if there is one:
 once, when it gives up, not at each crash (systemd 254 or later).
 
+The login screen, `yokoso greeter`, runs under greetd: see `dist/README.md`.
+
 ## The bar
 
 From its start to its end, as the config orders them: the workspaces as a
