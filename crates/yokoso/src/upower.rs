@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
-use zbus::{Connection, Proxy};
+use zbus::{Connection, OwnedObjectPath, Proxy};
 
 const UPOWER: &str = "org.freedesktop.UPower";
 const DISPLAY: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
@@ -45,6 +45,18 @@ pub struct Battery {
     pub to_full: i64,
     /// Watts, in or out.
     pub rate: f64,
+    pub wear: Wear,
+}
+
+/// What age has made of a battery, as the battery itself says: the display
+/// device, every battery as one, says none of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wear {
+    /// What it holds when full, of what it held new, in percent; 0 while
+    /// that isn't known.
+    pub capacity: f64,
+    /// The times it has been charged all the way; 0 while that isn't known.
+    pub cycles: i32,
 }
 
 /// What UPower says: a battery, none, or nothing at all.
@@ -56,7 +68,52 @@ pub enum Power {
     NoBattery,
 }
 
-async fn read(device: &Proxy<'_>) -> zbus::Result<Power> {
+/// A share of a hundred, of what a battery holds full and what it held new;
+/// 0 where either isn't known.
+pub fn capacity(full: f64, design: f64) -> f64 {
+    if full > 0.0 && design > 0.0 {
+        (full / design * 100.0).min(100.0)
+    } else {
+        0.0
+    }
+}
+
+async fn wear_of(device: &Proxy<'_>) -> Wear {
+    let mut capacity: f64 = device.get_property("Capacity").await.unwrap_or(0.0);
+    if capacity <= 0.0 {
+        let full: f64 = device.get_property("EnergyFull").await.unwrap_or(0.0);
+        let design: f64 = device.get_property("EnergyFullDesign").await.unwrap_or(0.0);
+        capacity = self::capacity(full, design);
+    }
+    let cycles: i32 = device.get_property("ChargeCycles").await.unwrap_or(0);
+    Wear {
+        capacity,
+        cycles: cycles.max(0),
+    }
+}
+
+/// The wear of the first battery that feeds the machine; of the display
+/// device where the batteries can't be listed.
+async fn wear(bus: &Connection, display: &Proxy<'_>) -> Wear {
+    let listed: zbus::Result<Vec<OwnedObjectPath>> = async {
+        let upower = Proxy::new(bus, UPOWER, "/org/freedesktop/UPower", UPOWER).await?;
+        upower.call("EnumerateDevices", &()).await
+    }
+    .await;
+    for path in listed.unwrap_or_default() {
+        let Ok(device) = Proxy::new(bus, UPOWER, path, DEVICE).await else {
+            continue;
+        };
+        let kind: u32 = device.get_property("Type").await.unwrap_or(0);
+        let supplies: bool = device.get_property("PowerSupply").await.unwrap_or(false);
+        if kind == 2 && supplies {
+            return wear_of(&device).await;
+        }
+    }
+    wear_of(display).await
+}
+
+async fn read(device: &Proxy<'_>, wear: Wear) -> zbus::Result<Power> {
     let present: bool = device.get_property("IsPresent").await?;
     let kind: u32 = device.get_property("Type").await?;
     if !present || kind != 2 {
@@ -68,6 +125,7 @@ async fn read(device: &Proxy<'_>) -> zbus::Result<Power> {
         to_empty: device.get_property("TimeToEmpty").await?,
         to_full: device.get_property("TimeToFull").await?,
         rate: device.get_property("EnergyRate").await?,
+        wear,
     }))
 }
 
@@ -79,13 +137,15 @@ async fn watch(send: &impl Fn(Power) -> bool) -> zbus::Result<()> {
     let device = Proxy::new(&bus, UPOWER, DISPLAY, DEVICE).await?;
     let properties = Proxy::new(&listening, UPOWER, DISPLAY, "org.freedesktop.DBus.Properties").await?;
     let mut changes = properties.receive_signal("PropertiesChanged").await?;
-    if !send(read(&device).await?) {
+    // Read once: it changes over months.
+    let wear = wear(&bus, &device).await;
+    if !send(read(&device, wear).await?) {
         return Ok(());
     }
     while changes.next().await.is_some() {
         // A burst is read once.
         while let Some(Some(_)) = changes.next().now_or_never() {}
-        if !send(read(&device).await?) {
+        if !send(read(&device, wear).await?) {
             return Ok(());
         }
     }
@@ -114,5 +174,19 @@ pub fn listen(send: impl Fn(Power) -> bool + Send + 'static) {
     });
     if let Err(error) = spawned {
         tracing::warn!(%error, "no thread for UPower");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capacity_is_what_it_holds_of_what_it_held_new() {
+        assert_eq!(capacity(45.0, 50.0), 90.0);
+        // A battery that holds more than its label says is whole, not more.
+        assert_eq!(capacity(52.0, 50.0), 100.0);
+        assert_eq!(capacity(0.0, 50.0), 0.0);
+        assert_eq!(capacity(45.0, 0.0), 0.0);
     }
 }

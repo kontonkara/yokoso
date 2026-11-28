@@ -19,6 +19,7 @@ mod nm;
 mod notes;
 mod notify;
 mod panel;
+mod ppd;
 mod probe;
 mod pw;
 mod rfkill;

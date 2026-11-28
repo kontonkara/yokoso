@@ -2399,6 +2399,12 @@ impl crate::ipc::Answer for Bar {
                 ui.refresh_surfaces();
                 Ok(json!(!self.hidden))
             }
+            // The control center's power page, asked without the panel: the
+            // profile and the battery as it says them; a profile asked for by
+            // name, or the next one.
+            Some("control") if words.get(1).map(String::as_str) == Some("power") => {
+                control::power::answer(self, ui, &words[2..])
+            }
             // The settings window, at a page: another process.
             Some("settings") => {
                 open_settings(words.get(1).map(String::as_str));

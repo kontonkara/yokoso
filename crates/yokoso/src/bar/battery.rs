@@ -11,7 +11,7 @@ use super::Msg;
 use crate::upower::{Battery, Charge, Power};
 
 /// "2 h 5 min", "40 min".
-fn span(seconds: i64) -> String {
+pub fn span(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
     match (minutes / 60, minutes % 60) {
         (0, m) => format!("{m} min"),
