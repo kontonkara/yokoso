@@ -1315,6 +1315,51 @@ impl Bar {
     /// panel's, and Escape goes back a level, then closes.
     /// The launcher asked for: toggled, opened with words typed, or closed.
     fn launcher_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) {
+        // A script's lines to choose from: where to answer, how, and them.
+        if words.first().map(String::as_str) == Some("dmenu") {
+            let reply = words.get(1).map(std::path::PathBuf::from).unwrap_or_default();
+            let options: Value = words
+                .get(2)
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or_default();
+            let flag = |name: &str| options.get(name).and_then(Value::as_bool).unwrap_or(false);
+            let dmenu = launcher::Dmenu {
+                reply,
+                lines: words.get(3..).map(<[String]>::to_vec).unwrap_or_default(),
+                prompt: options.get("prompt").and_then(Value::as_str).unwrap_or("").to_owned(),
+                password: flag("password"),
+                index: flag("index"),
+                only_match: flag("only_match"),
+                select: options.get("select").and_then(Value::as_str).map(str::to_owned),
+            };
+            if let Some(waiting) = self.launcher.take_dmenu() {
+                dmenu_answer(&waiting, None);
+            }
+            let Some(output) = self.launcher_on.or_else(|| self.focused_output()) else {
+                dmenu_answer(&dmenu.reply, None);
+                return;
+            };
+            let Some(size) = ui
+                .outputs()
+                .into_iter()
+                .find(|known| known.id == output)
+                .map(|known| known.size)
+            else {
+                dmenu_answer(&dmenu.reply, None);
+                return;
+            };
+            self.launcher.open_dmenu((size.0 as f32, size.1 as f32), dmenu);
+            if self.launcher_on != Some(output) {
+                self.launcher_on = Some(output);
+                ui.refresh_surfaces();
+            }
+            ui.dirty(Place::Launcher(output));
+            return;
+        }
+        // Opened for something else, a script's lines go unchosen.
+        if let Some(waiting) = self.launcher.take_dmenu() {
+            dmenu_answer(&waiting, None);
+        }
         let rest = |from: usize| words.get(from..).map(|words| words.join(" ")).unwrap_or_default();
         let (wants, text) = match words.first().map(String::as_str) {
             Some("open") => (Some(true), rest(1)),
@@ -1373,6 +1418,12 @@ impl Bar {
                 crate::niri::act(json!({ "FocusWindow": { "id": id } }));
                 self.launcher_close(ui);
             }
+            launcher::Done::Answer(answer) => {
+                if let Some(reply) = self.launcher.take_dmenu() {
+                    dmenu_answer(&reply, answer.as_deref());
+                }
+                self.launcher_close(ui);
+            }
             launcher::Done::Copy(text) => {
                 ui.copy(text);
                 self.launcher_close(ui);
@@ -1412,6 +1463,10 @@ impl Bar {
     /// The launcher closing: its surface goes once it has shrunk away.
     fn launcher_close(&mut self, ui: &mut Ui<Self>) {
         self.launcher.close();
+        // Closed unchosen: the script waiting is told so.
+        if let Some(reply) = self.launcher.take_dmenu() {
+            dmenu_answer(&reply, None);
+        }
         ui.refresh_surfaces();
         let Some(output) = self.launcher_on else { return };
         ui.dirty(Place::Launcher(output));
@@ -1676,6 +1731,18 @@ impl Bar {
         .align(Align::Center)
         .padding(Edges::all(4.0))
         .fill()
+    }
+}
+
+/// The answer to a script's lines, to the socket `yokoso dmenu` waits on:
+/// the line chosen, or none.
+fn dmenu_answer(reply: &std::path::Path, answer: Option<&str>) {
+    use std::io::Write;
+    match std::os::unix::net::UnixStream::connect(reply) {
+        Ok(mut stream) => {
+            let _ = writeln!(stream, "{}", json!({ "answer": answer }));
+        }
+        Err(error) => tracing::warn!(%error, reply = %reply.display(), "dmenu not answered"),
     }
 }
 

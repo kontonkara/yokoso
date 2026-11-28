@@ -34,6 +34,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
+       yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
@@ -64,6 +65,11 @@ fn main() -> ExitCode {
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
         Some("launcher") => ipc::send("yokoso", &args),
+        Some("dmenu") => match dmenu(&args[1..]) {
+            Ok(true) => Ok(()),
+            Ok(false) => return ExitCode::from(1),
+            Err(error) => Err(error),
+        },
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
@@ -109,6 +115,102 @@ fn apps(query: Option<&String>) {
         // Read by something that stopped reading, as head: done.
         if writeln!(out, "{line}").is_err() {
             return;
+        }
+    }
+}
+
+/// Lines on stdin to choose from in the launcher; the one chosen on stdout.
+/// Nothing chosen, or no shell to ask: 1.
+fn dmenu(args: &[String]) -> Result<bool, String> {
+    use std::io::{BufRead, Read};
+    let mut options = serde_json::Map::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "-p" | "--prompt" => {
+                options.insert("prompt".into(), words.next().cloned().unwrap_or_default().into());
+            }
+            "--password" => {
+                options.insert("password".into(), true.into());
+            }
+            "--index" => {
+                options.insert("index".into(), true.into());
+            }
+            "--only-match" => {
+                options.insert("only_match".into(), true.into());
+            }
+            "--select" => {
+                options.insert("select".into(), words.next().cloned().unwrap_or_default().into());
+            }
+            prompt if !prompt.starts_with('-') => {
+                options.insert("prompt".into(), prompt.into());
+            }
+            other => return Err(format!("dmenu: no option {other}")),
+        }
+    }
+    let mut input = String::new();
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        std::io::stdin()
+            .read_to_string(&mut input)
+            .map_err(|error| error.to_string())?;
+    }
+    let lines: Vec<String> = input
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    // The answer comes to a socket of its own, once chosen.
+    let reply = ipc::path("yokoso")?.with_file_name(format!("yokoso-dmenu-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&reply);
+    let listener =
+        std::os::unix::net::UnixListener::bind(&reply).map_err(|error| format!("{}: {error}", reply.display()))?;
+    listener.set_nonblocking(true).map_err(|error| error.to_string())?;
+    let cleanup = || {
+        let _ = std::fs::remove_file(&reply);
+    };
+    let mut ask = vec![
+        "launcher".to_owned(),
+        "dmenu".to_owned(),
+        reply.to_string_lossy().into_owned(),
+        serde_json::Value::Object(options).to_string(),
+    ];
+    ask.extend(lines);
+    if let Err(error) = ipc::ask("yokoso", &ask) {
+        cleanup();
+        return Err(error.unwrap_or_else(|| "no yokoso is running".into()));
+    }
+    let mut since_ping = std::time::Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = stream.set_nonblocking(false);
+                let mut line = String::new();
+                let _ = std::io::BufReader::new(stream).read_line(&mut line);
+                cleanup();
+                let answer: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
+                return Ok(match answer.get("answer").and_then(serde_json::Value::as_str) {
+                    Some(text) => {
+                        println!("{text}");
+                        true
+                    }
+                    None => false,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                // The shell gone while waiting: no answer will come.
+                if since_ping.elapsed() > std::time::Duration::from_secs(1) {
+                    since_ping = std::time::Instant::now();
+                    if matches!(ipc::ask("yokoso", &["ping".to_owned()]), Err(None)) {
+                        cleanup();
+                        return Ok(false);
+                    }
+                }
+            }
+            Err(error) => {
+                cleanup();
+                return Err(error.to_string());
+            }
         }
     }
 }

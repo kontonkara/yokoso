@@ -95,6 +95,23 @@ impl Mode {
     }
 }
 
+/// Lines to choose from, as a script asks with `yokoso dmenu`: where the
+/// answer goes, what it says, and how it answers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Dmenu {
+    pub reply: std::path::PathBuf,
+    pub lines: Vec<String>,
+    pub prompt: String,
+    /// Dots for what is typed, and no lines shown.
+    pub password: bool,
+    /// The line's number answered, not the line.
+    pub index: bool,
+    /// Only a line of them: what is typed alone is no answer.
+    pub only_match: bool,
+    /// The line chosen at first.
+    pub select: Option<String>,
+}
+
 /// A window as niri has it, to find and go to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
@@ -121,6 +138,8 @@ enum Row {
     File(usize),
     /// One of the shell's own settings, by its place among them.
     Setting(usize),
+    /// A line given to choose from, by its place.
+    Line(usize),
 }
 
 /// What a row shows at its start.
@@ -150,6 +169,8 @@ pub enum Done {
     Copy(String),
     /// To the clipboard and typed where the keys go next, then closed.
     Type(String),
+    /// The answer to a script's lines, or none, then closed.
+    Answer(Option<String>),
 }
 
 #[derive(Default)]
@@ -176,6 +197,8 @@ pub struct Launcher {
     files_listing: bool,
     /// The folder files are found in, as the config has it.
     pub files_root: String,
+    /// A script's lines being chosen from, while they are.
+    pub dmenu: Option<Dmenu>,
     /// The shell's own settings, read once each time it opens.
     settings: Option<Vec<crate::settings::Setting>>,
     stale: bool,
@@ -226,6 +249,7 @@ impl Launcher {
     /// Opens with `text` typed, on a screen `size` across and down, the
     /// windows there are as `windows`.
     pub fn open(&mut self, size: (f32, f32), text: &str, windows: Vec<Window>) {
+        self.dmenu = None;
         self.files_fresh = false;
         self.settings = None;
         self.view = size;
@@ -240,6 +264,32 @@ impl Launcher {
             self.panel.toggle(button, to);
         }
         self.stale = true;
+    }
+
+    /// Opens to choose among a script's lines, on a screen `size` across.
+    pub fn open_dmenu(&mut self, size: (f32, f32), dmenu: Dmenu) {
+        self.view = size;
+        self.mode = None;
+        self.query = String::new();
+        let chosen = dmenu
+            .select
+            .as_ref()
+            .and_then(|select| dmenu.lines.iter().position(|line| line == select));
+        self.dmenu = Some(dmenu);
+        self.find();
+        self.chosen = chosen.unwrap_or(0);
+        self.focus_search = true;
+        if !self.panel.open {
+            let (button, to) = Self::rects(size.0, size.1);
+            self.panel.toggle(button, to);
+        }
+        self.stale = true;
+    }
+
+    /// Where the script's lines are to be answered, if any are waiting:
+    /// taken, as they go unchosen or are answered.
+    pub fn take_dmenu(&mut self) -> Option<std::path::PathBuf> {
+        self.dmenu.take().map(|dmenu| dmenu.reply)
     }
 
     /// The windows as niri has them now: found again where it shows them.
@@ -269,6 +319,12 @@ impl Launcher {
     /// What is typed now: a prefix of a mode with a space after it goes to
     /// that mode, the rest kept as typed.
     fn typed(&mut self, text: String) {
+        // A script's lines know no modes: all typed is looked for.
+        if self.dmenu.is_some() {
+            self.query = text;
+            self.find();
+            return;
+        }
         let mode = Mode::ALL.into_iter().find(|mode| {
             text.strip_prefix(mode.prefix())
                 .is_some_and(|rest| rest.starts_with(' '))
@@ -288,6 +344,22 @@ impl Launcher {
     /// chosen.
     fn find(&mut self) {
         let query = self.query.trim().to_owned();
+        if let Some(dmenu) = &self.dmenu {
+            let lowered = query.to_lowercase();
+            self.rows = if dmenu.password {
+                Vec::new()
+            } else {
+                dmenu
+                    .lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, line)| lowered.is_empty() || fit(&line.to_lowercase(), &lowered) > 0)
+                    .map(|(at, _)| Row::Line(at))
+                    .collect()
+            };
+            self.chosen = 0;
+            return;
+        }
         self.rows = match self.tab() {
             Mode::Apps if query == "/" || (query.starts_with('/') && !query.contains(' ')) => Mode::ALL
                 .into_iter()
@@ -538,6 +610,13 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::Line(at) => {
+                let answer = self.dmenu.as_ref().and_then(|dmenu| {
+                    let line = dmenu.lines.get(at)?;
+                    Some(if dmenu.index { at.to_string() } else { line.clone() })
+                });
+                Done::Answer(answer)
+            }
             Row::Setting(at) => {
                 let key = self
                     .settings
@@ -605,6 +684,15 @@ impl Launcher {
         }
         let (icon, own, name, sub) = match row {
             Row::Emoji(_) => unreachable!("shown above"),
+            Row::Line(at) => {
+                let line = self
+                    .dmenu
+                    .as_ref()
+                    .and_then(|dmenu| dmenu.lines.get(at))
+                    .cloned()
+                    .unwrap_or_default();
+                (None, "chevron-right", line, None)
+            }
             Row::Setting(at) => {
                 let setting =
                     self.settings
@@ -708,9 +796,13 @@ impl Launcher {
             .width(Size::Fill(1.0))
             .height(Size::Fixed(ROWS as f32 * ROW))
             .key("hits");
-        let search = El::field(self.query.clone(), "Search", Some(Msg::Typed))
+        let prompt = self.dmenu.as_ref().map_or("Search", |dmenu| dmenu.prompt.as_str());
+        let mut search = El::field(self.query.clone(), prompt, Some(Msg::Typed))
             .width(Size::Fill(1.0))
             .key(("search", self.mode.map(Mode::name)));
+        if self.dmenu.as_ref().is_some_and(|dmenu| dmenu.password) {
+            search = search.password();
+        }
         let tab = self.tab();
         let tabs = El::row(
             4.0,
@@ -732,7 +824,13 @@ impl Launcher {
                 .collect(),
         )
         .height(Size::Fixed(TABS - PAD));
-        El::column(PAD, vec![search, tabs, list])
+        // A script's lines: no tabs, no other modes.
+        let parts = if self.dmenu.is_some() {
+            vec![search, list]
+        } else {
+            vec![search, tabs, list]
+        };
+        El::column(PAD, parts)
             .padding(Edges::all(PAD))
             .width(Size::Fill(1.0))
             .height(Size::Fill(1.0))
@@ -761,6 +859,7 @@ impl Launcher {
                 _ => None,
             };
             if key.mods.ctrl
+                && self.dmenu.is_none()
                 && let Some(mode) = digit.and_then(|at| Mode::ALL.get(at))
             {
                 self.turn(*mode);
@@ -771,6 +870,7 @@ impl Launcher {
                 Keysym::Up => Some(self.chosen.saturating_sub(1)),
                 Keysym::Page_Down => Some((self.chosen + ROWS).min(last)),
                 Keysym::Page_Up => Some(self.chosen.saturating_sub(ROWS)),
+                Keysym::Tab | Keysym::ISO_Left_Tab if self.dmenu.is_some() => return Done::Nothing,
                 Keysym::Tab | Keysym::ISO_Left_Tab => {
                     let back = key.keysym == Keysym::ISO_Left_Tab || key.mods.shift;
                     let next = if back {
@@ -781,7 +881,17 @@ impl Launcher {
                     self.turn(Mode::ALL[next]);
                     return Done::Redraw;
                 }
-                Keysym::Return | Keysym::KP_Enter => return self.use_row(self.chosen),
+                Keysym::Return | Keysym::KP_Enter => {
+                    // Lines none fits, or a password: what is typed is the
+                    // answer, where it may be.
+                    if let Some(dmenu) = &self.dmenu
+                        && (self.rows.is_empty() || dmenu.password)
+                    {
+                        let typed = (!dmenu.only_match || dmenu.password).then(|| self.query.clone());
+                        return Done::Answer(typed.filter(|typed| !typed.is_empty() || dmenu.password));
+                    }
+                    return self.use_row(self.chosen);
+                }
                 Keysym::Escape => return Done::Close,
                 _ => None,
             };
@@ -862,6 +972,10 @@ impl Launcher {
                 Row::Calc(_, result) => format!("calc:{result}"),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
                 Row::File(at) => format!("file:{}", self.files[*at].display()),
+                Row::Line(at) => format!(
+                    "line:{}",
+                    self.dmenu.as_ref().map_or("", |dmenu| dmenu.lines[*at].as_str())
+                ),
                 Row::Setting(at) => format!(
                     "setting:{}",
                     self.settings.as_ref().map_or("", |all| all[*at].key.as_str())
