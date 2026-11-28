@@ -2,6 +2,7 @@
 //! its middle and at its end. Each part shows what the system says now and
 //! changes the frame it hears of a change; at rest it draws nothing.
 
+mod auth;
 mod battery;
 mod calendar;
 pub mod clock;
@@ -62,6 +63,8 @@ pub enum Message {
     /// What a page of the control center heard from its service.
     #[allow(dead_code)]
     Control(control::Heard),
+    /// What polkit's authority asks, and what its helper says.
+    Polkit(crate::polkit::Said),
 }
 
 /// What its parts send when used.
@@ -134,6 +137,8 @@ pub enum Place {
     Osd(OutputId),
     /// The launcher, in the middle of a screen, over all of it.
     Launcher(OutputId),
+    /// The authentication dialog, in the middle of a screen, over all of it.
+    Auth(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -192,6 +197,9 @@ pub struct Bar {
     /// The launcher, and the screen it shows on while it does.
     launcher: launcher::Launcher,
     launcher_on: Option<OutputId>,
+    /// The authentication dialog, and the screen it shows on while it does.
+    auth: auth::Auth,
+    auth_on: Option<OutputId>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -273,6 +281,8 @@ impl Bar {
             toast_typing: false,
             launcher: launcher::Launcher::default(),
             launcher_on: None,
+            auth: auth::Auth::default(),
+            auth_on: None,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -319,6 +329,10 @@ impl Bar {
             sender.send(Message::Media(playing)).is_ok()
         }));
         control::start(ui, bar);
+        if bar.config.polkit.enabled {
+            let sender = ui.sender();
+            crate::polkit::listen(move |said| sender.send(Message::Polkit(said)).is_ok());
+        }
         bar.arm_clock(ui);
     }
 
@@ -410,7 +424,8 @@ impl Bar {
             | Place::Tip(_)
             | Place::Toasts(_)
             | Place::Osd(_)
-            | Place::Launcher(_) => Rect::new(0.0, 0.0, view.width, view.height),
+            | Place::Launcher(_)
+            | Place::Auth(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
                 Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
@@ -427,7 +442,8 @@ impl Bar {
             | Place::Tip(id)
             | Place::Toasts(id)
             | Place::Osd(id)
-            | Place::Launcher(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
+            | Place::Launcher(id)
+            | Place::Auth(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
                 let output = self
                     .niri
@@ -1145,7 +1161,8 @@ impl Bar {
             | Place::Tip(id)
             | Place::Toasts(id)
             | Place::Osd(id)
-            | Place::Launcher(id) => Some(id),
+            | Place::Launcher(id)
+            | Place::Auth(id) => Some(id),
             Place::Window => None,
         };
         match msg {
@@ -1864,10 +1881,12 @@ impl Shell for Bar {
             Message::Qalc(..) => "launcher",
             Message::Files(_) => "launcher",
             Message::Control(_) => "control",
+            Message::Polkit(_) => "polkit",
         };
         match message {
             Message::Config(loaded) => self.apply(ui, *loaded),
             Message::Control(heard) => control::heard(self, ui, heard),
+            Message::Polkit(said) => self.polkit_said(ui, said),
             Message::Notes(said) => self.notified(ui, said),
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
@@ -2078,6 +2097,11 @@ impl Shell for Bar {
             };
             all.push((Place::Launcher(output), Spec::Layer(spec)));
         }
+        // The authentication dialog: as the launcher is, the keys its own.
+        if let Some(output) = self.auth_on.filter(|id| outputs.iter().any(|output| output.id == *id)) {
+            let spec = auth::layer(output, self.auth.panel.open);
+            all.push((Place::Auth(output), Spec::Layer(spec)));
+        }
         // A tooltip's strip: just past the bar, the screen across, wherever
         // the compositor put the bar, as it keeps clear of every bar there.
         if let Some(output) = self.tip
@@ -2101,6 +2125,10 @@ impl Shell for Bar {
     }
 
     fn input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
+        if let Place::Auth(_) = key {
+            self.auth_input(ui, key, input);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher_input(ui, key, input);
             return;
@@ -2148,6 +2176,9 @@ impl Shell for Bar {
     }
 
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
+        if let Place::Auth(_) = key {
+            return self.auth.update(time.dt as f32, time.now, &self.theme);
+        }
         if let Place::Launcher(_) = key {
             return self.launcher.update(time.dt as f32, time.now, &self.theme);
         }
@@ -2189,6 +2220,10 @@ impl Shell for Bar {
     }
 
     fn layout(&mut self, key: Place, view: &View, text: &mut Text) {
+        if let Place::Auth(_) = key {
+            self.auth.layout(view, text, &self.theme);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.layout(view, text, &self.theme);
             return;
@@ -2277,6 +2312,10 @@ impl Shell for Bar {
     }
 
     fn render(&self, key: Place, frame: &mut Frame) {
+        if let Place::Auth(_) = key {
+            self.auth.render(frame, &self.theme);
+            return;
+        }
         let theme = &self.theme;
         if let Place::Launcher(_) = key {
             self.launcher.render(frame, theme);
@@ -2331,6 +2370,9 @@ impl Shell for Bar {
     }
 
     fn wake(&self, key: Place) -> Option<Duration> {
+        if let Place::Auth(_) = key {
+            return self.auth.wake();
+        }
         if let Place::Launcher(_) = key {
             return self.launcher.wake();
         }
@@ -2636,7 +2678,13 @@ impl crate::ipc::Answer for Bar {
                 "surfaces": ui.surface_info().iter().map(|s| json!({
                     "key": s.key, "size": s.size, "scale": s.scale, "frames": s.frames,
                 })).collect::<Vec<_>>(),
-            })),
+            }))
+            .map(|mut dump: Value| {
+                // Put in after: one more key above is more than the macro
+                // can take in.
+                dump["polkit"] = self.auth.dump();
+                dump
+            }),
             Some(other) => Err(format!("no such command: {other}")),
             None => Err("no command".into()),
         }

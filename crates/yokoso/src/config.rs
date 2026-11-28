@@ -22,6 +22,7 @@ pub struct Config {
     pub notifications: Notifications,
     pub osd: Osd,
     pub launcher: Launcher,
+    pub polkit: Polkit,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -758,6 +759,28 @@ impl Default for Launcher {
             terminal: String::new(),
             web: "https://duckduckgo.com/?q=%s".into(),
             files: String::new(),
+        }
+    }
+}
+
+/// The polkit authentication agent: the dialog that asks for a password
+/// when something needs more rights than it has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Polkit {
+    /// Whether the shell is the session's authentication agent. Read at
+    /// start. Off where another agent runs.
+    pub enabled: bool,
+    /// polkit's own helper, the program that checks what is typed; empty
+    /// for the first there is of the places systems keep it in.
+    pub helper: String,
+}
+
+impl Default for Polkit {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            helper: String::new(),
         }
     }
 }

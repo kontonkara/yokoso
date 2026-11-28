@@ -22,6 +22,7 @@ mod nm_wifi;
 mod notes;
 mod notify;
 mod panel;
+mod polkit;
 mod ppd;
 mod probe;
 mod pw;
