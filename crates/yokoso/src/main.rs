@@ -6,6 +6,7 @@
 mod apps;
 mod backlight;
 mod bar;
+mod bluez;
 mod calc;
 mod config;
 mod demo;
