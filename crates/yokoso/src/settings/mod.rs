@@ -245,12 +245,13 @@ const ACTS: [(&str, &str); 4] = [
 ];
 
 /// What the OSD can show, by the config's word and a name.
-const OSD_KINDS: [(&str, &str); 5] = [
+const OSD_KINDS: [(&str, &str); 6] = [
     ("volume", "Volume"),
     ("mic", "Microphone"),
     ("output", "Sound output"),
     ("brightness", "Brightness"),
     ("layout", "Keyboard layout"),
+    ("profile", "Power profile"),
 ];
 
 /// Accents to pick from at once, by name; any other is typed.

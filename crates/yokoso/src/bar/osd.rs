@@ -43,6 +43,10 @@ pub enum Shows {
     Layout {
         name: String,
     },
+    /// The power profile in use now, by its name.
+    Profile {
+        name: String,
+    },
 }
 
 impl Shows {
@@ -54,6 +58,7 @@ impl Shows {
             Self::Output { .. } => "output",
             Self::Brightness { .. } => "brightness",
             Self::Layout { .. } => "layout",
+            Self::Profile { .. } => "profile",
         }
     }
 }
@@ -201,6 +206,11 @@ fn view_of(shows: &Shows, theme: &Theme) -> El<Msg> {
             El::spacer().width(Size::Fixed(ICON)),
         ],
         Shows::Layout { name } => vec![words(El::text(name.clone(), Type::Title).weight(600.0))],
+        Shows::Profile { name } => vec![
+            icon("bolt", Ink::Primary),
+            words(El::text(name.clone(), Type::Body).weight(600.0)),
+            El::spacer().width(Size::Fixed(ICON)),
+        ],
     };
     El::row(12.0, parts)
         .align(Align::Center)

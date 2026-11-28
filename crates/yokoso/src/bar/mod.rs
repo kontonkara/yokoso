@@ -1697,6 +1697,7 @@ impl Bar {
             }
             Module::Layout => keyboard::view(&self.niri, pad),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
+            Module::Power => control::power::part(self, pad),
             Module::Notifications => Some(history::bell(
                 self.notes.unread,
                 self.notes.list.len(),
@@ -1837,7 +1838,7 @@ const BTN_RIGHT: u32 = 0x111;
 const SLACK: Duration = Duration::from_millis(5);
 
 /// The keys the bar's parts are laid out by, for `msg dump`.
-const PART_KEYS: [&str; 10] = [
+const PART_KEYS: [&str; 11] = [
     "workspaces",
     "media",
     "clock",
@@ -1847,6 +1848,7 @@ const PART_KEYS: [&str; 10] = [
     "network",
     "sound",
     "battery",
+    "power",
     "notifications",
 ];
 
@@ -2672,6 +2674,7 @@ impl crate::ipc::Answer for Bar {
                     "sound": surface.tree.rect_of("sound").map(|r| [r.x, r.y, r.w, r.h]),
                     "media": surface.tree.rect_of("media").map(|r| [r.x, r.y, r.w, r.h]),
                     "privacy": surface.tree.rect_of("privacy").map(|r| [r.x, r.y, r.w, r.h]),
+                    "power": surface.tree.rect_of("power").map(|r| [r.x, r.y, r.w, r.h]),
                     "tray": self.tray.iter().map(|item| surface.tree.rect_of(("tray", item.address.as_str())).map(|r| [r.x, r.y, r.w, r.h])).collect::<Vec<_>>(),
                     "workspaces": self.screen(*place).map(|(output, _)| self.niri.workspaces_on(&output)
                         .iter()

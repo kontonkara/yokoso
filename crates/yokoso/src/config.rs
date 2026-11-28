@@ -118,6 +118,8 @@ pub enum Module {
     Network,
     Sound,
     Battery,
+    /// The power profile: a bolt in its colour, the next one on a click.
+    Power,
     /// The bell: how many are new, quiet or not; the history opens from it.
     Notifications,
 }
@@ -792,7 +794,8 @@ impl Default for Polkit {
 pub struct Osd {
     /// Seconds it stays after the last change.
     pub duration: f32,
-    /// What it doesn't show: volume, mic, output, brightness, layout.
+    /// What it doesn't show: volume, mic, output, brightness, layout,
+    /// profile.
     pub hidden: Vec<String>,
 }
 

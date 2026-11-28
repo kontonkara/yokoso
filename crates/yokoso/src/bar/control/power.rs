@@ -11,7 +11,7 @@ use yokoso_ui::{
 };
 
 use super::{
-    super::{Bar, Message, Msg as Sent, battery::span},
+    super::{Bar, Message, Msg as Sent, battery::span, osd},
     Page, Tile,
 };
 use crate::{
@@ -41,8 +41,11 @@ pub struct State {
 pub enum Msg {
     /// A profile chosen on the page.
     Profile(Profile),
-    /// The one after the profile in use: a press on the tile.
+    /// The one after the profile in use: a press on the tile or the part.
     Next,
+    /// The one above the profile in use or below it, by the wheel's sign,
+    /// stopping at either end.
+    Step(f32),
 }
 
 /// What its service sends from its thread.
@@ -80,12 +83,23 @@ pub fn start(ui: &mut Ui<Bar>, _bar: &mut Bar) {
     });
 }
 
-/// Takes in what its service said.
-pub fn heard(bar: &mut Bar, _ui: &mut Ui<Bar>, heard: Heard) {
+/// Takes in what its service said: the bar's part drawn again if it shows
+/// something else, the OSD naming a profile the daemon moved to.
+pub fn heard(bar: &mut Bar, ui: &mut Ui<Bar>, heard: Heard) {
     let state = &mut bar.control.power;
+    let before = (state.profiles.clone(), state.asked);
     state.asked = None;
     if let Heard::Profiles(profiles) = heard {
         state.profiles = profiles;
+    }
+    let now = state.profiles.as_ref().map(|profiles| profiles.active);
+    let moved = before.0.as_ref().is_some_and(|was| Some(was.active) != now);
+    if (before.0.as_ref(), before.1) != (state.profiles.as_ref(), state.asked) {
+        bar.changed(ui);
+    }
+    if moved && let Some(profile) = now {
+        let name = label(profile).into();
+        bar.show_osd(ui, osd::Shows::Profile { name });
     }
 }
 
@@ -97,6 +111,9 @@ pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
     let profile = match msg {
         Msg::Profile(profile) => *profile,
         Msg::Next => next(profiles),
+        // One step at a time: the wheel waits for the daemon.
+        Msg::Step(_) if bar.control.power.asked.is_some() => return,
+        Msg::Step(steps) => step(profiles, *steps),
     };
     if profile != profiles.active && profiles.offered.contains(&profile) {
         ask(bar, ui, profile);
@@ -107,6 +124,7 @@ pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
 /// the daemon says which it has, or that it won't.
 fn ask(bar: &mut Bar, ui: &mut Ui<Bar>, profile: Profile) {
     bar.control.power.asked = Some(profile);
+    bar.changed(ui);
     let sender = ui.sender();
     ppd::set(profile, move || {
         let _ = sender.send(Message::Control(super::Heard::Power(Heard::Refused)));
@@ -139,6 +157,18 @@ pub fn next(profiles: &Profiles) -> Profile {
     let at = profiles.offered.iter().position(|one| *one == profiles.active);
     let after = at.map_or(0, |at| (at + 1) % profiles.offered.len().max(1));
     profiles.offered.get(after).copied().unwrap_or(profiles.active)
+}
+
+/// The profile above the one in use for `steps` up, below it for down,
+/// the same at either end.
+pub fn step(profiles: &Profiles, steps: f32) -> Profile {
+    let at = profiles.offered.iter().position(|one| *one == profiles.active);
+    let to = match at {
+        Some(at) if steps > 0.0 => at + 1,
+        Some(at) if steps < 0.0 => at.wrapping_sub(1),
+        _ => return profiles.active,
+    };
+    profiles.offered.get(to).copied().unwrap_or(profiles.active)
 }
 
 /// Why the profile in use is not all it says, or who holds it; None for
@@ -258,6 +288,32 @@ fn tile(bar: &Bar) -> Tile {
         line: shown.map_or("Not available", label).into(),
         press: state.profiles.as_ref().map(|_| say(Msg::Next)),
     }
+}
+
+/// The bar's part: a bolt, quiet for the balanced profile, in the accent
+/// for the saver; the next one on a click, a step on the wheel. None with
+/// fewer than two profiles.
+pub fn part(bar: &Bar, pad: Edges) -> Option<El<Sent>> {
+    let state = &bar.control.power;
+    let profiles = state.profiles.as_ref().filter(|profiles| profiles.offered.len() > 1)?;
+    let shown = state.asked.unwrap_or(profiles.active);
+    let ink = match shown {
+        Profile::Saver => Ink::Primary,
+        Profile::Balanced => Ink::OnSurfaceVariant,
+        Profile::Performance => Ink::OnSurface,
+    };
+    let tip = match why(profiles) {
+        Some(why) => format!("{} \u{b7} {why}", label(shown)),
+        None => label(shown).into(),
+    };
+    Some(
+        El::press(4.0, vec![El::icon("bolt").ink(ink)], Some(say(Msg::Next)))
+            .on_scroll(|steps| say(Msg::Step(steps)))
+            .key("power")
+            .padding(pad)
+            .height(Size::Fill(1.0))
+            .tooltip(tip),
+    )
 }
 
 /// A line of small, quiet words.
@@ -383,6 +439,15 @@ mod tests {
 
     fn words(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_wheel_steps_up_and_down_and_stops_at_the_ends() {
+        assert_eq!(step(&profiles(Profile::Balanced), 1.0), Profile::Performance);
+        assert_eq!(step(&profiles(Profile::Balanced), -0.2), Profile::Saver);
+        assert_eq!(step(&profiles(Profile::Performance), 1.0), Profile::Performance);
+        assert_eq!(step(&profiles(Profile::Saver), -1.0), Profile::Saver);
+        assert_eq!(step(&profiles(Profile::Balanced), 0.0), Profile::Balanced);
     }
 
     #[test]
