@@ -10,6 +10,7 @@ mod history;
 mod keyboard;
 mod launcher;
 mod media;
+mod mixer;
 mod network;
 mod osd;
 mod popup;
@@ -168,6 +169,8 @@ pub struct Bar {
     using: Vec<pw::Use>,
     /// The microphone, for whether it is muted.
     mic: pw::Sound,
+    /// Every device and stream, for the sound page.
+    mix: pw::mixer::Mix,
     tray: Vec<sni::Item>,
     /// Where what the tray is asked goes.
     tray_asks: Option<async_channel::Sender<sni::Ask>>,
@@ -258,6 +261,7 @@ impl Bar {
             sound: pw::Sound::default(),
             using: Vec::new(),
             mic: pw::Sound::default(),
+            mix: pw::mixer::Mix::default(),
             tray: Vec::new(),
             tray_asks: None,
             media: None,
@@ -1918,6 +1922,7 @@ impl Shell for Bar {
                 }
             }
             Message::Sound(heard) => {
+                self.mix = heard.mix;
                 if heard.sound != self.sound || heard.using != self.using || heard.mic != self.mic {
                     let said = osd::sound_change(&self.sound, &heard.sound, &self.mic, &heard.mic);
                     self.sound = heard.sound;
@@ -2368,6 +2373,10 @@ impl Shell for Bar {
 impl crate::ipc::Answer for Bar {
     fn answer(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
         match words.first().map(String::as_str) {
+            // The sound page asked for its state, or to do something.
+            Some("control") if words.len() > 2 && words[1] == "sound" => {
+                mixer::ask(&self.mix, self.config.bar.sound.max, &words[2..])
+            }
             Some("ping") => Ok(json!("pong")),
             Some("launcher") => {
                 self.launcher_ask(ui, &words[1..]);
@@ -2503,6 +2512,7 @@ impl crate::ipc::Answer for Bar {
                 "media": self.media.as_ref().map(|p| json!({ "title": p.title, "playing": p.playing })),
                 "redrawn": self.redrawn,
                 "launcher": self.launcher.dump(),
+                "mixer": mixer::state(&self.mix, self.config.bar.sound.max),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,

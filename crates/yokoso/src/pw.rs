@@ -15,6 +15,8 @@ use std::{
 
 use serde_json::Value;
 
+pub mod mixer;
+
 /// The default output, as PipeWire has it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
@@ -52,6 +54,8 @@ pub struct Heard {
     pub using: Vec<Use>,
     /// The default input, the microphone: whether it is muted.
     pub mic: Sound,
+    /// Every device and every application playing or recording.
+    pub mix: mixer::Mix,
 }
 
 /// Everything `pw-dump` has said so far, by object.
@@ -221,6 +225,7 @@ pub fn listen(send: impl Fn(Heard) -> bool + Send + 'static) {
                                 sound: dump.sound(),
                                 using: dump.using(),
                                 mic: dump.mic(),
+                                mix: dump.mix(),
                             };
                             if last.as_ref() != Some(&sound) {
                                 if !send(sound.clone()) {

@@ -154,8 +154,8 @@ pub struct Sound {
     pub on_click: Vec<String>,
     /// Percent the wheel moves the volume by, a notch.
     pub step: f32,
-    /// How loud the wheel goes, percent: past 100 is louder than the
-    /// output is made to be.
+    /// How loud the wheel and the sound page go, percent: past 100, up to
+    /// 150, is louder than the output is made to be.
     pub max: f32,
 }
 
