@@ -148,6 +148,10 @@ pub trait Shell: Sized + 'static {
     /// Input on `key`. It changes state and marks dirty; it never draws.
     fn input(&mut self, _ui: &mut Ui<Self>, _key: Self::Key, _input: &Input) {}
 
+    /// The clipboard, once watched with `Ui::watch_clipboard`: what another
+    /// program put on it, and what was read of it when asked for.
+    fn clipboard(&mut self, _ui: &mut Ui<Self>, _event: crate::data_control::Event) {}
+
     /// Update: advances `key`'s state to `time`. True while something on it
     /// still moves.
     fn update(&mut self, _key: Self::Key, _time: &FrameTime) -> bool {
@@ -401,11 +405,12 @@ pub struct Ui<S: Shell> {
     pub(crate) handle: LoopHandle<'static, App<S>>,
     pub(crate) qh: QueueHandle<App<S>>,
     pub(crate) clipboard: crate::clipboard::Clipboard,
+    pub(crate) data_control: crate::data_control::DataControl,
     /// The last input event's serial: what lets us set the clipboard.
     pub(crate) serial: u32,
     registry: RegistryState,
     output_state: OutputState,
-    seat: SeatState,
+    pub(crate) seat: SeatState,
     pointer: Option<wl_pointer::WlPointer>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     /// The surface with the keyboard.
@@ -940,6 +945,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         clipboard: crate::clipboard::Clipboard::new(
             smithay_client_toolkit::data_device_manager::DataDeviceManagerState::bind(&globals, &qh).ok(),
         ),
+        data_control: crate::data_control::DataControl::bind(&globals, &qh),
         serial: 0,
         registry: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),
@@ -1164,7 +1170,9 @@ impl<S: Shell> SeatHandler for App<S> {
         &mut self.ui.seat
     }
 
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {
+        self.ui.clipboard_device();
+    }
 
     fn new_capability(
         &mut self,

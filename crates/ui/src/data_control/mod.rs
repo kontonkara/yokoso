@@ -4,13 +4,21 @@
 //! control: `ext-data-control-v1`, or the older
 //! `wlr-data-control-unstable-v1` where that is all there is.
 
+mod book;
 pub mod pipe;
+mod wire;
 
 use std::rc::Rc;
 
+use smithay_client_toolkit::reexports::client::{QueueHandle, globals::GlobalList};
+
 pub use pipe::End;
 
-use crate::clipboard::TEXT;
+use crate::{
+    app::{App, Shell, Ui},
+    clipboard::TEXT,
+};
+use book::{Book, Next};
 
 /// The kind a password manager adds to what it copies; its content says
 /// what for, `secret` for what is not to be kept.
@@ -101,6 +109,98 @@ impl Clip {
     pub fn bytes(&self, kind: &str) -> Option<Rc<[u8]>> {
         let (_, bytes) = self.kinds.iter().find(|(had, _)| had == kind)?;
         Some(bytes.clone())
+    }
+}
+
+/// The compositor's data control, where it has one, and what came of it.
+pub(crate) struct DataControl {
+    manager: Option<wire::Manager>,
+    /// The seat's clipboard: taken when the shell first asks to watch it.
+    device: Option<wire::Device>,
+    /// The shell asked to be told.
+    watching: bool,
+    book: Book<wire::Offer>,
+}
+
+impl DataControl {
+    pub(crate) fn bind<S: Shell>(globals: &GlobalList, qh: &QueueHandle<App<S>>) -> Self {
+        Self {
+            manager: wire::Manager::bind(globals, qh),
+            device: None,
+            watching: false,
+            book: Book::default(),
+        }
+    }
+}
+
+impl<S: Shell> Ui<S> {
+    /// From now on the shell is told of every selection any program makes,
+    /// the one there already first: `Shell::clipboard`. False where the
+    /// compositor lets no program watch the clipboard.
+    pub fn watch_clipboard(&mut self) -> bool {
+        self.data_control.watching = true;
+        self.clipboard_device();
+        self.data_control.manager.is_some()
+    }
+
+    /// What is on the clipboard now, once it is watched.
+    pub fn selection(&self) -> Option<&Selection> {
+        self.data_control.book.current()
+    }
+
+    /// Takes the seat's clipboard, if the shell wants it watched and there
+    /// is a seat by now.
+    pub(crate) fn clipboard_device(&mut self) {
+        let control = &mut self.data_control;
+        if !control.watching || control.device.is_some() {
+            return;
+        }
+        let (Some(manager), Some(seat)) = (&control.manager, self.seat.seats().next()) else {
+            return;
+        };
+        tracing::info!(protocol = manager.name(), "clipboard watched");
+        control.device = Some(manager.device(&seat, &self.qh));
+    }
+}
+
+/// What the compositor says of the clipboard, as `wire` hears it.
+impl<S: Shell> App<S> {
+    fn offer_introduced(&mut self, offer: wire::Offer) {
+        self.ui.data_control.book.introduce(offer);
+    }
+
+    fn offer_kind(&mut self, offer: &wire::Offer, kind: String) {
+        self.ui.data_control.book.kind(offer, kind);
+    }
+
+    /// An offer for the primary selection, which is not watched.
+    fn offer_passed(&mut self, offer: wire::Offer) {
+        self.ui.data_control.book.pass(&offer);
+        offer.destroy();
+    }
+
+    fn offer_selected(&mut self, offer: Option<wire::Offer>) {
+        let (before, next) = self.ui.data_control.book.select(offer);
+        if let Some(before) = before {
+            before.destroy();
+        }
+        tracing::debug!(?next, "selection");
+        match next {
+            Next::Nothing => {}
+            Next::Tell(selection) => self.shell.clipboard(&mut self.ui, Event::Selection(selection)),
+            Next::Cleared => self.shell.clipboard(&mut self.ui, Event::Cleared),
+        }
+    }
+
+    /// The seat is gone, and its clipboard with it.
+    fn device_finished(&mut self) {
+        let control = &mut self.ui.data_control;
+        if let Some(device) = control.device.take() {
+            device.destroy();
+        }
+        for offer in control.book.clear() {
+            offer.destroy();
+        }
     }
 }
 
