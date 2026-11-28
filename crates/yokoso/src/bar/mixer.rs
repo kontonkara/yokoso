@@ -21,6 +21,13 @@ use crate::{
 
 /// An application's icon, logical pixels.
 const ICON: u32 = 24;
+/// How tall a part's title is, and a row: a device, an application, a
+/// slider; and the gap between one and the next.
+const TITLE: f32 = 24.0;
+const ROW: f32 = 36.0;
+const GAP: f32 = 6.0;
+/// The tallest the page gets: past it, it scrolls.
+const TALLEST: f32 = 560.0;
 
 /// What the page asks for.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +156,23 @@ impl Icons {
         picture
     }
 }
+/// A row of `children`, each in the middle of its height.
+fn row<M>(gap: f32, height: f32, children: Vec<El<M>>) -> El<M> {
+    El::row(gap, children)
+        .align(Align::Center)
+        .width(Size::Fill(1.0))
+        .height(Size::Fixed(height))
+}
+
+/// A part's title.
+fn title<M>(text: &str) -> El<M> {
+    row(0.0, TITLE, vec![El::text(text, Type::Label).ink(Ink::OnSurfaceVariant)])
+}
+
+/// What a part says with nothing in it.
+fn none<M>(text: &str) -> El<M> {
+    row(0.0, ROW, vec![El::text(text, Type::Body).ink(Ink::OnSurfaceVariant)])
+}
 
 /// A mute button and a slider for `id`, up to `limit` percent.
 fn level<M: 'static>(
@@ -168,7 +192,9 @@ fn level<M: 'static>(
         })],
         Some(to(Msg::Mute(id, !muted))),
     )
-    .key(("mute", id))
+    .key(("sound:mute", id))
+    .width(Size::Fixed(ROW))
+    .height(Size::Fixed(ROW))
     .tooltip(if muted { "Unmute" } else { "Mute" });
     let change = to.clone();
     // Set louder than the limit by something else, it shows at the limit.
@@ -180,29 +206,27 @@ fn level<M: 'static>(
         Some(move |percent| change(Msg::Volume(id, percent))),
     )
     .show_value()
-    .key(("volume", id))
+    .key(("sound:volume", id))
     .width(Size::Fill(1.0));
-    El::row(8.0, vec![mute, slider])
-        .align(Align::Center)
-        .width(Size::Fill(1.0))
+    row(8.0, ROW, vec![mute, slider])
 }
 
-/// The devices of one kind under `title`: each a row to choose it by, the
-/// default one checked; then the default's volume and mute. With none,
-/// `none` says so.
+/// The devices of one kind under `title`, as rows: each to choose it by,
+/// the default one checked; then the default's volume and mute. With none,
+/// `nothing` says so.
 fn devices<M: 'static>(
-    title: &str,
-    none: &str,
+    rows: &mut Vec<El<M>>,
+    (name, nothing): (&str, &str),
     devices: &[Device],
     glyphs: (&'static str, &'static str),
     limit: f32,
     to: &(impl Fn(Msg) -> M + Clone + 'static),
-) -> El<M> {
-    let mut rows = vec![El::text(title, Type::Label).ink(Ink::OnSurfaceVariant)];
+) {
+    rows.push(title(name));
     // The one sound goes to: the default, else the first there is.
     let Some(current) = devices.iter().find(|device| device.default).or(devices.first()) else {
-        rows.push(El::text(none, Type::Body).ink(Ink::OnSurfaceVariant));
-        return El::column(6.0, rows).width(Size::Fill(1.0));
+        rows.push(none(nothing));
+        return;
     };
     for device in devices {
         let mark = if device.default {
@@ -220,22 +244,23 @@ fn devices<M: 'static>(
                 (!device.default).then(|| to(Msg::Default(device.id))),
             )
             .selected(device.default)
-            .key(("device", device.id))
-            .width(Size::Fill(1.0)),
+            .key(("sound:device", device.id))
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(ROW)),
         );
     }
     rows.push(level(current.id, current.volume, current.muted, glyphs, limit, to));
-    El::column(6.0, rows).width(Size::Fill(1.0))
 }
 
-/// An application's stream: its icon, its name over what it plays, and its
-/// volume and mute under them.
+/// An application's stream, as two rows: its icon and its name over what
+/// it plays, then its volume and mute.
 fn stream<M: 'static>(
+    rows: &mut Vec<El<M>>,
     stream: &Stream,
     icons: &mut Icons,
     max: f32,
     to: &(impl Fn(Msg) -> M + Clone + 'static),
-) -> El<M> {
+) {
     let (glyphs, limit) = if stream.recording {
         (("mic", "mic-off"), mixer::limit(What::Input, max))
     } else {
@@ -255,52 +280,57 @@ fn stream<M: 'static>(
                 .ellipsis(),
         );
     }
-    let head = El::row(10.0, vec![face, El::column(2.0, words).width(Size::Fill(1.0))])
-        .align(Align::Center)
-        .width(Size::Fill(1.0));
-    El::column(
-        4.0,
-        vec![head, level(stream.id, stream.volume, stream.muted, glyphs, limit, to)],
-    )
-    .width(Size::Fill(1.0))
+    rows.push(row(
+        10.0,
+        ROW,
+        vec![face, El::column(0.0, words).width(Size::Fill(1.0))],
+    ));
+    rows.push(level(stream.id, stream.volume, stream.muted, glyphs, limit, to));
 }
 
-/// The page: the outputs, the inputs, the applications. `max` is the
-/// loudest an output may go, percent; `to` makes the page's messages the
-/// frame's own.
-// Shown by the control center, once its sound page is plugged in.
-#[allow(dead_code)]
+/// How tall all of the page is: its three titles and its rows, a gap
+/// between each and the next.
+fn all_of(mix: &Mix) -> f32 {
+    let devices = |count: usize| if count == 0 { 1 } else { count + 1 };
+    let rows = devices(mix.outputs.len()) + devices(mix.inputs.len()) + (2 * mix.streams.len()).max(1);
+    3.0 * TITLE + rows as f32 * ROW + (rows + 2) as f32 * GAP
+}
+
+/// How tall the page is: all of it, up to the tallest it gets.
+pub fn height(mix: &Mix) -> f32 {
+    all_of(mix).min(TALLEST)
+}
+
+/// The page: the outputs, the inputs, the applications, scrolled where
+/// they are more than it has room for. `max` is the loudest an output may
+/// go, percent; `to` makes the page's messages the control center's own.
 pub fn view<M: 'static>(mix: &Mix, max: f32, icons: &mut Icons, to: impl Fn(Msg) -> M + Clone + 'static) -> El<M> {
-    let mut apps = vec![El::text("Applications", Type::Label).ink(Ink::OnSurfaceVariant)];
+    let mut rows = Vec::new();
+    devices(
+        &mut rows,
+        ("Output", "No output to play to"),
+        &mix.outputs,
+        ("volume", "volume-x"),
+        mixer::limit(What::Output, max),
+        &to,
+    );
+    devices(
+        &mut rows,
+        ("Input", "No microphone"),
+        &mix.inputs,
+        ("mic", "mic-off"),
+        mixer::limit(What::Input, max),
+        &to,
+    );
+    rows.push(title("Applications"));
     if mix.streams.is_empty() {
-        apps.push(El::text("Nothing plays", Type::Body).ink(Ink::OnSurfaceVariant));
+        rows.push(none("Nothing plays"));
     }
     for one in &mix.streams {
-        apps.push(stream(one, icons, max, &to));
+        stream(&mut rows, one, icons, max, &to);
     }
-    El::column(
-        16.0,
-        vec![
-            devices(
-                "Output",
-                "No output to play to",
-                &mix.outputs,
-                ("volume", "volume-x"),
-                mixer::limit(What::Output, max),
-                &to,
-            ),
-            devices(
-                "Input",
-                "No microphone",
-                &mix.inputs,
-                ("mic", "mic-off"),
-                mixer::limit(What::Input, max),
-                &to,
-            ),
-            El::column(10.0, apps).width(Size::Fill(1.0)),
-        ],
-    )
-    .width(Size::Fill(1.0))
+    let all = El::column(GAP, rows).width(Size::Fill(1.0));
+    if all_of(mix) > TALLEST { El::scroll(all) } else { all }
 }
 
 #[cfg(test)]
@@ -421,5 +451,24 @@ mod tests {
                 "Nothing plays"
             ]
         );
+    }
+
+    #[test]
+    fn it_is_as_tall_as_its_rows_come_to() {
+        let mut icons = Icons::default();
+        icons.known.insert("zyxw-player".into(), None);
+        for mix in [mix(), Mix::default()] {
+            let page = view(&mix, 100.0, &mut icons, |msg| msg);
+            let rows: Vec<f32> = page
+                .children
+                .iter()
+                .map(|row| match row.height {
+                    Size::Fixed(tall) => tall,
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            let tall = rows.iter().sum::<f32>() + GAP * (rows.len() - 1) as f32;
+            assert_eq!(height(&mix), tall);
+        }
     }
 }
