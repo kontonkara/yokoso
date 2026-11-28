@@ -26,6 +26,7 @@ pub struct Config {
     pub motion: Moves,
     pub probe: Probe,
     pub debug: Debug,
+    pub greeter: Greeter,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -776,6 +777,34 @@ impl Default for Osd {
         Self {
             duration: 1.5,
             hidden: Vec::new(),
+        }
+    }
+}
+
+/// The greeter: the login screen greetd runs.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Greeter {
+    /// Who logs in when nobody has yet: after a login it is whoever did
+    /// last. Empty for nobody: the name is typed.
+    pub user: String,
+    /// The session chosen when none has been yet, by its entry's file name
+    /// or its name, as `niri`; empty for the first there is.
+    pub session: String,
+    /// The people of this machine in a list beside the user's name.
+    pub show_users: bool,
+    /// More directories of session entries, besides `wayland-sessions` in
+    /// the data directories.
+    pub session_dirs: Vec<String>,
+}
+
+impl Default for Greeter {
+    fn default() -> Self {
+        Self {
+            user: String::new(),
+            session: String::new(),
+            show_users: true,
+            session_dirs: Vec::new(),
         }
     }
 }
