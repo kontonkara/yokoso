@@ -10,6 +10,11 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+# The stand's BlueZ has logic of its own: its unit tests run with the rest.
+[[example]]
+name = "fake_bluez"
+test = true
+
 [dependencies]
 yokoso-ui = { path = "../ui" }
 tracing = "0.1.44"
