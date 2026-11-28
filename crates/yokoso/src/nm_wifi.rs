@@ -564,6 +564,8 @@ impl Agent {
 
 enum Wake {
     Signal(Option<zbus::Message>),
+    /// NetworkManager came, or went.
+    Owner,
     Ask(Ask),
     Agent(FromAgent),
 }
@@ -774,13 +776,15 @@ impl Service {
                     .map_err(zbus::Error::from),
                 Err(error) => Err(error),
             },
-            Ask::Scan => match &self.known.device {
-                Some(device) => {
-                    self.call(device, WIRELESS, "RequestScan", &(HashMap::<&str, Variant<'_>>::new(),))
-                        .await
+            Ask::Scan => {
+                // Turned down where one has just been made, or the Wi-Fi
+                // is off: nothing to say of it.
+                if let Some(device) = &self.known.device {
+                    let none = HashMap::<&str, Variant<'_>>::new();
+                    let _ = self.call(device, WIRELESS, "RequestScan", &(none,)).await;
                 }
-                None => Ok(()),
-            },
+                Ok(())
+            }
             Ask::Connect { ssid, password } => {
                 self.connect(ssid, password).await;
                 Ok(())
@@ -857,6 +861,7 @@ async fn run(
     send: &impl Fn(Wifi) -> bool,
     asks: async_channel::Receiver<Ask>,
     watching: &mut bool,
+    last: &mut Option<Wifi>,
 ) -> zbus::Result<()> {
     // Signals on a connection of their own, as the status has them: a burst
     // of them must not fill the queue the answers come through.
@@ -873,8 +878,14 @@ async fn run(
         .sender(NM)
         .build()?;
     let signals = MessageStream::for_match_rule(rule, &listening, None).await?;
+    // NetworkManager come anew knows no agent: it is told again.
+    let owners = zbus::fdo::DBusProxy::new(&listening)
+        .await?
+        .receive_name_owner_changed_with_args(&[(0, NM)])
+        .await?;
     let mut wakes = futures_util::stream::select_all([
         signals.map(|message| Wake::Signal(message.ok())).boxed(),
+        owners.map(|_| Wake::Owner).boxed(),
         asks.map(Wake::Ask).boxed(),
         from_agent.map(Wake::Agent).boxed(),
     ]);
@@ -886,7 +897,6 @@ async fn run(
         offered: None,
         pending: None,
     };
-    let mut last = None;
     let mut stale = true;
     loop {
         if *watching && stale {
@@ -896,7 +906,7 @@ async fn run(
                 if !send(now.clone()) {
                     return Ok(());
                 }
-                last = Some(now);
+                *last = Some(now);
             }
         }
         stale = false;
@@ -909,6 +919,11 @@ async fn run(
             match wake {
                 Wake::Signal(Some(message)) => service.heard(&message),
                 Wake::Signal(None) => {}
+                Wake::Owner => {
+                    // Gone, this fails, and says nothing new.
+                    let _ = agents.call_method("Register", &(AGENT_ID,)).await;
+                    service.saved = None;
+                }
                 Wake::Ask(Ask::Watch(on)) => *watching = on,
                 Wake::Ask(ask) => service.act(ask).await,
                 Wake::Agent(from) => service.agent(from),
@@ -926,16 +941,21 @@ pub fn listen(send: impl Fn(Wifi) -> bool + Send + 'static) -> async_channel::Se
     let spawned = std::thread::Builder::new().name("wifi".into()).spawn(move || {
         let mut watching = false;
         let mut said = false;
+        // What was last sent: the same is not sent twice.
+        let mut last = None;
         loop {
-            match zbus::block_on(run(&send, heard.clone(), &mut watching)) {
+            match zbus::block_on(run(&send, heard.clone(), &mut watching, &mut last)) {
                 Ok(()) => return,
                 Err(error) => {
                     if !said {
                         tracing::warn!(%error, "no Wi-Fi from NetworkManager");
                         said = true;
                     }
-                    if !send(Wifi::default()) {
-                        return;
+                    if last != Some(Wifi::default()) {
+                        if !send(Wifi::default()) {
+                            return;
+                        }
+                        last = Some(Wifi::default());
                     }
                 }
             }
