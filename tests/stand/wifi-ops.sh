@@ -84,8 +84,21 @@ call "$home" $N.Settings.Connection GetSettings | grep -q '"key-mgmt" s "wpa-psk
 if call "$home" $N.Settings.Connection GetSettings | grep -q zyxw-secret; then fail "the passphrase among the settings"; fi
 call "$home" $N.Settings.Connection GetSecrets s 802-11-wireless-security | grep -q '"psk" s "zyxw-secret"' || fail "the secret not kept"
 
-# A wrong one, and no agent to ask: the manager asks for a new one, then
-# fails for want of secrets.
+# An agent of the test's own, answering in turn the passphrases it is
+# given, in place of the shell's: the last registered is the one asked.
+agent() {
+	"$fake_nm" agent "$@" >"$out/agent.log" 2>&1 &
+	own $!
+	for _ in $(seq 30); do
+		grep -q registered "$out/agent.log" && break
+		sleep 0.1
+	done
+	grep -q registered "$out/agent.log" || fail "the agent did not register: $(cat "$out/agent.log")"
+}
+
+# A wrong one, and an agent that has none to give: the manager asks for a
+# new one, then fails for want of secrets.
+agent
 stand Password ss "zyxw Lab" right-pass-1
 mark
 reply=$(call $R $N AddAndActivateConnection a{sa{sv}}oo 1 802-11-wireless-security 1 psk s wrong-pass-1 $D "$lab")
@@ -98,13 +111,7 @@ if get $R $N ActiveConnections | grep -q "$labup"; then fail "a failed connectio
 [ "$(since | jq -s '[.[] | select(.interface == "'$N.Device'" and .member == "StateChanged" and .payload.data[0] == 60)] | length')" = 1 ] || fail "not asked anew once"
 
 # With an agent: asked twice for a new one, wrong then right, and up.
-"$fake_nm" agent wrong-pass-2 right-pass-1 >"$out/agent.log" 2>&1 &
-own $!
-for _ in $(seq 30); do
-	grep -q registered "$out/agent.log" && break
-	sleep 0.1
-done
-grep -q registered "$out/agent.log" || fail "the agent did not register: $(cat "$out/agent.log")"
+agent wrong-pass-2 right-pass-1
 mark
 call $R $N ActivateConnection ooo "$labsaved" $D / >/dev/null
 until_reads $D $W ActiveAccessPoint "o \"$lab\""
