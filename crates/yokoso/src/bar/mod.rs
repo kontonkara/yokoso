@@ -1379,10 +1379,9 @@ impl Bar {
                 return;
             };
             self.launcher.open_dmenu((size.0 as f32, size.1 as f32), dmenu);
-            if self.launcher_on != Some(output) {
-                self.launcher_on = Some(output);
-                ui.refresh_surfaces();
-            }
+            // Asked again while it closes, its layer takes the keys back too.
+            self.launcher_on = Some(output);
+            ui.refresh_surfaces();
             ui.dirty(Place::Launcher(output));
             return;
         }
@@ -1419,10 +1418,9 @@ impl Bar {
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
         self.launcher_threads(ui);
-        if self.launcher_on != Some(output) {
-            self.launcher_on = Some(output);
-            ui.refresh_surfaces();
-        }
+        // Asked again while it closes, its layer takes the keys back too.
+        self.launcher_on = Some(output);
+        ui.refresh_surfaces();
         ui.dirty(Place::Launcher(output));
     }
 

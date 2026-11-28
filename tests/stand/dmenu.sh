@@ -75,3 +75,29 @@ shot password
 wtype -k Return
 done_with 0
 [ "$(cat "$out/said")" = hunter2 ] || fail "the password said $(cat "$out/said")"
+# Asked again at once, while the first still closes: the second has the
+# keys too.
+rm -f "$out/first" "$out/second"
+(
+	if a=$(printf 'x\ny\n' | "$binary" dmenu); then echo "$a" >"$out/first"; fi
+	if b=$(printf '1\n2\n' | "$binary" dmenu); then echo "$b" >"$out/second"; fi
+) &
+own $!
+until_shown 1
+sleep 0.4
+wtype -k Return
+for _ in $(seq 30); do
+	[ -s "$out/first" ] && break
+	sleep 0.1
+done
+[ "$(cat "$out/first" 2>/dev/null)" = x ] || fail "the first said $(cat "$out/first" 2>/dev/null)"
+sleep 0.4
+wtype "2"
+sleep 0.3
+wtype -k Return
+for _ in $(seq 30); do
+	[ -s "$out/second" ] && break
+	sleep 0.1
+done
+[ "$(cat "$out/second" 2>/dev/null)" = 2 ] || fail "asked again at once, it said $(cat "$out/second" 2>/dev/null)"
+until_shown 0
