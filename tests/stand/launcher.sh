@@ -91,7 +91,7 @@ sleep 0.5
 # A lone slash: the modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # A prefix and a space: to its mode, the rest left to type.
 wtype "win "
 sleep 0.4
@@ -101,7 +101,13 @@ shot windows
 # Tab and Ctrl+1: the tabs.
 wtype -k Tab
 sleep 0.3
-[ "$(launcher mode)" = Apps ] || fail "Tab went to $(launcher mode)"
+[ "$(launcher mode)" = Calc ] || fail "Tab went to $(launcher mode)"
+wtype -M shift -k Tab -m shift
+sleep 0.3
+[ "$(launcher mode)" = Windows ] || fail "Shift+Tab went to $(launcher mode)"
+wtype -M ctrl 1 -m ctrl
+sleep 0.3
+[ "$(launcher mode)" = Apps ] || fail "Ctrl+1 went to $(launcher mode)"
 wtype -M ctrl 2 -m ctrl
 sleep 0.3
 [ "$(launcher mode)" = Windows ] || fail "Ctrl+2 went to $(launcher mode)"
@@ -126,5 +132,23 @@ done
 until_shown 1
 sleep 0.3
 [ "$(launcher 'hits | join(",")')" = "web:niri layouts" ] || fail "? found $(launcher hits)"
+wtype -k Escape
+until_shown 0
+
+# A sum: worked out, first; Return copies what it comes to.
+"$binary" launcher open "2 + 2 * 3"
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits[0]')" = "calc:8" ] || fail "the sum came to $(launcher 'hits[0]')"
+shot sum
+wtype -k Return
+until_shown 0
+[ "$(wl-paste --no-newline)" = 8 ] || fail "copied $(wl-paste --no-newline)"
+# Its own tab, by its prefix: only the sum there.
+"$binary" launcher open "/calc sqrt(16) ^ 2"
+until_shown 1
+sleep 0.3
+[ "$(launcher mode)" = Calc ] && [ "$(launcher 'hits | join(",")')" = "calc:16" ] ||
+	fail "/calc went to $(launcher mode) with $(launcher hits)"
 wtype -k Escape
 until_shown 0

@@ -44,6 +44,8 @@ use crate::{
 pub enum Message {
     Config(Box<Result<Config, String>>),
     Niri(niri::Event),
+    /// What `qalc` made of what the launcher asked of it.
+    Qalc(String, Option<String>),
     Power(upower::Power),
     Net(nm::Net),
     Airplane(bool),
@@ -1338,6 +1340,7 @@ impl Bar {
         self.launcher.web = self.config.launcher.web.clone();
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
+        self.launcher_qalc(ui);
         if self.launcher_on != Some(output) {
             self.launcher_on = Some(output);
             ui.refresh_surfaces();
@@ -1367,8 +1370,25 @@ impl Bar {
                 crate::niri::act(json!({ "FocusWindow": { "id": id } }));
                 self.launcher_close(ui);
             }
+            launcher::Done::Copy(text) => {
+                ui.copy(text);
+                self.launcher_close(ui);
+            }
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
+        }
+        self.launcher_qalc(ui);
+    }
+
+    /// What the launcher wants of `qalc`, asked on a thread of its own: the
+    /// answer comes back as a message, the launcher never waiting on it.
+    fn launcher_qalc(&mut self, ui: &mut Ui<Self>) {
+        if let Some(asked) = self.launcher.take_qalc() {
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("qalc".into()).spawn(move || {
+                let answer = crate::calc::qalc(&asked);
+                let _ = sender.send(Message::Qalc(asked, answer));
+            });
         }
     }
 
@@ -1726,6 +1746,7 @@ impl Shell for Bar {
             Message::Media(_) => "media",
             Message::Notes(_) => "notifications",
             Message::Brightness(_) => "brightness",
+            Message::Qalc(..) => "launcher",
         };
         match message {
             Message::Config(loaded) => self.apply(ui, *loaded),
@@ -1815,6 +1836,12 @@ impl Shell for Bar {
                     let seen = battery::looks(&power) != battery::looks(&self.power);
                     self.power = power;
                     self.changed_if(ui, seen);
+                }
+            }
+            Message::Qalc(asked, answer) => {
+                self.launcher.qalc_answered(asked, answer);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
                 }
             }
             Message::Niri(event) => {

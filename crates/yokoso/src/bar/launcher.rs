@@ -42,15 +42,17 @@ const WINDOWS_UNDER: usize = 4;
 pub enum Mode {
     Apps,
     Windows,
+    Calc,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 2] = [Mode::Apps, Mode::Windows];
+    pub const ALL: [Mode; 3] = [Mode::Apps, Mode::Windows, Mode::Calc];
 
     pub fn name(self) -> &'static str {
         match self {
             Mode::Apps => "Apps",
             Mode::Windows => "Windows",
+            Mode::Calc => "Calc",
         }
     }
 
@@ -59,6 +61,7 @@ impl Mode {
         match self {
             Mode::Apps => "/apps",
             Mode::Windows => "/win",
+            Mode::Calc => "/calc",
         }
     }
 
@@ -66,6 +69,7 @@ impl Mode {
         match self {
             Mode::Apps => "apps",
             Mode::Windows => "screen",
+            Mode::Calc => "calc",
         }
     }
 }
@@ -89,6 +93,8 @@ enum Row {
     Web(String),
     /// A lone `/`: the modes.
     Mode(Mode),
+    /// A sum and what it comes to.
+    Calc(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +112,8 @@ pub enum Done {
     Close,
     /// To niri: a window to go to, then closed.
     Focus(u64),
+    /// To the clipboard, then closed.
+    Copy(String),
 }
 
 #[derive(Default)]
@@ -120,6 +128,9 @@ pub struct Launcher {
     rows: Vec<Row>,
     pub chosen: usize,
     windows: Vec<Window>,
+    /// What `qalc` made of what was typed, and what is to be asked of it.
+    qalc: Option<(String, String)>,
+    ask_qalc: Option<String>,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
@@ -237,10 +248,12 @@ impl Launcher {
             Mode::Apps if query.starts_with('>') => vec![Row::Command(query[1..].trim().to_owned())],
             Mode::Apps if query.starts_with('?') => vec![Row::Web(query[1..].trim().to_owned())],
             Mode::Apps => {
-                let mut rows: Vec<Row> = search::search(self.apps.now(), &query, &self.launches, &[], &[], now())
-                    .into_iter()
-                    .map(Row::App)
-                    .collect();
+                let mut rows: Vec<Row> = self.sum(&query).into_iter().collect();
+                rows.extend(
+                    search::search(self.apps.now(), &query, &self.launches, &[], &[], now())
+                        .into_iter()
+                        .map(Row::App),
+                );
                 if !query.is_empty() {
                     rows.extend(
                         self.windows_found(&query)
@@ -252,8 +265,42 @@ impl Launcher {
                 rows
             }
             Mode::Windows => self.windows_found(&query).into_iter().map(Row::Window).collect(),
+            Mode::Calc => self.sum(&query).into_iter().collect(),
         };
         self.chosen = 0;
+    }
+
+    /// The sum `query` is, worked out here, or by `qalc` as it answered;
+    /// asked of `qalc` where this can't read it and it may.
+    fn sum(&mut self, query: &str) -> Option<Row> {
+        if let Some(value) = crate::calc::eval(query) {
+            return Some(Row::Calc(query.to_owned(), crate::calc::show(value)));
+        }
+        if let Some((asked, answer)) = &self.qalc
+            && asked == query
+        {
+            return Some(Row::Calc(query.to_owned(), answer.clone()));
+        }
+        if crate::calc::qalc_may(query) {
+            self.ask_qalc = Some(query.to_owned());
+        }
+        None
+    }
+
+    /// What is to be asked of `qalc` now, if anything: once.
+    pub fn take_qalc(&mut self) -> Option<String> {
+        self.ask_qalc.take()
+    }
+
+    /// `qalc`'s answer to `asked`: shown, if that is still what is typed.
+    pub fn qalc_answered(&mut self, asked: String, answer: Option<String>) {
+        if let Some(answer) = answer
+            && self.query.trim() == asked
+        {
+            self.qalc = Some((asked, answer));
+            self.find();
+            self.stale = true;
+        }
     }
 
     /// The windows `query` fits, best first; all of them for nothing typed.
@@ -351,6 +398,7 @@ impl Launcher {
                 self.turn(mode);
                 Done::Redraw
             }
+            Row::Calc(_, result) => Done::Copy(result),
         }
     }
 
@@ -412,6 +460,12 @@ impl Launcher {
             }
             Row::Command(command) => (None, "tune", format!("Run {command}"), Some("A command".into())),
             Row::Web(words) => (None, "search", format!("Search the web for {words}"), None),
+            Row::Calc(sum, result) => (
+                None,
+                "calc",
+                format!("= {result}"),
+                Some(format!("{sum} · Return copies it")),
+            ),
             Row::Mode(mode) => (
                 None,
                 mode.icon(),
@@ -606,6 +660,7 @@ impl Launcher {
                 Row::Command(command) => format!("run:{command}"),
                 Row::Web(words) => format!("web:{words}"),
                 Row::Mode(mode) => format!("mode:{}", mode.name()),
+                Row::Calc(_, result) => format!("calc:{result}"),
             })
             .collect();
         let shape = self.panel.shape();

@@ -3,6 +3,7 @@
 mod apps;
 mod backlight;
 mod bar;
+mod calc;
 mod config;
 mod demo;
 mod icon_theme;
