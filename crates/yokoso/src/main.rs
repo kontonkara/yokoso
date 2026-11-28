@@ -16,6 +16,7 @@ mod launch;
 mod mpris;
 mod niri;
 mod nm;
+mod nm_wifi;
 mod notes;
 mod notify;
 mod panel;

@@ -2373,6 +2373,10 @@ impl crate::ipc::Answer for Bar {
             // The sound page asked for its state, or to do something.
             Some("control") if words.len() > 2 && words[1] == "sound" => control::sound::ask(self, &words[2..]),
             Some("ping") => Ok(json!("pong")),
+            // The Wi-Fi page by words: `control wifi list`, `connect`, and the rest.
+            Some("control") if words.get(1).map(String::as_str) == Some("wifi") => {
+                control::wifi::answer(self, &words[2..])
+            }
             Some("launcher") => {
                 self.launcher_ask(ui, &words[1..]);
                 Ok(json!(null))
