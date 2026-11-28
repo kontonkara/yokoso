@@ -1,7 +1,9 @@
 //! The launcher: in the middle of a screen, growing out of its search
-//! line; what is typed finds applications, best first; Return or a click
-//! starts the one chosen in a scope of its own and closes it. The arrows,
-//! pages, Return and Escape are its own; the rest goes to the search.
+//! line. Its tabs are its modes, each also reached by a prefix typed:
+//! applications (with matching windows under them), windows; `>` runs what
+//! follows, `?` searches the web for it, a lone `/` lists the modes. Return
+//! or a click uses the row chosen and closes it. The arrows, pages, Tab,
+//! Ctrl+digit, Return and Escape are its own; the rest goes to the search.
 
 use std::collections::HashMap;
 
@@ -20,22 +22,80 @@ use crate::{
     icon_theme::Lookup,
     launch,
     panel::Panel,
-    search::{self, Hit, Launches},
+    search::{self, Hit, Launches, fit},
 };
 
-/// Its width, a row's height, the rows in sight, and the search line.
+/// Its width, a row's height, the rows in sight, the search line, the tabs.
 const WIDTH: f32 = 600.0;
 const ROW: f32 = 48.0;
 const ROWS: usize = 8;
 const SEARCH: f32 = 56.0;
+const TABS: f32 = 36.0;
 const PAD: f32 = 8.0;
 /// Icons are drawn this many pixels across.
 const ICON: u32 = 32;
+/// Windows under the applications, at most.
+const WINDOWS_UNDER: usize = 4;
+
+/// What the launcher looks in: its tabs, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Apps,
+    Windows,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 2] = [Mode::Apps, Mode::Windows];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Apps => "Apps",
+            Mode::Windows => "Windows",
+        }
+    }
+
+    /// What typed first goes to it: `/win `.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Mode::Apps => "/apps",
+            Mode::Windows => "/win",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Mode::Apps => "apps",
+            Mode::Windows => "screen",
+        }
+    }
+}
+
+/// A window as niri has it, to find and go to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    pub id: u64,
+    pub title: String,
+    pub app_id: String,
+}
+
+/// One row found.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    App(Hit),
+    Window(usize),
+    /// `>` and what follows: run as a command.
+    Command(String),
+    /// `?` and what follows: looked up on the web.
+    Web(String),
+    /// A lone `/`: the modes.
+    Mode(Mode),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
     Typed(String),
     Pick(usize),
+    Tab(Mode),
 }
 
 /// What an input came to.
@@ -44,6 +104,8 @@ pub enum Done {
     Nothing,
     Redraw,
     Close,
+    /// To niri: a window to go to, then closed.
+    Focus(u64),
 }
 
 #[derive(Default)]
@@ -54,15 +116,19 @@ pub struct Launcher {
     icons: HashMap<String, Option<Picture>>,
     launches: Launches,
     pub query: String,
-    hits: Vec<Hit>,
+    pub mode: Option<Mode>,
+    rows: Vec<Row>,
     pub chosen: usize,
+    windows: Vec<Window>,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
     /// The screen's size it was last laid out for.
     view: (f32, f32),
-    /// What runs a terminal application, as the config has it.
+    /// What runs a terminal application, and the web search's address with
+    /// `%s` for the words, as the config has them.
     pub terminal: String,
+    pub web: String,
 }
 
 /// Seconds since the epoch.
@@ -72,11 +138,25 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
+/// Words as they go into an address: letters, digits and `-_.~` as they
+/// are, a space as `+`, the rest by its bytes.
+fn url_words(words: &str) -> String {
+    let mut out = String::new();
+    for byte in words.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 impl Launcher {
     /// Where it opens on a screen `width` by `height`: its search line,
     /// and all of it, a little above the middle.
     fn rects(width: f32, height: f32) -> (Rect, Rect) {
-        let tall = SEARCH + ROWS as f32 * ROW + 2.0 * PAD;
+        let tall = SEARCH + TABS + ROWS as f32 * ROW + 2.0 * PAD;
         let x = ((width - WIDTH) / 2.0).max(0.0);
         let y = ((height - tall) * 0.4).max(0.0);
         (
@@ -85,18 +165,32 @@ impl Launcher {
         )
     }
 
-    /// Opens with `text` typed, on a screen `size` across and down.
-    pub fn open(&mut self, size: (f32, f32), text: &str) {
+    /// Opens with `text` typed, on a screen `size` across and down, the
+    /// windows there are as `windows`.
+    pub fn open(&mut self, size: (f32, f32), text: &str, windows: Vec<Window>) {
         self.view = size;
+        self.windows = windows;
         self.launches = Launches::load();
-        self.query = text.to_owned();
-        self.find();
+        self.mode = None;
+        self.query = String::new();
+        self.typed(text.to_owned());
         self.focus_search = true;
         if !self.panel.open {
             let (button, to) = Self::rects(size.0, size.1);
             self.panel.toggle(button, to);
         }
         self.stale = true;
+    }
+
+    /// The windows as niri has them now: found again where it shows them.
+    pub fn set_windows(&mut self, windows: Vec<Window>) {
+        if windows != self.windows {
+            self.windows = windows;
+            if self.panel.open {
+                self.find();
+                self.stale = true;
+            }
+        }
     }
 
     /// Closes back into its search line.
@@ -107,38 +201,167 @@ impl Launcher {
         }
     }
 
-    /// The hits for what is typed now, the first chosen.
+    /// The tab of the mode it is in: applications where none is chosen.
+    fn tab(&self) -> Mode {
+        self.mode.unwrap_or(Mode::Apps)
+    }
+
+    /// What is typed now: a prefix of a mode with a space after it goes to
+    /// that mode, the rest kept as typed.
+    fn typed(&mut self, text: String) {
+        let mode = Mode::ALL.into_iter().find(|mode| {
+            text.strip_prefix(mode.prefix())
+                .is_some_and(|rest| rest.starts_with(' '))
+        });
+        if let Some(mode) = mode {
+            self.mode = Some(mode);
+            self.query = text[mode.prefix().len() + 1..].to_owned();
+            // The search shows what is left: it is described anew.
+            self.stale = true;
+        } else {
+            self.query = text;
+        }
+        self.find();
+    }
+
+    /// The rows for what is typed now, in the mode it is in, the first
+    /// chosen.
     fn find(&mut self) {
-        self.hits = search::search(self.apps.now(), &self.query, &self.launches, &[], &[], now());
+        let query = self.query.trim().to_owned();
+        self.rows = match self.tab() {
+            Mode::Apps if query == "/" || (query.starts_with('/') && !query.contains(' ')) => Mode::ALL
+                .into_iter()
+                .filter(|mode| mode.prefix().starts_with(&query))
+                .map(Row::Mode)
+                .collect(),
+            Mode::Apps if query.starts_with('>') => vec![Row::Command(query[1..].trim().to_owned())],
+            Mode::Apps if query.starts_with('?') => vec![Row::Web(query[1..].trim().to_owned())],
+            Mode::Apps => {
+                let mut rows: Vec<Row> = search::search(self.apps.now(), &query, &self.launches, &[], &[], now())
+                    .into_iter()
+                    .map(Row::App)
+                    .collect();
+                if !query.is_empty() {
+                    rows.extend(
+                        self.windows_found(&query)
+                            .into_iter()
+                            .take(WINDOWS_UNDER)
+                            .map(Row::Window),
+                    );
+                }
+                rows
+            }
+            Mode::Windows => self.windows_found(&query).into_iter().map(Row::Window).collect(),
+        };
         self.chosen = 0;
     }
 
-    /// The hit `at`: its app, its action if any.
-    fn hit(&self, at: usize) -> Option<(&App, Option<usize>)> {
-        let apps = self.apps_now();
-        match *self.hits.get(at)? {
+    /// The windows `query` fits, best first; all of them for nothing typed.
+    fn windows_found(&self, query: &str) -> Vec<usize> {
+        let query = query.to_lowercase();
+        let mut found: Vec<(usize, u8)> = self
+            .windows
+            .iter()
+            .enumerate()
+            .filter_map(|(at, window)| {
+                if query.is_empty() {
+                    return Some((at, 0));
+                }
+                let level = fit(&window.title.to_lowercase(), &query).max(fit(&window.app_id.to_lowercase(), &query));
+                (level > 0).then_some((at, level))
+            })
+            .collect();
+        found.sort_by_key(|found| std::cmp::Reverse(found.1));
+        found.into_iter().map(|(at, _)| at).collect()
+    }
+
+    /// The application of a hit, and its action if any.
+    fn app_of(&self, hit: Hit) -> Option<(&App, Option<usize>)> {
+        let apps = self.apps.last();
+        match hit {
             Hit::App(app) => Some((apps.get(app)?, None)),
             Hit::Action(app, action) => Some((apps.get(app)?, Some(action))),
         }
     }
 
-    /// The applications as last read: reading them anew is for a search.
-    fn apps_now(&self) -> &[App] {
-        self.apps.last()
+    /// The application a window is of, by its app id.
+    fn app_of_window(&self, window: &Window) -> Option<&App> {
+        let id = window.app_id.to_lowercase();
+        self.apps.last().iter().find(|app| {
+            app.id.to_lowercase() == id
+                || app
+                    .id
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|short| short.to_lowercase() == id)
+        })
     }
 
-    /// Starts the hit `at`, keeps that it was, after what was typed.
-    fn start(&mut self, at: usize) {
-        let Some((app, action)) = self.hit(at) else { return };
-        let terminal = launch::terminal(&self.terminal, self.apps_now());
-        match launch::start(app, action, &terminal, None) {
-            Ok(()) => {
-                let id = app.id.clone();
-                self.launches.launched(&id, &self.query, now());
-                self.launches.save();
-            }
-            Err(error) => tracing::warn!(%error, "not started"),
+    /// Runs `words` as the launcher starts applications: in a scope.
+    fn run(&self, id: &str, words: Vec<String>) {
+        let app = App {
+            id: id.to_owned(),
+            exec: words,
+            ..App::default()
+        };
+        if let Err(error) = launch::start(&app, None, &[], None) {
+            tracing::warn!(%error, "not started");
         }
+    }
+
+    /// Uses the row `at`: starts it, goes to it, or turns to its mode.
+    fn use_row(&mut self, at: usize) -> Done {
+        let Some(row) = self.rows.get(at).cloned() else {
+            return Done::Close;
+        };
+        match row {
+            Row::App(hit) => {
+                let Some((app, action)) = self.app_of(hit) else {
+                    return Done::Close;
+                };
+                let terminal = launch::terminal(&self.terminal, self.apps.last());
+                match launch::start(app, action, &terminal, None) {
+                    Ok(()) => {
+                        let id = app.id.clone();
+                        self.launches.launched(&id, &self.query, now());
+                        self.launches.save();
+                    }
+                    Err(error) => tracing::warn!(%error, "not started"),
+                }
+                Done::Close
+            }
+            Row::Window(window) => match self.windows.get(window) {
+                Some(window) => Done::Focus(window.id),
+                None => Done::Close,
+            },
+            Row::Command(command) => {
+                if !command.is_empty() {
+                    self.run("command", vec!["sh".into(), "-c".into(), command]);
+                }
+                Done::Close
+            }
+            Row::Web(words) => {
+                if !words.is_empty() {
+                    let address = self.web.replace("%s", &url_words(&words));
+                    self.run("web", vec!["xdg-open".into(), address]);
+                }
+                Done::Close
+            }
+            Row::Mode(mode) => {
+                self.turn(mode);
+                Done::Redraw
+            }
+        }
+    }
+
+    /// To the mode `mode`, what is typed kept.
+    fn turn(&mut self, mode: Mode) {
+        self.mode = Some(mode);
+        if self.query.starts_with('/') {
+            self.query.clear();
+        }
+        self.find();
+        self.stale = true;
     }
 
     /// An icon by name or path, read once.
@@ -158,34 +381,57 @@ impl Launcher {
         picture
     }
 
-    /// Its content: the search, and a row for each hit.
-    fn view(&mut self, theme: &Theme) -> El<Msg> {
-        let rows: Vec<(Option<Picture>, String, Option<String>)> = (0..self.hits.len())
-            .map(|at| {
-                let Some((app, action)) = self.hit(at) else {
-                    return (None, String::new(), None);
-                };
-                let (name, sub, icon) = match action.and_then(|number| app.actions.get(number)) {
-                    Some(action) => (action.name.clone(), Some(app.name.clone()), action.icon.clone()),
-                    None => (
-                        app.name.clone(),
-                        app.generic.clone().or_else(|| app.comment.clone()),
-                        app.icon.clone(),
-                    ),
-                };
-                (icon, name, sub)
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|(icon, name, sub)| (icon.and_then(|icon| self.icon(&icon)), name, sub))
-            .collect();
+    /// How the row `at` shows: its icon (a picture, else one of the
+    /// shell's), what it is, and a word under it.
+    fn shows(&mut self, at: usize) -> (Option<Picture>, &'static str, String, Option<String>) {
+        let Some(row) = self.rows.get(at).cloned() else {
+            return (None, "apps", String::new(), None);
+        };
+        let (icon, own, name, sub) = match row {
+            Row::App(hit) => match self.app_of(hit) {
+                Some((app, Some(number))) => {
+                    let action = &app.actions[number];
+                    (action.icon.clone(), "apps", action.name.clone(), Some(app.name.clone()))
+                }
+                Some((app, None)) => (
+                    app.icon.clone(),
+                    "apps",
+                    app.name.clone(),
+                    app.generic.clone().or_else(|| app.comment.clone()),
+                ),
+                None => (None, "apps", String::new(), None),
+            },
+            Row::Window(window) => {
+                let window = self.windows[window].clone();
+                let app = self.app_of_window(&window);
+                let icon = app
+                    .and_then(|app| app.icon.clone())
+                    .or_else(|| Some(window.app_id.clone()));
+                let sub = app.map_or_else(|| window.app_id.clone(), |app| app.name.clone());
+                (icon, "screen", window.title.clone(), Some(format!("{sub} · window")))
+            }
+            Row::Command(command) => (None, "tune", format!("Run {command}"), Some("A command".into())),
+            Row::Web(words) => (None, "search", format!("Search the web for {words}"), None),
+            Row::Mode(mode) => (
+                None,
+                mode.icon(),
+                mode.name().into(),
+                Some(format!("{} ", mode.prefix())),
+            ),
+        };
+        (icon.and_then(|icon| self.icon(&icon)), own, name, sub)
+    }
+
+    /// Its content: the search, the tabs, and a row for each found.
+    fn view(&mut self) -> El<Msg> {
+        let rows: Vec<_> = (0..self.rows.len()).map(|at| self.shows(at)).collect();
         let rows = std::rc::Rc::new(rows);
         let icon_size = ICON as f32;
         let row = move |at: usize| {
-            let (picture, name, sub) = &rows[at];
+            let (picture, own, name, sub) = &rows[at];
             let icon = match picture {
                 Some(picture) => El::picture(picture.clone()),
-                None => El::icon("apps").ink(Ink::OnSurfaceVariant),
+                None => El::icon(own).ink(Ink::OnSurfaceVariant),
             }
             .width(Size::Fixed(icon_size))
             .height(Size::Fixed(icon_size));
@@ -203,7 +449,7 @@ impl Launcher {
                 .padding(Edges::xy(12.0, 0.0))
                 .width(Size::Fill(1.0))
         };
-        let list = El::list(self.hits.len(), ROW, row)
+        let list = El::list(self.rows.len(), ROW, row)
             .choosing(Some(self.chosen), Msg::Pick, Msg::Pick)
             .empty("Nothing found")
             .width(Size::Fill(1.0))
@@ -211,31 +457,78 @@ impl Launcher {
             .key("hits");
         let search = El::field(self.query.clone(), "Search", Some(Msg::Typed))
             .width(Size::Fill(1.0))
-            .key("search");
-        let _ = theme;
-        El::column(PAD, vec![search, list])
+            .key(("search", self.mode.map(Mode::name)));
+        let tab = self.tab();
+        let tabs = El::row(
+            4.0,
+            Mode::ALL
+                .into_iter()
+                .map(|mode| {
+                    El::press(
+                        6.0,
+                        vec![
+                            El::icon(mode.icon()).ink(Ink::OnSurfaceVariant),
+                            El::text(mode.name(), Type::Label),
+                        ],
+                        Some(Msg::Tab(mode)),
+                    )
+                    .selected(mode == tab)
+                    .padding(Edges::xy(10.0, 6.0))
+                    .key(("tab", mode.name()))
+                })
+                .collect(),
+        )
+        .height(Size::Fixed(TABS - PAD));
+        El::column(PAD, vec![search, tabs, list])
             .padding(Edges::all(PAD))
             .width(Size::Fill(1.0))
             .height(Size::Fill(1.0))
     }
 
-    /// Input on its surface. The arrows and pages move the choice, Return
-    /// starts it, Escape and a press off it close it; the rest is typed.
+    /// Input on its surface. The arrows and pages move the choice, Tab and
+    /// Ctrl+digit the tab, Return uses the row chosen, Escape and a press
+    /// off it close it; the rest is typed.
     pub fn input(&mut self, input: &Input) -> Done {
         if let Input::Key(key) = input
             && key.state != KeyState::Released
         {
-            let last = self.hits.len().saturating_sub(1);
+            let last = self.rows.len().saturating_sub(1);
+            let tab = Mode::ALL.iter().position(|mode| *mode == self.tab()).unwrap_or(0);
+            let count = Mode::ALL.len();
+            let digit = match key.keysym {
+                Keysym::_1 => Some(0),
+                Keysym::_2 => Some(1),
+                Keysym::_3 => Some(2),
+                Keysym::_4 => Some(3),
+                Keysym::_5 => Some(4),
+                Keysym::_6 => Some(5),
+                Keysym::_7 => Some(6),
+                Keysym::_8 => Some(7),
+                Keysym::_9 => Some(8),
+                _ => None,
+            };
+            if key.mods.ctrl
+                && let Some(mode) = digit.and_then(|at| Mode::ALL.get(at))
+            {
+                self.turn(*mode);
+                return Done::Redraw;
+            }
             let to = match key.keysym {
                 Keysym::Down => Some((self.chosen + 1).min(last)),
                 Keysym::Up => Some(self.chosen.saturating_sub(1)),
                 Keysym::Page_Down => Some((self.chosen + ROWS).min(last)),
                 Keysym::Page_Up => Some(self.chosen.saturating_sub(ROWS)),
-                Keysym::Return | Keysym::KP_Enter => {
-                    let at = self.chosen;
-                    self.start(at);
-                    return Done::Close;
+                Keysym::Tab | Keysym::ISO_Left_Tab => {
+                    let back = key.keysym == Keysym::ISO_Left_Tab || key.mods.shift;
+                    let next = if back {
+                        (tab + count - 1) % count
+                    } else {
+                        (tab + 1) % count
+                    };
+                    self.turn(Mode::ALL[next]);
+                    return Done::Redraw;
                 }
+                Keysym::Return | Keysym::KP_Enter => return self.use_row(self.chosen),
                 Keysym::Escape => return Done::Close,
                 _ => None,
             };
@@ -255,14 +548,14 @@ impl Launcher {
         for message in response.messages {
             match message {
                 Msg::Typed(text) => {
-                    self.query = text;
-                    self.find();
+                    self.typed(text);
                     self.stale = true;
                     done = Done::Redraw;
                 }
-                Msg::Pick(at) => {
-                    self.start(at);
-                    return Done::Close;
+                Msg::Pick(at) => return self.use_row(at),
+                Msg::Tab(mode) => {
+                    self.turn(mode);
+                    done = Done::Redraw;
                 }
             }
         }
@@ -279,14 +572,17 @@ impl Launcher {
 
     pub fn layout(&mut self, view: &View, text: &mut Text, theme: &Theme) {
         self.view = (view.width, view.height);
+        let search = ("search", self.mode.map(Mode::name));
         if self.stale {
-            let content = self.view(theme);
+            let content = self.view();
             self.panel.set(content);
             self.stale = false;
+            // A mode turned to: its search is a new one, to type in.
+            self.focus_search |= self.panel.tree.rect_of(search).is_none();
         }
         self.panel.layout(view, text, theme);
-        if self.focus_search && self.panel.tree.rect_of("search").is_some() {
-            self.panel.tree.focus_key("search");
+        if self.focus_search && self.panel.tree.rect_of(search).is_some() {
+            self.panel.tree.focus_key(search);
             self.focus_search = false;
         }
     }
@@ -297,21 +593,40 @@ impl Launcher {
 
     /// What `msg dump` says of it.
     pub fn dump(&self) -> serde_json::Value {
-        let hits: Vec<String> = (0..self.hits.len())
-            .filter_map(|at| self.hit(at))
-            .map(|(app, action)| match action {
-                Some(number) => format!("{}/{}", app.id, app.actions[number].id),
-                None => app.id.clone(),
+        let rows: Vec<String> = self
+            .rows
+            .iter()
+            .map(|row| match row {
+                Row::App(hit) => match self.app_of(*hit) {
+                    Some((app, Some(number))) => format!("{}/{}", app.id, app.actions[number].id),
+                    Some((app, None)) => app.id.clone(),
+                    None => String::new(),
+                },
+                Row::Window(at) => format!("window:{}", self.windows[*at].id),
+                Row::Command(command) => format!("run:{command}"),
+                Row::Web(words) => format!("web:{words}"),
+                Row::Mode(mode) => format!("mode:{}", mode.name()),
             })
             .collect();
         let shape = self.panel.shape();
         serde_json::json!({
             "open": self.panel.open,
             "query": self.query,
+            "mode": self.tab().name(),
             "chosen": self.chosen,
-            "hits": hits,
+            "hits": rows,
             "shape": [shape.x, shape.y, shape.w, shape.h],
-            "search": self.panel.tree.rect_of("search").map(|r| [r.x, r.y, r.w, r.h]),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_go_into_an_address_as_it_takes_them() {
+        assert_eq!(url_words("rust & niri"), "rust+%26+niri");
+        assert_eq!(url_words("ёж"), "%D1%91%D0%B6");
     }
 }

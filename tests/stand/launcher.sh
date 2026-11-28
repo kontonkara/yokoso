@@ -70,3 +70,61 @@ sleep 0.6
 move 100 800
 click
 until_shown 0
+
+# Modes. A window of its own to find, and one more in front of it.
+display="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+for n in 1 2; do
+	mkdir -p "$out/run-$n"
+	XDG_RUNTIME_DIR="$out/run-$n" WAYLAND_DISPLAY="$display" env -u __EGL_VENDOR_LIBRARY_FILENAMES \
+		"$binary" probe --window >"$out/window-$n.log" 2>&1 &
+	own $!
+	for _ in $(seq 50); do
+		[ "$(niri msg -j windows | jq length)" -ge "$n" ] && break
+		sleep 0.1
+	done
+done
+sleep 0.5
+first=$(niri msg -j windows | jq '[.[] | select(.is_focused | not)][0].id')
+"$binary" launcher
+until_shown 1
+sleep 0.5
+# A lone slash: the modes.
+wtype "/"
+sleep 0.3
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+# A prefix and a space: to its mode, the rest left to type.
+wtype "win "
+sleep 0.4
+[ "$(launcher mode)" = Windows ] && [ "$(launcher query)" = "" ] || fail "/win went to $(launcher mode) with $(launcher query)"
+[ "$(launcher 'hits | length')" = 2 ] || fail "two windows, found $(launcher hits)"
+shot windows
+# Tab and Ctrl+1: the tabs.
+wtype -k Tab
+sleep 0.3
+[ "$(launcher mode)" = Apps ] || fail "Tab went to $(launcher mode)"
+wtype -M ctrl 2 -m ctrl
+sleep 0.3
+[ "$(launcher mode)" = Windows ] || fail "Ctrl+2 went to $(launcher mode)"
+# The window not in front, gone to: the focused one is last.
+[ "$(launcher 'hits[0]')" = "window:$first" ] || fail "the first window is $(launcher 'hits[0]'), not $first"
+wtype -k Return
+until_shown 0
+[ "$(niri msg -j focused-window | jq .id)" = "$first" ] || fail "Return did not go to window $first"
+# > runs what follows; ? looks it up on the web.
+"$binary" launcher open ">touch $out/ran"
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits | join(",")')" = "run:touch $out/ran" ] || fail "> found $(launcher hits)"
+wtype -k Return
+until_shown 0
+for _ in $(seq 20); do
+	[ -e "$out/ran" ] && break
+	sleep 0.1
+done
+[ -e "$out/ran" ] || fail "the command did not run"
+"$binary" launcher open "?niri layouts"
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits | join(",")')" = "web:niri layouts" ] || fail "? found $(launcher hits)"
+wtype -k Escape
+until_shown 0

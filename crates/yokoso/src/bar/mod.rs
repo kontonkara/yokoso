@@ -1335,7 +1335,9 @@ impl Bar {
             return;
         };
         self.launcher.terminal = self.config.launcher.terminal.clone();
-        self.launcher.open((size.0 as f32, size.1 as f32), &text);
+        self.launcher.web = self.config.launcher.web.clone();
+        let windows = self.launcher_windows();
+        self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
         if self.launcher_on != Some(output) {
             self.launcher_on = Some(output);
             ui.refresh_surfaces();
@@ -1343,9 +1345,28 @@ impl Bar {
         ui.dirty(Place::Launcher(output));
     }
 
+    /// The windows there are, for the launcher to find: the focused one
+    /// last, as the one to go to is seldom the one already there.
+    fn launcher_windows(&self) -> Vec<launcher::Window> {
+        let mut windows: Vec<&crate::niri::Window> = self.niri.windows.values().collect();
+        windows.sort_by_key(|window| (window.is_focused, window.id));
+        windows
+            .into_iter()
+            .map(|window| launcher::Window {
+                id: window.id,
+                title: window.title.clone().unwrap_or_default(),
+                app_id: window.app_id.clone().unwrap_or_default(),
+            })
+            .collect()
+    }
+
     fn launcher_input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
         match self.launcher.input(input) {
             launcher::Done::Close => self.launcher_close(ui),
+            launcher::Done::Focus(id) => {
+                crate::niri::act(json!({ "FocusWindow": { "id": id } }));
+                self.launcher_close(ui);
+            }
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
         }
@@ -1800,6 +1821,11 @@ impl Shell for Bar {
                 let before = self.niri.shown();
                 let layouts = self.niri.layouts.clone();
                 if self.niri.apply(event) {
+                    if let Some(output) = self.launcher_on {
+                        let windows = self.launcher_windows();
+                        self.launcher.set_windows(windows);
+                        ui.dirty(Place::Launcher(output));
+                    }
                     let seen = self.niri.shown() != before;
                     self.changed_if(ui, seen);
                     // Another layout of the same ones: the OSD names it.

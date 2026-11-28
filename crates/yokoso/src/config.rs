@@ -739,12 +739,23 @@ fn time_of_day<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Stri
 }
 
 /// The launcher.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Launcher {
     /// What runs a terminal application, as `kitty -e`; empty for
     /// `xdg-terminal-exec`, else the first terminal installed.
     pub terminal: String,
+    /// Where `?` searches the web: an address with `%s` for the words.
+    pub web: String,
+}
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self {
+            terminal: String::new(),
+            web: "https://duckduckgo.com/?q=%s".into(),
+        }
+    }
 }
 
 /// The OSD: what changed, a moment at the bottom of the main screen.
