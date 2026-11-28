@@ -23,6 +23,7 @@ pub struct Config {
     pub osd: Osd,
     pub launcher: Launcher,
     pub polkit: Polkit,
+    pub night: Night,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -830,4 +831,59 @@ impl Default for Greeter {
             session_dirs: Vec::new(),
         }
     }
+}
+
+/// How the night light goes.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum NightMode {
+    /// On while enabled.
+    #[default]
+    Manual,
+    /// On from one time of day until another.
+    Schedule,
+}
+
+/// Night light: the screens warmer, by hand or from one time until another.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Night {
+    /// On: by hand all the time, on a schedule within its times.
+    pub enabled: bool,
+    /// How warm, kelvin: 1000 the warmest, 6500 the screens as they are.
+    #[serde(deserialize_with = "kelvin")]
+    pub temperature: u32,
+    /// `manual`, or `schedule` for on at `from` and off at `until`.
+    pub mode: NightMode,
+    /// The schedule's times of day, as "20:00" and "07:00": over midnight
+    /// where the second comes first.
+    #[serde(deserialize_with = "time_of_day")]
+    pub from: String,
+    #[serde(deserialize_with = "time_of_day")]
+    pub until: String,
+    /// Seconds a change of warmth takes; 0 for at once.
+    pub fade: f32,
+}
+
+impl Default for Night {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            temperature: 4000,
+            mode: NightMode::Manual,
+            from: "20:00".into(),
+            until: "07:00".into(),
+            fade: 4.0,
+        }
+    }
+}
+
+fn kelvin<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let kelvin = u32::deserialize(deserializer)?;
+    if !(1000..=6500).contains(&kelvin) {
+        return Err(serde::de::Error::custom(format!(
+            "{kelvin} is not a temperature from 1000 to 6500 kelvin"
+        )));
+    }
+    Ok(kelvin)
 }
