@@ -130,7 +130,8 @@ wtype "zyxw-right"
 sleep 0.3
 wtype -k Return
 until_result zyxw-five done
-[ "$(tail -n 1 "$out/helper.sh.runs")" = "root zyxw-five" ] || fail "the helper last ran as: $(tail -n 1 "$out/helper.sh.runs")"
+# The next request's helper may have started by now: the line before.
+[ "$(grep zyxw-five "$out/helper.sh.runs" | tail -n 1)" = "root zyxw-five" ] || fail "the helper ran as: $(cat "$out/helper.sh.runs")"
 until_says cookie '"zyxw-six"'
 until_says open true
 until_says prompt '"Password:"'
