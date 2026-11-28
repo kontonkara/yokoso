@@ -5,6 +5,7 @@
 mod battery;
 mod calendar;
 pub mod clock;
+mod control;
 mod history;
 mod keyboard;
 mod launcher;
@@ -57,6 +58,9 @@ pub enum Message {
     Notes(notify::Said),
     /// The backlight, a share of its most.
     Brightness(f32),
+    /// What a page of the control center heard from its service.
+    #[allow(dead_code)]
+    Control(control::Heard),
 }
 
 /// What its parts send when used.
@@ -109,6 +113,8 @@ pub enum Msg {
     ToastClose(u32),
     ToastDraft(u32, String),
     ToastReply(u32),
+    /// The control center, and its pages.
+    Control(control::Msg),
 }
 
 /// Where a bar is: on a screen, or in a window of its own, to try it.
@@ -202,6 +208,9 @@ pub struct Bar {
     release_at: f64,
     /// The panel open now, or closing.
     popup: Option<popup::Popup>,
+    /// The control center: what its pages keep.
+    #[allow(dead_code)]
+    control: control::Control,
     /// The screen whose bar has a tooltip to show, and so a strip for it.
     tip: Option<OutputId>,
     /// Whether a timer looks after the strip, to take it away.
@@ -274,6 +283,7 @@ impl Bar {
             left: HashMap::new(),
             release_at: 0.0,
             popup: None,
+            control: control::Control::default(),
             tip: None,
             tip_watched: false,
             cause: "start",
@@ -307,6 +317,7 @@ impl Bar {
         bar.media_asks = Some(mpris::listen(move |playing| {
             sender.send(Message::Media(playing)).is_ok()
         }));
+        control::start(ui, bar);
         bar.arm_clock(ui);
     }
 
@@ -1289,6 +1300,7 @@ impl Bar {
                 self.close(ui);
                 self.changed(ui);
             }
+            Msg::Control(msg) => control::act(self, ui, msg),
             Msg::ToastOpen(id) => self.toast_action(ui, *id, "default"),
             Msg::ToastAction(id, key) => self.toast_action(ui, *id, key),
             Msg::ToastClose(id) => self.leave_toast(ui, *id),
@@ -1850,9 +1862,11 @@ impl Shell for Bar {
             Message::Brightness(_) => "brightness",
             Message::Qalc(..) => "launcher",
             Message::Files(_) => "launcher",
+            Message::Control(_) => "control",
         };
         match message {
             Message::Config(loaded) => self.apply(ui, *loaded),
+            Message::Control(heard) => control::heard(self, ui, heard),
             Message::Notes(said) => self.notified(ui, said),
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
