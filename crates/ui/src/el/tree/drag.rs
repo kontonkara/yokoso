@@ -166,10 +166,21 @@ impl<M: Clone> Tree<M> {
     }
 
     /// The drag let go of, as Escape does: put back, the zone it was over
-    /// told it went. Whether there was one.
+    /// told it went; or what can be dragged, held still. Whether there was
+    /// one.
     pub(super) fn drag_cancel(&mut self) -> bool {
         let Some(dragging) = self.dragging.take() else {
-            return false;
+            // Held, not moved yet: in the hand all the same, let go and
+            // nothing more, its release swallowed.
+            let held = self
+                .pressed
+                .filter(|id| self.press_el(*id).is_some_and(|press| press.drag.is_some()));
+            if held.is_some() {
+                self.pressed = None;
+                self.set_spring(held, |s| s.press.to(0.0));
+                self.swallow_release = true;
+            }
+            return held.is_some();
         };
         if let Some((zone, _)) = dragging.target {
             self.tell_over(zone, dragging.drag.item, None);
@@ -326,6 +337,37 @@ mod tests {
         ));
         tree.layout_with(Rect::new(0.0, 0.0, 400.0, 400.0), &mut |_: &El<Msg>, _| (0.0, 0.0));
         tree
+    }
+
+    #[test]
+    fn escape_on_a_part_held_still_lets_it_go_and_goes_no_further() {
+        let mut tree = tree();
+        tree.input(&Input::PointerMove { x: 20.0, y: 20.0 });
+        tree.input(&Input::Press {
+            button: 0x110,
+            x: 20.0,
+            y: 20.0,
+        });
+        let escape = Input::Key(Key {
+            keysym: Keysym::Escape,
+            code: 1,
+            text: None,
+            state: KeyState::Pressed,
+            mods: Mods::default(),
+        });
+        assert!(!tree.input(&escape).escaped, "Escape went on, as to close the window");
+        let release = tree.input(&Input::Release {
+            button: 0x110,
+            x: 20.0,
+            y: 20.0,
+        });
+        assert!(
+            release.messages.is_empty(),
+            "let go, it was still clicked: {:?}",
+            release.messages
+        );
+        // Held nothing now: Escape goes on.
+        assert!(tree.input(&escape).escaped);
     }
 
     #[test]
