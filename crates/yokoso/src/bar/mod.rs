@@ -2634,7 +2634,7 @@ impl crate::ipc::Answer for Bar {
                     nm::Net::Unknown => json!(null),
                 },
                 "battery": match self.power {
-                    upower::Power::Battery(battery) => json!({ "percentage": battery.percentage, "charge": format!("{:?}", battery.charge) }),
+                    upower::Power::Battery(battery) => json!({ "percentage": battery.percentage, "charge": format!("{:?}", battery.charge), "about": battery::about(&battery) }),
                     other => json!(format!("{other:?}")),
                 },
                 "layout": self.niri.layouts.names.get(self.niri.layouts.current_idx),
