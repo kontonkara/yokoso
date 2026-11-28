@@ -45,8 +45,9 @@ pub struct State {
     pub code: String,
     /// The page is on screen: devices nearby are looked for.
     pub shown: bool,
-    /// Looking for devices asked for, until BlueZ says it looks.
-    pub discover: Option<bool>,
+    /// This page asked BlueZ to look for devices: what it stops, when it
+    /// stops showing, is only its own looking, never another's.
+    pub looking: bool,
 }
 
 /// What its controls send.
@@ -105,17 +106,15 @@ fn ask(state: &State, ask: Ask) {
 }
 
 /// Looks for devices while the page shows and the adapter is on, and no
-/// more once either stops.
+/// more once it stops showing. Powered off, BlueZ stops looking by itself.
 fn discovery(state: &mut State) {
-    let Blue::Up(radio) = &state.blue else {
-        state.discover = None;
+    if !matches!(&state.blue, Blue::Up(radio) if radio.powered) {
+        state.looking = false;
         return;
-    };
-    let wanted = state.shown && radio.powered;
-    let doing = state.discover.unwrap_or(radio.discovering);
-    if wanted != doing {
-        state.discover = Some(wanted);
-        ask(state, Ask::Discover(wanted));
+    }
+    if state.shown != state.looking {
+        state.looking = state.shown;
+        ask(state, Ask::Discover(state.shown));
     }
 }
 
@@ -140,9 +139,6 @@ fn take(state: &mut State, said: Said) {
                 if state.power == Some(radio.powered) {
                     state.power = None;
                 }
-                if state.discover == Some(radio.discovering) {
-                    state.discover = None;
-                }
             } else {
                 state.power = None;
                 state.busy.clear();
@@ -158,7 +154,6 @@ fn take(state: &mut State, said: Said) {
             state.busy.retain(|(path, doing)| !(*path == device && *doing == what));
             match what {
                 "power" => state.power = None,
-                "discover" => state.discover = None,
                 "pair" | "cancel" => state.prompt = None,
                 _ => {}
             }
@@ -181,6 +176,11 @@ pub fn update(bar: &mut Bar, _ui: &mut Ui<Bar>, msg: &Msg) {
 }
 
 fn act(state: &mut State, msg: &Msg) {
+    // With no adapter there is nothing to ask: it would wait for one, and
+    // be done whenever one came.
+    if !matches!(state.blue, Blue::Up(_)) && !matches!(msg, Msg::Code(_) | Msg::Answer(_)) {
+        return;
+    }
     let (path, what, asked) = match msg {
         Msg::Power(on) => {
             state.power = Some(*on);
@@ -522,7 +522,7 @@ pub fn asked(state: &State, words: &[String]) -> Result<Option<Msg>, String> {
             .map(|device| device.path.clone())
             .ok_or_else(|| format!("no device {address}"))
     };
-    Ok(Some(match words[..] {
+    let msg = match words[..] {
         [] | ["list"] => return Ok(None),
         ["power", "on"] => Msg::Power(true),
         ["power", "off"] => Msg::Power(false),
@@ -538,7 +538,13 @@ pub fn asked(state: &State, words: &[String]) -> Result<Option<Msg>, String> {
                         connect|disconnect|pair|forget <address> | pin <code> | confirm yes|no]"
                 .into());
         }
-    }))
+    };
+    match state.blue {
+        _ if matches!(msg, Msg::Code(_) | Msg::Answer(_)) => Ok(Some(msg)),
+        Blue::Up(_) => Ok(Some(msg)),
+        Blue::Absent => Err("Bluetooth isn't running".into()),
+        Blue::NoAdapter => Err("No Bluetooth adapter".into()),
+    }
 }
 
 /// What `yokoso msg control bluetooth` answers: all the page says, after
@@ -697,6 +703,23 @@ mod tests {
         off.shown = true;
         discovery(&mut off);
         assert!(heard.try_recv().is_err());
+        // Looking that another started is not this page's to stop.
+        let (mut theirs, heard) = up(true, true, Vec::new());
+        let blue = theirs.blue.clone();
+        take(&mut theirs, Said::State(blue));
+        assert!(heard.try_recv().is_err());
+    }
+
+    #[test]
+    fn with_no_bluez_nothing_is_asked_to_be_done_later() {
+        let (mut state, heard) = up(true, false, vec![gadget("01", "Buds", true, false)]);
+        take(&mut state, Said::State(Blue::Absent));
+        assert!(asked(&state, &words(&["power", "on"])).is_err());
+        act(&mut state, &Msg::Power(true));
+        act(&mut state, &Msg::Connect("/org/bluez/hci0/dev_01".into()));
+        assert!(heard.try_recv().is_err());
+        assert_eq!(state.power, None);
+        assert!(state.busy.is_empty());
     }
 
     #[test]
