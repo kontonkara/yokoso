@@ -33,7 +33,10 @@ script=$(readlink -f "$3")
 real_run=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 work=$(mktemp -d "$real_run/yokoso-stand.XXXXXX")
 export XDG_RUNTIME_DIR=$work/run XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=$work/state XDG_CACHE_HOME=$work/cache
-mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/yokoso"
+# The data home too: what a script writes there, as desktop entries, stays
+# the stand's.
+export XDG_DATA_HOME=$work/data
+mkdir -m 700 -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/yokoso" "$XDG_DATA_HOME"
 # The integrated GPU only, through Mesa: the discrete one stays asleep.
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=gles2 WLR_HEADLESS_OUTPUTS=1
 export WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
