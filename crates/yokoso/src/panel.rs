@@ -129,16 +129,21 @@ impl<M: Clone> Panel<M> {
 
     /// How far the shape has grown, 0 at its button to 1 open.
     fn progress(&self) -> f32 {
-        let along = |now: f32, from: f32, to: f32| {
-            if (to - from).abs() > 1.0 {
-                (now - from) / (to - from)
-            } else {
-                1.0
-            }
-        };
-        let w = along(self.w.value, self.from.w, self.to.w);
-        let h = along(self.h.value, self.from.h, self.to.h);
-        ((w + h) / 2.0).clamp(0.0, 1.0)
+        // Only what changes says how far: a panel as wide as its button
+        // grows down alone.
+        let along = [
+            (self.w.value, self.from.w, self.to.w),
+            (self.h.value, self.from.h, self.to.h),
+        ]
+        .into_iter()
+        .filter(|(_, from, to)| (to - from).abs() > 1.0)
+        .map(|(now, from, to)| (now - from) / (to - from));
+        let (sum, count) = along.fold((0.0, 0), |(sum, count), part| (sum + part, count + 1));
+        if count == 0 {
+            1.0
+        } else {
+            (sum / count as f32).clamp(0.0, 1.0)
+        }
     }
 
     /// Held still `at` of the way from its button to open, its content all
@@ -281,6 +286,24 @@ mod tests {
     fn icon_size(panel: &Panel<()>) -> f32 {
         let tile = panel.tree.nodes()[1].id;
         panel.tree.state(tile).unwrap().pop.value
+    }
+
+    #[test]
+    fn one_as_wide_as_its_button_closes_all_the_way_and_is_gone() {
+        let mut panel = Panel::<()>::default();
+        let theme = Theme::default();
+        let (line, whole) = (Rect::new(0.0, 0.0, 600.0, 56.0), Rect::new(0.0, 0.0, 600.0, 440.0));
+        panel.toggle(line, whole);
+        lay(&mut panel);
+        for _ in 0..240 {
+            panel.update(1.0 / 60.0, 0.0, &theme);
+        }
+        assert!(panel.visible());
+        panel.toggle(line, whole);
+        for _ in 0..240 {
+            panel.update(1.0 / 60.0, 0.0, &theme);
+        }
+        assert!(!panel.visible(), "it stayed as its button: {:?}", panel.shape());
     }
 
     #[test]
