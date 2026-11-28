@@ -61,6 +61,8 @@ pub struct Probe {
     locking: bool,
     /// Each place's line saying the session is locked, laid out.
     locked: std::collections::HashMap<Place, Paragraph>,
+    /// What it heard of the clipboard, where it was asked to watch it.
+    clipboard: crate::probe_clipboard::Heard,
 }
 
 /// How long one way along the track takes, seconds.
@@ -81,6 +83,12 @@ impl Shell for Probe {
         match message {
             Message::Config(loaded) => self.apply(ui, loaded),
         }
+    }
+
+    fn clipboard(&mut self, ui: &mut Ui<Self>, event: yokoso_ui::data_control::Event) {
+        self.heard = self.clipboard.event(event);
+        self.field.clear();
+        ui.dirty_all();
     }
 
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
@@ -383,6 +391,11 @@ impl Probe {
         self
     }
 
+    /// Watches the clipboard from now on: `probe --clipboard`.
+    pub fn watch_clipboard(&mut self, ui: &mut Ui<Self>) {
+        self.clipboard.watch(ui);
+    }
+
     fn overlay_on(&self) -> bool {
         self.overlay.unwrap_or(self.config.debug.overlay)
     }
@@ -521,6 +534,7 @@ impl crate::ipc::Answer for Probe {
                     LockState::Asked => "asked",
                     LockState::Locked => "locked",
                 },
+                "clipboard": self.clipboard.dump(),
                 "outputs": ui.outputs().iter().map(|o| json!({
                     "name": o.name, "description": o.description, "size": o.size,
                 })).collect::<Vec<_>>(),

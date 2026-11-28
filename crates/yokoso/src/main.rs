@@ -25,6 +25,7 @@ mod panel;
 mod polkit;
 mod ppd;
 mod probe;
+mod probe_clipboard;
 mod pw;
 mod rfkill;
 mod search;
@@ -36,6 +37,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso probe [--window|--lock]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks)
+       yokoso probe [--clipboard]      (the same card, and the clipboard watched and logged)
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page|key]      (the settings window: bar, notifications, osd, look, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
@@ -63,6 +65,7 @@ fn main() -> ExitCode {
         Some("probe") => probe(
             args.iter().any(|arg| arg == "--window"),
             args.iter().any(|arg| arg == "--lock"),
+            args.iter().any(|arg| arg == "--clipboard"),
         ),
         Some("demo") => demo(args.iter().any(|arg| arg == "--layer")),
         Some("msg") if args.get(1).is_some_and(|arg| arg == "--settings") && args.len() > 2 => {
@@ -330,7 +333,8 @@ fn shell(window: bool) -> Result<(), String> {
 
 /// The probe of stage 0: a card on every output, or in a window; with
 /// `lock`, on the session locked, to test the lock.
-fn probe(window: bool, lock: bool) -> Result<(), String> {
+/// With `clipboard`, it watches the clipboard too.
+fn probe(window: bool, lock: bool, clipboard: bool) -> Result<(), String> {
     let dir = config::dir();
     let config = config::load(&dir).unwrap_or_else(|error| {
         tracing::warn!(%error, "config not read: the defaults are in force");
@@ -346,6 +350,9 @@ fn probe(window: bool, lock: bool) -> Result<(), String> {
         socket = Some(ipc::listen(&app.ui, "yokoso")?);
         if lock {
             app.ui.lock()?;
+        }
+        if clipboard {
+            app.shell.watch_clipboard(&mut app.ui);
         }
         let sender = app.ui.sender();
         config::watch(dir, move |loaded| {
