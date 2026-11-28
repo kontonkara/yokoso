@@ -76,3 +76,43 @@ until_lists '.data[0]["/org/bluez/hci0"]["org.bluez.Adapter1"].Powered.data' tru
 # What was asked, written down in order.
 bz Calls | grep -q 'Adapter1.SetDiscoveryFilter Transport=' || fail "the filter was not written down: $(bz Calls)"
 bz Calls | grep -q 'Adapter1.Set Powered false' || fail "power off was not written down: $(bz Calls)"
+# A PIN asked of the agent pairs only when it is the one told.
+third=/org/bluez/hci0/dev_AA_00_00_00_00_03
+bz AddDevice 'sa{sv}' AA:00:00:00:00:03 1 Name s zyxw-keyboard >/dev/null
+agent yes 1234
+bz Pairing ss pin 0000
+if busctl --user call org.bluez "$third" org.bluez.Device1 Pair 2>"$out/error.txt"; then
+	fail "paired with the wrong PIN"
+fi
+grep -q 'Authentication Failed' "$out/error.txt" || fail "the wrong PIN says $(cat "$out/error.txt")"
+bz Pairing ss pin 1234
+busctl --user call org.bluez "$third" org.bluez.Device1 Pair || fail "Pair failed with the right PIN"
+grep -q '^RequestPinCode dev_AA_00_00_00_00_03 1234 -> yes$' "$out/agent.log" || fail "no PIN asked: $(cat "$out/agent.log")"
+[ "$(prop "$third" org.bluez.Device1 Paired)" = true ] || fail "not paired with the right PIN"
+# A pairing under way stops at CancelPairing, and the agent hears it.
+busctl --user call org.bluez /org/bluez/hci0 org.bluez.Adapter1 RemoveDevice o "$third"
+bz AddDevice 'sa{sv}' AA:00:00:00:00:03 1 Name s zyxw-keyboard >/dev/null
+if busctl --user call org.bluez "$third" org.bluez.Device1 CancelPairing 2>/dev/null; then
+	fail "a pairing cancelled where there was none"
+fi
+busctl --user call org.bluez "$third" org.bluez.Device1 Pair 2>"$out/error.txt" &
+pairing=$!
+own "$pairing"
+# Asked again until the pairing is there to stop: it takes 0.2 s.
+cancelled=
+for _ in $(seq 10); do
+	if busctl --user call org.bluez "$third" org.bluez.Device1 CancelPairing 2>/dev/null; then
+		cancelled=1
+		break
+	fi
+	sleep 0.02
+done
+[ -n "$cancelled" ] || fail "CancelPairing failed"
+if wait "$pairing"; then
+	fail "a cancelled pairing paired"
+fi
+grep -q 'Authentication Canceled' "$out/error.txt" || fail "the cancelled Pair says $(cat "$out/error.txt")"
+grep -q '^Cancel$' "$out/agent.log" || fail "the agent did not hear the cancel"
+# A device asking for a service: the agent's answer.
+[ "$(bz Authorize ss AA:00:00:00:00:01 0000110b-0000-1000-8000-00805f9b34fb)" = 's "yes"' ] || fail "Authorize answers $(bz Authorize ss AA:00:00:00:00:01 0000110b-0000-1000-8000-00805f9b34fb)"
+grep -q '^AuthorizeService dev_AA_00_00_00_00_01 0000110b' "$out/agent.log" || fail "the agent was not asked to authorize"
