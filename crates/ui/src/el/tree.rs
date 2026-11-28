@@ -438,10 +438,14 @@ impl<M: Clone> Tree<M> {
         self.shown_rects().get(at).copied()
     }
 
-    /// The keys to the element keyed `key`: a field edited from now on.
+    /// The keys to the element keyed `key`: a field edited from now on,
+    /// typed on from the end of what it holds.
     pub fn focus_key(&mut self, key: impl std::hash::Hash) {
         if let Some(id) = self.node_of(key).map(|node| node.id) {
             self.move_focus(Some(id));
+            if let Some(end) = self.field(id).map(|(field, _)| field.text.len()) {
+                self.set_spring(Some(id), |state| state.edit = crate::el::edit::Edit::at(end));
+            }
         }
     }
 

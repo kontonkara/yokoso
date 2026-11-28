@@ -61,6 +61,10 @@ until_shown 0
 until_shown 1
 sleep 0.5
 [ "$(launcher query)" = "zyxw al" ] || fail "opened with text, the search has $(launcher query)"
+# Typed on from the end of it.
+wtype "pha"
+sleep 0.3
+[ "$(launcher query)" = "zyxw alpha" ] || fail "typed on, the search has $(launcher query)"
 wtype -k Escape
 until_shown 0
 # And a press off it.
