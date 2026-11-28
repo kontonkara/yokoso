@@ -6,7 +6,11 @@
 
 use smithay_client_toolkit::{
     dispatch2::Dispatch2,
-    reexports::client::{Connection, QueueHandle, globals::GlobalList, protocol::wl_callback},
+    reexports::client::{
+        Connection, QueueHandle,
+        globals::GlobalList,
+        protocol::{wl_callback, wl_output, wl_surface},
+    },
     session_lock::{
         SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface, SessionLockSurfaceConfigure,
     },
@@ -134,6 +138,28 @@ impl Lock {
     }
 }
 
+impl Lock {
+    /// The lock's surface on `output`, of `wl`: one an output and no more,
+    /// which the protocol holds us to, and only while there is a lock.
+    /// `wl` is given up where there is to be none.
+    pub(crate) fn surface<S: Shell>(
+        &self,
+        wl: wl_surface::WlSurface,
+        output: Option<&wl_output::WlOutput>,
+        taken: bool,
+        qh: &QueueHandle<App<S>>,
+    ) -> Result<SessionLockSurface, String> {
+        let why = match (&self.held, output) {
+            (Some(lock), Some(output)) if !taken => return Ok(lock.create_lock_surface(wl, output, qh)),
+            (None, _) => "the session is not being locked",
+            (_, None) => "no such output",
+            _ => "the output has its lock surface already",
+        };
+        wl.destroy();
+        Err(why.into())
+    }
+}
+
 impl Drop for Lock {
     fn drop(&mut self) {
         // The process goes with a lock asked for or held: not a word of it
@@ -146,8 +172,10 @@ impl Drop for Lock {
 
 impl<S: Shell> Ui<S> {
     /// Asks the compositor to lock the session. `Shell::lock_event` hears
-    /// what comes of it: `Locked`, or `Denied`. An error where the
-    /// compositor has no such protocol.
+    /// what comes of it: `Locked`, or `Denied`. From here until the lock is
+    /// gone the shell lists a `Spec::Lock` for every output, asked for them
+    /// again as outputs come and go. An error where the compositor has no
+    /// such protocol.
     pub fn lock(&mut self) -> Result<(), String> {
         self.lock_step(On::Lock).map(drop)
     }
@@ -177,14 +205,21 @@ impl<S: Shell> Ui<S> {
                     .lock(&self.qh)
                     .map_err(|_| "the compositor has no session lock (ext-session-lock-v1)")?;
                 self.lock.held = Some(lock);
+                // Its surfaces at once, not when it holds: the compositor
+                // waits a little for them, to lock with no blank frame.
+                self.refresh_surfaces();
             }
             Some(Request::Unlock) => {
                 if let Some(lock) = self.lock.held.take() {
                     lock.unlock();
                 }
+                self.drop_lock_surfaces();
             }
-            // Dropped: the last of it gone, it destroys itself.
-            Some(Request::Destroy) => self.lock.held = None,
+            Some(Request::Destroy) => {
+                // Dropped: the last of it gone, it destroys itself.
+                self.lock.held = None;
+                self.drop_lock_surfaces();
+            }
             None => {}
         }
         if phase.state() != self.lock.phase.state() {
@@ -241,10 +276,11 @@ impl<S: Shell> SessionLockHandler for App<S> {
         &mut self,
         _: &Connection,
         _: &QueueHandle<Self>,
-        _: SessionLockSurface,
-        _: SessionLockSurfaceConfigure,
+        surface: SessionLockSurface,
+        configure: SessionLockSurfaceConfigure,
         _: u32,
     ) {
+        self.ui.lock_sized(surface.wl_surface(), configure.new_size);
     }
 }
 

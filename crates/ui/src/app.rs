@@ -24,6 +24,7 @@ use smithay_client_toolkit::{
         keyboard::{KeyEvent, KeyboardHandler, Modifiers, RawModifiers},
         pointer::{PointerEvent, PointerEventKind, PointerHandler},
     },
+    session_lock::SessionLockSurface,
     shell::{
         WaylandSurface,
         wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
@@ -74,6 +75,11 @@ pub enum Spec {
     Layer(LayerSpec),
     /// A plain window, for trying a part without touching the session.
     Window(WindowSpec),
+    /// The lock's surface on an output: all of it, as large as the
+    /// compositor says, and the only thing it shows while the session is
+    /// locked. Made only from `Ui::lock` until the lock is gone; an output
+    /// left without one is blank.
+    Lock(OutputId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -361,6 +367,7 @@ struct Surface<K> {
 enum Role {
     Layer(LayerSurface),
     Window(Window),
+    Lock(SessionLockSurface),
 }
 
 impl<K> Surface<K> {
@@ -368,6 +375,7 @@ impl<K> Surface<K> {
         match &self.role {
             Role::Layer(layer) => layer.wl_surface(),
             Role::Window(window) => window.wl_surface(),
+            Role::Lock(lock) => lock.wl_surface(),
         }
     }
 
@@ -635,6 +643,13 @@ impl<S: Shell> Ui<S> {
                 window.commit();
                 (Role::Window(window), window_spec.size)
             }
+            Spec::Lock(output) => {
+                let taken = self.surfaces.iter().any(|s| s.spec == *spec);
+                let output = self.outputs.iter().find(|(known, _)| known.id == *output);
+                let lock = self.lock.surface(wl, output.map(|(_, wl)| wl), taken, &self.qh)?;
+                // No size until the compositor gives it one.
+                (Role::Lock(lock), (0, 0))
+            }
         };
         Ok(Surface {
             key,
@@ -666,6 +681,33 @@ impl<S: Shell> Ui<S> {
             self.gpu.drop_target(target);
         }
         tracing::debug!(key = ?surface.key, "surface dropped");
+    }
+
+    /// The compositor sized the lock surface on `wl`: its output, all of it.
+    pub(crate) fn lock_sized(&mut self, wl: &wl_surface::WlSurface, size: (u32, u32)) {
+        if let Some(surface) = self.surfaces.iter_mut().find(|s| s.wl() == wl)
+            && size.0 > 0
+            && size.1 > 0
+        {
+            surface.size = size;
+            surface.configured = true;
+            surface.dirty = true;
+        }
+    }
+
+    /// The lock is gone, and its surfaces with it.
+    pub(crate) fn drop_lock_surfaces(&mut self) {
+        let (locks, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.surfaces)
+            .into_iter()
+            .partition(|s| matches!(s.role, Role::Lock(_)));
+        self.surfaces = rest;
+        for gone in locks {
+            // No leave comes for a surface that is no more.
+            if self.focus == Some(gone.key) {
+                self.focus = None;
+            }
+            self.drop_surface(gone);
+        }
     }
 
     /// Draws every surface that needs it and may: dirty or moving, and not
