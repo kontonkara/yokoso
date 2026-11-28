@@ -1374,6 +1374,11 @@ impl Bar {
                 ui.copy(text);
                 self.launcher_close(ui);
             }
+            launcher::Done::Type(text) => {
+                ui.copy(text.clone());
+                self.launcher_close(ui);
+                type_later(text);
+            }
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
         }
@@ -1395,6 +1400,7 @@ impl Bar {
     /// The launcher closing: its surface goes once it has shrunk away.
     fn launcher_close(&mut self, ui: &mut Ui<Self>) {
         self.launcher.close();
+        ui.refresh_surfaces();
         let Some(output) = self.launcher_on else { return };
         ui.dirty(Place::Launcher(output));
         let _ = ui
@@ -1659,6 +1665,23 @@ impl Bar {
         .padding(Edges::all(4.0))
         .fill()
     }
+}
+
+/// `text` typed where the keys go once the launcher has given them back,
+/// by `wtype` where it is installed; it is on the clipboard either way.
+fn type_later(text: String) {
+    let wtype = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("wtype").is_file()));
+    if !wtype {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("type".into()).spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        let _ = std::process::Command::new("wtype")
+            .arg(&text)
+            .stdin(std::process::Stdio::null())
+            .status();
+    });
 }
 
 /// Starts `program` on its own: the bar never waits on it, and it is
@@ -1942,7 +1965,12 @@ impl Shell for Bar {
                 size: (0, 0),
                 margin: (0, 0, 0, 0),
                 exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::Exclusive,
+                keyboard: if self.launcher.panel.open {
+                    KeyboardInteractivity::Exclusive
+                } else {
+                    // Closing, it gives the keys back at once.
+                    KeyboardInteractivity::None
+                },
                 namespace: "yokoso-launcher".into(),
                 through: false,
             };

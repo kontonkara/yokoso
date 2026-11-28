@@ -43,16 +43,18 @@ pub enum Mode {
     Apps,
     Windows,
     Calc,
+    Emoji,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Apps, Mode::Windows, Mode::Calc];
+    pub const ALL: [Mode; 4] = [Mode::Apps, Mode::Windows, Mode::Calc, Mode::Emoji];
 
     pub fn name(self) -> &'static str {
         match self {
             Mode::Apps => "Apps",
             Mode::Windows => "Windows",
             Mode::Calc => "Calc",
+            Mode::Emoji => "Emoji",
         }
     }
 
@@ -62,6 +64,7 @@ impl Mode {
             Mode::Apps => "/apps",
             Mode::Windows => "/win",
             Mode::Calc => "/calc",
+            Mode::Emoji => "/emoji",
         }
     }
 
@@ -70,6 +73,7 @@ impl Mode {
             Mode::Apps => "apps",
             Mode::Windows => "screen",
             Mode::Calc => "calc",
+            Mode::Emoji => "emoji",
         }
     }
 }
@@ -95,6 +99,15 @@ enum Row {
     Mode(Mode),
     /// A sum and what it comes to.
     Calc(String, String),
+    Emoji(&'static emojis::Emoji),
+}
+
+/// What a row shows at its start.
+#[derive(Clone)]
+enum Face {
+    Picture(Picture),
+    Own(&'static str),
+    Glyph(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +127,8 @@ pub enum Done {
     Focus(u64),
     /// To the clipboard, then closed.
     Copy(String),
+    /// To the clipboard and typed where the keys go next, then closed.
+    Type(String),
 }
 
 #[derive(Default)]
@@ -266,6 +281,7 @@ impl Launcher {
             }
             Mode::Windows => self.windows_found(&query).into_iter().map(Row::Window).collect(),
             Mode::Calc => self.sum(&query).into_iter().collect(),
+            Mode::Emoji => self.emoji_found(&query).into_iter().map(Row::Emoji).collect(),
         };
         self.chosen = 0;
     }
@@ -301,6 +317,29 @@ impl Launcher {
             self.find();
             self.stale = true;
         }
+    }
+
+    /// The emoji `query` fits by name or shortcode, best first; with
+    /// nothing typed, the ones picked lately first, then all.
+    fn emoji_found(&self, query: &str) -> Vec<&'static emojis::Emoji> {
+        let query = query.to_lowercase();
+        if query.is_empty() {
+            let recent = self.launches.emoji.iter().filter_map(|known| emojis::get(known));
+            let rest = emojis::iter().filter(|emoji| !self.launches.emoji.iter().any(|known| known == emoji.as_str()));
+            return recent.chain(rest).collect();
+        }
+        let mut found: Vec<(&'static emojis::Emoji, u8)> = emojis::iter()
+            .filter_map(|emoji| {
+                let level = std::iter::once(emoji.name())
+                    .chain(emoji.shortcodes())
+                    .map(|field| fit(&field.to_lowercase(), &query))
+                    .max()
+                    .unwrap_or(0);
+                (level >= 2).then_some((emoji, level))
+            })
+            .collect();
+        found.sort_by_key(|found| std::cmp::Reverse(found.1));
+        found.into_iter().map(|(emoji, _)| emoji).collect()
     }
 
     /// The windows `query` fits, best first; all of them for nothing typed.
@@ -399,6 +438,11 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::Emoji(emoji) => {
+                self.launches.picked(emoji.as_str());
+                self.launches.save();
+                Done::Type(emoji.as_str().to_owned())
+            }
         }
     }
 
@@ -429,13 +473,18 @@ impl Launcher {
         picture
     }
 
-    /// How the row `at` shows: its icon (a picture, else one of the
-    /// shell's), what it is, and a word under it.
-    fn shows(&mut self, at: usize) -> (Option<Picture>, &'static str, String, Option<String>) {
+    /// How the row `at` shows: its face, what it is, and a word under it.
+    fn shows(&mut self, at: usize) -> (Face, String, Option<String>) {
         let Some(row) = self.rows.get(at).cloned() else {
-            return (None, "apps", String::new(), None);
+            return (Face::Own("apps"), String::new(), None);
         };
+        if let Row::Emoji(emoji) = row {
+            let codes: Vec<&str> = emoji.shortcodes().collect();
+            let sub = (!codes.is_empty()).then(|| format!(":{}:", codes.join(": :")));
+            return (Face::Glyph(emoji.as_str().to_owned()), emoji.name().to_owned(), sub);
+        }
         let (icon, own, name, sub) = match row {
+            Row::Emoji(_) => unreachable!("shown above"),
             Row::App(hit) => match self.app_of(hit) {
                 Some((app, Some(number))) => {
                     let action = &app.actions[number];
@@ -473,7 +522,11 @@ impl Launcher {
                 Some(format!("{} ", mode.prefix())),
             ),
         };
-        (icon.and_then(|icon| self.icon(&icon)), own, name, sub)
+        let face = match icon.and_then(|icon| self.icon(&icon)) {
+            Some(picture) => Face::Picture(picture),
+            None => Face::Own(own),
+        };
+        (face, name, sub)
     }
 
     /// Its content: the search, the tabs, and a row for each found.
@@ -482,10 +535,11 @@ impl Launcher {
         let rows = std::rc::Rc::new(rows);
         let icon_size = ICON as f32;
         let row = move |at: usize| {
-            let (picture, own, name, sub) = &rows[at];
-            let icon = match picture {
-                Some(picture) => El::picture(picture.clone()),
-                None => El::icon(own).ink(Ink::OnSurfaceVariant),
+            let (face, name, sub) = &rows[at];
+            let icon = match face {
+                Face::Picture(picture) => El::picture(picture.clone()),
+                Face::Own(own) => El::icon(own).ink(Ink::OnSurfaceVariant),
+                Face::Glyph(glyph) => El::text(glyph, Type::Headline),
             }
             .width(Size::Fixed(icon_size))
             .height(Size::Fixed(icon_size));
@@ -661,6 +715,7 @@ impl Launcher {
                 Row::Web(words) => format!("web:{words}"),
                 Row::Mode(mode) => format!("mode:{}", mode.name()),
                 Row::Calc(_, result) => format!("calc:{result}"),
+                Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
             })
             .collect();
         let shape = self.panel.shape();

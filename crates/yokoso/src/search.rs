@@ -94,6 +94,9 @@ pub struct Launches {
     /// Words typed, and how often each app was launched after them.
     #[serde(default)]
     pub learned: HashMap<String, HashMap<String, u32>>,
+    /// Emoji picked, the latest first.
+    #[serde(default)]
+    pub emoji: Vec<String>,
 }
 
 impl Launches {
@@ -136,6 +139,13 @@ impl Launches {
         if !typed.is_empty() {
             *self.learned.entry(typed).or_default().entry(id.to_owned()).or_default() += 1;
         }
+    }
+
+    /// `emoji` picked: first among the recent ones, two dozen kept.
+    pub fn picked(&mut self, emoji: &str) {
+        self.emoji.retain(|known| known != emoji);
+        self.emoji.insert(0, emoji.to_owned());
+        self.emoji.truncate(24);
     }
 
     /// How much `id` is used, as a bonus: nothing for one launch, at most 6.

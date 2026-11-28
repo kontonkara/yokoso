@@ -95,7 +95,7 @@ sleep 0.5
 # A lone slash: the modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # A prefix and a space: to its mode, the rest left to type.
 wtype "win "
 sleep 0.4
@@ -154,5 +154,23 @@ until_shown 1
 sleep 0.3
 [ "$(launcher mode)" = Calc ] && [ "$(launcher 'hits | join(",")')" = "calc:16" ] ||
 	fail "/calc went to $(launcher mode) with $(launcher hits)"
+wtype -k Escape
+until_shown 0
+
+# Emoji: by name; Return copies it (and types it, where wtype is); picked,
+# it comes first after.
+"$binary" launcher open "/emoji party popper"
+until_shown 1
+sleep 0.3
+[ "$(launcher mode)" = Emoji ] && [ "$(launcher 'hits[0]')" = "emoji:🎉" ] ||
+	fail "/emoji party popper went to $(launcher mode) with $(launcher 'hits[0]')"
+shot emoji
+wtype -k Return
+until_shown 0
+[ "$(wl-paste --no-newline)" = "🎉" ] || fail "copied $(wl-paste --no-newline)"
+"$binary" launcher open "/emoji "
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits[0]')" = "emoji:🎉" ] || fail "the one picked is not first: $(launcher 'hits[0]')"
 wtype -k Escape
 until_shown 0
