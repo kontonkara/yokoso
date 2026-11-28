@@ -9,6 +9,7 @@ pub mod geometry;
 pub mod gpu;
 pub mod icons;
 pub mod input;
+pub mod lock;
 pub mod motion;
 pub mod paint;
 pub mod picture;

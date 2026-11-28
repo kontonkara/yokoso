@@ -178,6 +178,9 @@ pub trait Shell: Sized + 'static {
     fn closed(&mut self, ui: &mut Ui<Self>, _key: Self::Key) {
         ui.quit();
     }
+
+    /// What became of the session's lock, asked for with `Ui::lock`.
+    fn lock_event(&mut self, _ui: &mut Ui<Self>, _event: crate::lock::LockEvent) {}
 }
 
 /// Painting a surface, in its logical pixels.
