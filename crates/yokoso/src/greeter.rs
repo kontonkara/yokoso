@@ -611,7 +611,8 @@ impl Greeter {
                     .key("clock"),
                 El::text(now.format("%A, %-d %B").to_string(), Type::Title).ink(Ink::OnSurfaceVariant),
                 El::card(CardStyle::Filled, None, sizes.gap, lines)
-                    .width(Size::Fixed(360.0))
+                    .padding(Edges::all(sizes.pad * 1.5))
+                    .width(Size::Fixed(400.0))
                     .key("card"),
                 El::spacer(),
                 El::row(sizes.gap, power).key("powers"),
