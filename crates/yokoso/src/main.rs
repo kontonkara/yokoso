@@ -1,7 +1,7 @@
 //! yokoso: a desktop shell for Wayland.
 
-// The dump is one large `json!`.
-#![recursion_limit = "256"]
+// The dump is one large `json!`, and the macro takes a step for each token of it.
+#![recursion_limit = "512"]
 
 mod apps;
 mod backlight;
@@ -17,6 +17,7 @@ mod icon_theme;
 mod ipc;
 mod launch;
 mod mpris;
+mod night;
 mod niri;
 mod nm;
 mod nm_wifi;

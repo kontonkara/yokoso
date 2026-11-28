@@ -13,6 +13,7 @@ mod launcher;
 mod media;
 mod mixer;
 mod network;
+mod night;
 mod osd;
 mod popup;
 mod privacy;
@@ -200,6 +201,8 @@ pub struct Bar {
     /// The authentication dialog, and the screen it shows on while it does.
     auth: auth::Auth,
     auth_on: Option<OutputId>,
+    /// The night light: its state and what keeps it going.
+    night: night::Light,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -250,6 +253,7 @@ impl Bar {
     pub fn new(window: bool, config: Config) -> Self {
         let (time, date) = clock::says(&clock::now(), &config.bar.clock);
         let theme = config.theme();
+        let night = night::Light::new(&config.night);
         Self {
             window,
             config,
@@ -283,6 +287,7 @@ impl Bar {
             launcher_on: None,
             auth: auth::Auth::default(),
             auth_on: None,
+            night,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -334,6 +339,7 @@ impl Bar {
             crate::polkit::listen(move |said| sender.send(Message::Polkit(said)).is_ok());
         }
         bar.arm_clock(ui);
+        bar.night_start(ui);
     }
 
     /// The clock's timer, anew: at its next change, as its format has it now.
@@ -400,6 +406,7 @@ impl Bar {
                     // Seconds shown now, or no longer: the clock ticks as its format has it.
                     let clocked = config.bar.clock != self.config.bar.clock;
                     self.config = config;
+                    self.night_config(ui);
                     if clocked {
                         self.arm_clock(ui);
                     }
@@ -2421,6 +2428,7 @@ impl crate::ipc::Answer for Bar {
                 self.launcher_ask(ui, &words[1..]);
                 Ok(json!(null))
             }
+            Some("night") => self.night_ask(ui, &words[1..]),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2564,6 +2572,7 @@ impl crate::ipc::Answer for Bar {
                 "redrawn": self.redrawn,
                 "launcher": self.launcher.dump(),
                 "mixer": control::sound::dump(self),
+                "night": self.night_dump(ui),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,
