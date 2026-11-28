@@ -438,6 +438,13 @@ impl<M: Clone> Tree<M> {
         self.shown_rects().get(at).copied()
     }
 
+    /// The keys to the element keyed `key`: a field edited from now on.
+    pub fn focus_key(&mut self, key: impl std::hash::Hash) {
+        if let Some(id) = self.node_of(key).map(|node| node.id) {
+            self.move_focus(Some(id));
+        }
+    }
+
     /// The element keyed `key` brought into view in each scroll it is in.
     pub fn bring_into_view(&mut self, key: impl std::hash::Hash) {
         if let Some(id) = self.node_of(key).map(|node| node.id) {

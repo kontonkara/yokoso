@@ -427,6 +427,11 @@ impl Apps {
         all
     }
 
+    /// The applications as last read.
+    pub fn last(&self) -> &[App] {
+        &self.apps
+    }
+
     /// The applications as they are now: read again if anything changed.
     pub fn now(&mut self) -> &[App] {
         let dirs = dirs();

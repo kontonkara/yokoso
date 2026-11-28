@@ -7,6 +7,7 @@ mod calendar;
 pub mod clock;
 mod history;
 mod keyboard;
+mod launcher;
 mod media;
 mod network;
 mod osd;
@@ -120,6 +121,8 @@ pub enum Place {
     Toasts(OutputId),
     /// The OSD at the bottom of the main screen.
     Osd(OutputId),
+    /// The launcher, in the middle of a screen, over all of it.
+    Launcher(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -175,6 +178,9 @@ pub struct Bar {
     toast_keys: Option<u32>,
     /// The keyboard is with the toasts' column: a reply being typed.
     toast_typing: bool,
+    /// The launcher, and the screen it shows on while it does.
+    launcher: launcher::Launcher,
+    launcher_on: Option<OutputId>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -251,6 +257,8 @@ impl Bar {
             toast_notes: HashMap::new(),
             toast_keys: None,
             toast_typing: false,
+            launcher: launcher::Launcher::default(),
+            launcher_on: None,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -381,9 +389,12 @@ impl Bar {
     /// a window's edges as it would float on a screen.
     fn rect(&self, place: Place, view: &View) -> Rect {
         match place {
-            Place::Screen(_) | Place::Popup(_) | Place::Tip(_) | Place::Toasts(_) | Place::Osd(_) => {
-                Rect::new(0.0, 0.0, view.width, view.height)
-            }
+            Place::Screen(_)
+            | Place::Popup(_)
+            | Place::Tip(_)
+            | Place::Toasts(_)
+            | Place::Osd(_)
+            | Place::Launcher(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
                 Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
@@ -395,9 +406,12 @@ impl Bar {
     /// width: a window's, the one with the focused workspace.
     fn screen(&self, place: Place) -> Option<(String, f32)> {
         match place {
-            Place::Screen(id) | Place::Popup(id) | Place::Tip(id) | Place::Toasts(id) | Place::Osd(id) => {
-                self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w))
-            }
+            Place::Screen(id)
+            | Place::Popup(id)
+            | Place::Tip(id)
+            | Place::Toasts(id)
+            | Place::Osd(id)
+            | Place::Launcher(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
                 let output = self
                     .niri
@@ -1110,7 +1124,12 @@ impl Bar {
     /// Does what a part asks, on `place`.
     fn act(&mut self, ui: &mut Ui<Self>, place: Place, msg: &Msg) {
         let output = match place {
-            Place::Screen(id) | Place::Popup(id) | Place::Tip(id) | Place::Toasts(id) | Place::Osd(id) => Some(id),
+            Place::Screen(id)
+            | Place::Popup(id)
+            | Place::Tip(id)
+            | Place::Toasts(id)
+            | Place::Osd(id)
+            | Place::Launcher(id) => Some(id),
             Place::Window => None,
         };
         match msg {
@@ -1290,6 +1309,69 @@ impl Bar {
     /// Input on an open panel's layer: over the bar it is the bar's, over
     /// the panel the panel's; a press anywhere else closes it. Keys are the
     /// panel's, and Escape goes back a level, then closes.
+    /// The launcher asked for: toggled, opened with words typed, or closed.
+    fn launcher_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) {
+        let rest = |from: usize| words.get(from..).map(|words| words.join(" ")).unwrap_or_default();
+        let (wants, text) = match words.first().map(String::as_str) {
+            Some("open") => (Some(true), rest(1)),
+            Some("close") => (Some(false), String::new()),
+            Some("toggle") => (None, rest(1)),
+            None => (None, String::new()),
+            Some(_) => (Some(true), rest(0)),
+        };
+        if !wants.unwrap_or(!self.launcher.panel.open) {
+            self.launcher_close(ui);
+            return;
+        }
+        let Some(output) = self.launcher_on.or_else(|| self.focused_output()) else {
+            return;
+        };
+        let Some(size) = ui
+            .outputs()
+            .into_iter()
+            .find(|known| known.id == output)
+            .map(|known| known.size)
+        else {
+            return;
+        };
+        self.launcher.terminal = self.config.launcher.terminal.clone();
+        self.launcher.open((size.0 as f32, size.1 as f32), &text);
+        if self.launcher_on != Some(output) {
+            self.launcher_on = Some(output);
+            ui.refresh_surfaces();
+        }
+        ui.dirty(Place::Launcher(output));
+    }
+
+    fn launcher_input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
+        match self.launcher.input(input) {
+            launcher::Done::Close => self.launcher_close(ui),
+            launcher::Done::Redraw => ui.dirty(key),
+            launcher::Done::Nothing => {}
+        }
+    }
+
+    /// The launcher closing: its surface goes once it has shrunk away.
+    fn launcher_close(&mut self, ui: &mut Ui<Self>) {
+        self.launcher.close();
+        let Some(output) = self.launcher_on else { return };
+        ui.dirty(Place::Launcher(output));
+        let _ = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(50)), move |_, _, app| {
+                let launcher = &app.shell.launcher;
+                if launcher.panel.open {
+                    TimeoutAction::Drop
+                } else if launcher.panel.visible() {
+                    TimeoutAction::ToDuration(Duration::from_millis(50))
+                } else {
+                    app.shell.launcher_on = None;
+                    app.ui.refresh_surfaces();
+                    TimeoutAction::Drop
+                }
+            });
+    }
+
     fn popup_input(&mut self, ui: &mut Ui<Self>, output: OutputId, input: &Input) {
         let layer = Place::Popup(output);
         let beneath = Place::Screen(output);
@@ -1795,6 +1877,24 @@ impl Shell for Bar {
             };
             all.push((Place::Popup(open.output), Spec::Layer(spec)));
         }
+        // The launcher: over all of a screen, the keys its own.
+        if let Some(output) = self
+            .launcher_on
+            .filter(|id| outputs.iter().any(|output| output.id == *id))
+        {
+            let spec = LayerSpec {
+                output,
+                layer: Layer::Overlay,
+                anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                size: (0, 0),
+                margin: (0, 0, 0, 0),
+                exclusive_zone: -1,
+                keyboard: KeyboardInteractivity::Exclusive,
+                namespace: "yokoso-launcher".into(),
+                through: false,
+            };
+            all.push((Place::Launcher(output), Spec::Layer(spec)));
+        }
         // A tooltip's strip: just past the bar, the screen across, wherever
         // the compositor put the bar, as it keeps clear of every bar there.
         if let Some(output) = self.tip
@@ -1818,6 +1918,10 @@ impl Shell for Bar {
     }
 
     fn input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
+        if let Place::Launcher(_) = key {
+            self.launcher_input(ui, key, input);
+            return;
+        }
         self.cause = "input";
         if let Place::Toasts(_) = key {
             self.toasts_input(ui, key, input);
@@ -1861,6 +1965,9 @@ impl Shell for Bar {
     }
 
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
+        if let Place::Launcher(_) = key {
+            return self.launcher.update(time.dt as f32, time.now, &self.theme);
+        }
         if let Place::Toasts(_) = key {
             return self.toasts.update(time.dt as f32, time.now, &self.theme);
         }
@@ -1899,6 +2006,10 @@ impl Shell for Bar {
     }
 
     fn layout(&mut self, key: Place, view: &View, text: &mut Text) {
+        if let Place::Launcher(_) = key {
+            self.launcher.layout(view, text, &self.theme);
+            return;
+        }
         if let Place::Osd(_) = key {
             self.osd.layout(view, text, &self.theme);
             return;
@@ -1984,6 +2095,10 @@ impl Shell for Bar {
 
     fn render(&self, key: Place, frame: &mut Frame) {
         let theme = &self.theme;
+        if let Place::Launcher(_) = key {
+            self.launcher.render(frame, theme);
+            return;
+        }
         if let Place::Toasts(_) = key {
             self.toasts.render(frame, theme);
             return;
@@ -2033,6 +2148,9 @@ impl Shell for Bar {
     }
 
     fn wake(&self, key: Place) -> Option<Duration> {
+        if let Place::Launcher(_) = key {
+            return self.launcher.wake();
+        }
         if let Place::Osd(_) = key {
             return self.osd.wake();
         }
@@ -2070,6 +2188,10 @@ impl crate::ipc::Answer for Bar {
     fn answer(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
         match words.first().map(String::as_str) {
             Some("ping") => Ok(json!("pong")),
+            Some("launcher") => {
+                self.launcher_ask(ui, &words[1..]);
+                Ok(json!(null))
+            }
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2199,6 +2321,7 @@ impl crate::ipc::Answer for Bar {
                 "using": self.using.iter().map(|used| format!("{used:?}")).collect::<Vec<_>>(),
                 "media": self.media.as_ref().map(|p| json!({ "title": p.title, "playing": p.playing })),
                 "redrawn": self.redrawn,
+                "launcher": self.launcher.dump(),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,

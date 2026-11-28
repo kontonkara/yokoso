@@ -152,6 +152,11 @@ const SET: &[(&str, &str)] = &[
         "bar",
         r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/>"#,
     ),
+    // Applications: four squares, as a launcher has them.
+    (
+        "apps",
+        r#"<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>"#,
+    ),
 ];
 
 /// The names of every icon there is.

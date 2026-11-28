@@ -31,6 +31,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso validate [file]          (the config and its overrides, or one file)
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
+       yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
        yokoso msg [--settings] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds])";
 
 fn main() -> ExitCode {
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
+        Some("launcher") => ipc::send("yokoso", &args),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             Ok(())
