@@ -32,9 +32,7 @@ shot blue
 # At rest after the change: nothing is drawn but the clock's minute, and
 # that rolls in: measured clear of a minute's turning.
 sleep 1.2
-if [ "$(date +%S)" -ge 55 ]; then
-	sleep "$(awk "BEGIN { print 61 - $(date +%S) - $(date +%N) / 1e9 }")"
-fi
+clear_of_minute
 frames=$("$binary" msg stats | jq .frames)
 sleep 2
 [ $(($("$binary" msg stats | jq .frames) - frames)) -le 1 ] || fail "frames go on after the look changed"

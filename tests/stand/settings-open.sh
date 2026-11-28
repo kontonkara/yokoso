@@ -72,6 +72,7 @@ sleep 0.5
 [ "$(dump | jq -r .notifications.serving)" = true ] || fail "the shell stopped serving notifications"
 "$binary" msg ping >/dev/null || fail "the shell does not answer"
 sleep 1
+clear_of_minute
 frames=$("$binary" msg stats | jq .frames)
 sleep 1.5
 [ $(($("$binary" msg stats | jq .frames) - frames)) -le 1 ] || fail "the shell draws on after the window was killed"

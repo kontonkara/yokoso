@@ -41,9 +41,7 @@ sleep 0.5
 # At rest, nothing is drawn: no frames but the clock's, once a minute, and
 # that rolls in: measured clear of a minute's turning.
 sleep 1.2
-if [ "$(date +%S)" -ge 55 ]; then
-	sleep "$(awk "BEGIN { print 61 - $(date +%S) - $(date +%N) / 1e9 }")"
-fi
+clear_of_minute
 frames=$("$binary" msg stats | jq .frames)
 sleep 2
 now=$("$binary" msg stats | jq .frames)

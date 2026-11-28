@@ -10,6 +10,8 @@
 #   rss             the shell's resident memory, KiB
 #   log             the shell's log so far
 #   own PID         a process the script started, stopped with the stand
+#   clear_of_minute  waits, if need be, until the next few seconds hold no
+#                   minute's turning: the clock's digits roll in at one
 #
 # A <script>.before.sh beside it runs before the shell starts: it may set
 # shell_args (the words yokoso runs with, "shell" if unset), or on_sway=1
@@ -150,6 +152,11 @@ fail() { echo "stand: $*" >&2; exit 1; }
 # What a script starts in the background, stopped with the rest: `own $!`.
 # A script never sets a trap of its own: that would take the stand's away.
 own() { others="${others:-} $1"; }
+clear_of_minute() {
+	if [ "$(date +%S)" -ge 55 ]; then
+		sleep "$(awk "BEGIN { print 61 - $(date +%S) - $(date +%N) / 1e9 }")"
+	fi
+}
 
 # The discrete GPU stays out of it: no NVIDIA library loaded, no other render
 # node open; as the shell starts, and after the script if it still runs.

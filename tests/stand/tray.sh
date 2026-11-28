@@ -34,6 +34,7 @@ done
 [ "$(dump | jq '.tray | length')" = 2 ] || fail "the second item did not come"
 move 700 600
 sleep 0.8
+clear_of_minute
 frames=$("$binary" msg stats | jq .frames)
 sleep 1
 [ $(($("$binary" msg stats | jq .frames) - frames)) -le 1 ] || fail "$(($("$binary" msg stats | jq .frames) - frames)) frames in 1 s for tooltips no one sees"
