@@ -5,6 +5,7 @@
 # yes|no [PIN]` starts a test's agent, its questions in $out/agent.log.
 cargo build -q --release --example fake_bluez
 fake_bluez=$(dirname "$binary")/examples/fake_bluez
+: >"$out/agent.log"
 "$fake_bluez" >"$out/fake_bluez.log" 2>&1 &
 others="${others:-} $!"
 for _ in $(seq 50); do
