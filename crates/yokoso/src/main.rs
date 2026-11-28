@@ -29,7 +29,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso probe [--window]         (a test card on every output, or in a window)
        yokoso demo [--layer]           (every element, in a window or as a layer)
-       yokoso settings [page]          (the settings window: bar, notifications, osd, look, about)
+       yokoso settings [page|key]      (the settings window: bar, notifications, osd, look, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
@@ -235,13 +235,26 @@ fn probe(window: bool) -> Result<(), String> {
 /// The settings window, at `page`; one already open turns to it and is
 /// raised instead.
 fn settings(page: Option<&String>) -> Result<(), String> {
-    let page = page
-        .map(|word| {
-            settings::Page::named(word).ok_or_else(|| format!("no page {word}: bar, notifications, osd, look or about"))
-        })
-        .transpose()?;
+    // A key, as `bar.height`: its page, and it gone to there.
+    let key = page.filter(|word| word.contains('.')).cloned();
+    let page = match &key {
+        Some(key) => {
+            let found = settings::all(config::dir())
+                .into_iter()
+                .find(|setting| setting.key == *key);
+            let found = found.ok_or_else(|| format!("no setting {key}"))?;
+            settings::Page::named(found.page)
+        }
+        None => page
+            .map(|word| {
+                settings::Page::named(word)
+                    .ok_or_else(|| format!("no page {word}: bar, notifications, osd, look or about"))
+            })
+            .transpose()?,
+    };
     let show: Vec<String> = std::iter::once("show".to_owned())
         .chain(page.map(|page| page.word().to_owned()))
+        .chain(key.clone())
         .collect();
     match ipc::ask(settings::SOCKET, &show) {
         Ok(_) => return Ok(()),
@@ -254,7 +267,11 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         niri::float_own(settings::APP_ID);
     }
     let mut socket = None;
-    let done = yokoso_ui::app::run(settings::Settings::new(dir.clone(), page), |app| {
+    let mut window = settings::Settings::new(dir.clone(), page);
+    if let Some(key) = &key {
+        window.goto(key);
+    }
+    let done = yokoso_ui::app::run(window, |app| {
         socket = Some(ipc::listen(&app.ui, settings::SOCKET)?);
         let sender = app.ui.sender();
         config::watch(dir, move |_| {

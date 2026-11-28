@@ -36,6 +36,8 @@ const PAD: f32 = 8.0;
 const ICON: u32 = 32;
 /// Windows under the applications, at most.
 const WINDOWS_UNDER: usize = 4;
+/// Settings under them, at most.
+const SETTINGS_UNDER: usize = 3;
 
 /// What the launcher looks in: its tabs, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,10 +47,18 @@ pub enum Mode {
     Calc,
     Emoji,
     Files,
+    Settings,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 5] = [Mode::Apps, Mode::Windows, Mode::Calc, Mode::Emoji, Mode::Files];
+    pub const ALL: [Mode; 6] = [
+        Mode::Apps,
+        Mode::Windows,
+        Mode::Calc,
+        Mode::Emoji,
+        Mode::Files,
+        Mode::Settings,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -57,6 +67,7 @@ impl Mode {
             Mode::Calc => "Calc",
             Mode::Emoji => "Emoji",
             Mode::Files => "Files",
+            Mode::Settings => "Settings",
         }
     }
 
@@ -68,6 +79,7 @@ impl Mode {
             Mode::Calc => "/calc",
             Mode::Emoji => "/emoji",
             Mode::Files => "/file",
+            Mode::Settings => "/set",
         }
     }
 
@@ -78,6 +90,7 @@ impl Mode {
             Mode::Calc => "calc",
             Mode::Emoji => "emoji",
             Mode::Files => "folder",
+            Mode::Settings => "tune",
         }
     }
 }
@@ -106,6 +119,8 @@ enum Row {
     Emoji(&'static emojis::Emoji),
     /// A file listed, by its place in the list.
     File(usize),
+    /// One of the shell's own settings, by its place among them.
+    Setting(usize),
 }
 
 /// What a row shows at its start.
@@ -161,6 +176,8 @@ pub struct Launcher {
     files_listing: bool,
     /// The folder files are found in, as the config has it.
     pub files_root: String,
+    /// The shell's own settings, read once each time it opens.
+    settings: Option<Vec<crate::settings::Setting>>,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
@@ -210,6 +227,7 @@ impl Launcher {
     /// windows there are as `windows`.
     pub fn open(&mut self, size: (f32, f32), text: &str, windows: Vec<Window>) {
         self.files_fresh = false;
+        self.settings = None;
         self.view = size;
         self.windows = windows;
         self.launches = Launches::load();
@@ -292,12 +310,22 @@ impl Launcher {
                             .take(WINDOWS_UNDER)
                             .map(Row::Window),
                     );
+                    // And the shell's own settings, once more than a letter is typed.
+                    if query.chars().count() >= 2 {
+                        rows.extend(
+                            self.settings_found(&query)
+                                .into_iter()
+                                .take(SETTINGS_UNDER)
+                                .map(Row::Setting),
+                        );
+                    }
                 }
                 rows
             }
             Mode::Windows => self.windows_found(&query).into_iter().map(Row::Window).collect(),
             Mode::Calc => self.sum(&query).into_iter().collect(),
             Mode::Emoji => self.emoji_found(&query).into_iter().map(Row::Emoji).collect(),
+            Mode::Settings => self.settings_found(&query).into_iter().map(Row::Setting).collect(),
             Mode::Files => {
                 if !self.files_fresh && !self.files_listing {
                     self.ask_files = true;
@@ -361,6 +389,34 @@ impl Launcher {
             self.find();
             self.stale = true;
         }
+    }
+
+    /// The shell's own settings `query` finds, each of its words in their
+    /// name, line, key or page; the best named first. Read once a time it
+    /// opens.
+    fn settings_found(&mut self, query: &str) -> Vec<usize> {
+        let all = self
+            .settings
+            .get_or_insert_with(|| crate::settings::all(crate::config::dir()));
+        let query = query.trim().to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let mut found: Vec<(usize, u8)> = all
+            .iter()
+            .enumerate()
+            .filter_map(|(at, setting)| {
+                let text = format!(
+                    "{} {} {} {}",
+                    setting.name, setting.about, setting.key, setting.page_name
+                )
+                .to_lowercase();
+                words
+                    .iter()
+                    .all(|word| text.contains(word))
+                    .then(|| (at, fit(&setting.name.to_lowercase(), &query)))
+            })
+            .collect();
+        found.sort_by_key(|found| std::cmp::Reverse(found.1));
+        found.into_iter().map(|(at, _)| at).collect()
     }
 
     /// The emoji `query` fits by name or shortcode, best first; with
@@ -482,6 +538,20 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::Setting(at) => {
+                let key = self
+                    .settings
+                    .as_ref()
+                    .and_then(|all| all.get(at))
+                    .map(|setting| setting.key.clone());
+                if let (Some(key), Ok(me)) = (key, std::env::current_exe()) {
+                    self.run(
+                        "settings",
+                        vec![me.to_string_lossy().into_owned(), "settings".into(), key],
+                    );
+                }
+                Done::Close
+            }
             Row::File(at) => {
                 if let Some(path) = self.files.get(at) {
                     self.run("open", vec!["xdg-open".into(), path.to_string_lossy().into_owned()]);
@@ -535,6 +605,21 @@ impl Launcher {
         }
         let (icon, own, name, sub) = match row {
             Row::Emoji(_) => unreachable!("shown above"),
+            Row::Setting(at) => {
+                let setting =
+                    self.settings
+                        .as_ref()
+                        .map(|all| all[at].clone())
+                        .unwrap_or_else(|| crate::settings::Setting {
+                            page: "",
+                            page_name: "",
+                            key: String::new(),
+                            name: String::new(),
+                            about: String::new(),
+                        });
+                let sub = format!("{} · {}", setting.page_name, setting.about);
+                (None, "tune", setting.name, Some(sub))
+            }
             Row::File(at) => {
                 let path = &self.files[at];
                 let own = if path.is_dir() { "folder" } else { "file" };
@@ -777,6 +862,10 @@ impl Launcher {
                 Row::Calc(_, result) => format!("calc:{result}"),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
                 Row::File(at) => format!("file:{}", self.files[*at].display()),
+                Row::Setting(at) => format!(
+                    "setting:{}",
+                    self.settings.as_ref().map_or("", |all| all[*at].key.as_str())
+                ),
             })
             .collect();
         let shape = self.panel.shape();

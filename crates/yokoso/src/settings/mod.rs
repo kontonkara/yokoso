@@ -259,6 +259,35 @@ struct Found {
     about: String,
 }
 
+/// A setting, for the launcher to find: its page's word and name, its key,
+/// its name and its line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Setting {
+    pub page: &'static str,
+    pub page_name: &'static str,
+    pub key: String,
+    pub name: String,
+    pub about: String,
+}
+
+/// Every setting there is, with the config in `dir`, as the window's own
+/// search finds them.
+pub fn all(dir: PathBuf) -> Vec<Setting> {
+    let settings = Settings::new(dir, None);
+    settings.index_all();
+    let index = settings.index.borrow();
+    index
+        .iter()
+        .map(|found| Setting {
+            page: found.page.word(),
+            page_name: found.page.name(),
+            key: found.key.join("."),
+            name: found.name.clone(),
+            about: found.about.clone(),
+        })
+        .collect()
+}
+
 pub struct Settings {
     store: Store,
     /// What the last change could not be, said until the next one.
@@ -751,9 +780,8 @@ impl Settings {
         .fill()
     }
 
-    /// The settings `query` finds, on every page: each of its words in the
-    /// setting's name, its line, its key or its page's name.
-    fn found(&self) -> Vec<Found> {
+    /// Every setting on every page, as a search sees them.
+    fn index_all(&self) {
         self.index.borrow_mut().clear();
         for page in [Page::Bar, Page::Notifications, Page::Osd, Page::Look] {
             self.indexing.set(Some(page));
@@ -765,6 +793,31 @@ impl Settings {
             };
         }
         self.indexing.set(None);
+    }
+
+    /// To the setting of key `key` (`bar.height`): its page, it brought
+    /// into view and marked. Whether there is one.
+    pub fn goto(&mut self, key: &str) -> bool {
+        self.index_all();
+        let found = self
+            .index
+            .borrow()
+            .iter()
+            .find(|found| found.key.join(".") == key)
+            .cloned();
+        match found {
+            Some(found) => {
+                self.apply(Msg::Goto(found.page, found.key));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The settings `query` finds, on every page: each of its words in the
+    /// setting's name, its line, its key or its page's name.
+    fn found(&self) -> Vec<Found> {
+        self.index_all();
         let words: Vec<String> = self.query.split_whitespace().map(str::to_lowercase).collect();
         self.index
             .borrow()
@@ -1668,6 +1721,11 @@ impl crate::ipc::Answer for Settings {
                 if let Some(word) = words.get(1) {
                     let page = Page::named(word).ok_or_else(|| format!("no page {word}"))?;
                     self.apply(Msg::Page(page));
+                    ui.dirty_all();
+                }
+                // A setting on it to go to: brought into view and marked.
+                if let Some(key) = words.get(2) {
+                    self.goto(key);
                     ui.dirty_all();
                 }
                 crate::niri::focus_own(APP_ID);

@@ -95,7 +95,7 @@ sleep 0.5
 # A lone slash: the modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files,mode:Settings" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # A prefix and a space: to its mode, the rest left to type.
 wtype "win "
 sleep 0.4
@@ -195,3 +195,28 @@ sleep 0.4
 shot files
 wtype -k Escape
 until_shown 0
+
+# The shell's own settings: by their names, under the applications too;
+# Return opens the settings window at the one chosen, marked.
+"$binary" launcher open "height"
+until_shown 1
+sleep 0.3
+launcher hits | grep -q '"setting:bar.height"' || fail "under the applications, no setting: $(launcher hits)"
+wtype -k Escape
+until_shown 0
+"$binary" launcher open "/set height"
+until_shown 1
+sleep 0.3
+[ "$(launcher mode)" = Settings ] && [ "$(launcher 'hits[0]')" = "setting:bar.height" ] ||
+	fail "/set height went to $(launcher mode) with $(launcher hits)"
+shot settings
+wtype -k Return
+until_shown 0
+for _ in $(seq 50); do
+	[ "$("$binary" msg --settings dump 2>/dev/null | jq -r .marked)" = bar.height ] && break
+	sleep 0.1
+done
+[ "$("$binary" msg --settings dump | jq -r '"\(.page) \(.marked)"')" = "bar bar.height" ] ||
+	fail "the settings window is at $("$binary" msg --settings dump | jq -r '"\(.page) \(.marked)"')"
+wtype -k Escape
+sleep 0.5
