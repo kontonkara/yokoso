@@ -7,16 +7,18 @@
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream::select_all};
-use zbus::{Connection, OwnedFd, OwnedObjectPath, Proxy};
+use zbus::{Connection, MatchRule, MessageStream, OwnedFd, OwnedObjectPath, Proxy};
 
 const LOGIND: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const SESSION: &str = "org.freedesktop.login1.Session";
 
-/// How long after the lock was started sleep is let through: the lock has
-/// its surfaces up by then.
-const MOMENT: Duration = Duration::from_millis(800);
+/// How long a lock that was started may take to say it is up before sleep
+/// is let through anyway: a lock that never says so must not keep the
+/// machine awake. One that says so, as the lock screen does, is heard at
+/// once and sleep goes then.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What logind says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,8 +36,9 @@ pub enum Said {
 /// What the shell asks of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// The lock was started, or is not wanted: sleep may come, a moment on.
-    Ready,
+    /// The lock was started, or is not wanted: sleep may come on the lock's
+    /// word, or a time after the start if it says nothing.
+    Ready(bool),
     /// Whether the session idles, for logind to tell whoever asks.
     IdleHint(bool),
     /// Whether the session is locked.
@@ -84,6 +87,26 @@ pub fn power(what: Power) {
     }
 }
 
+/// The session is locked, or no longer: said to logind on a thread of its
+/// own, for the sleep held back to go, and for whoever asks the machine.
+pub fn locked_hint(locked: bool) {
+    let spawned = std::thread::Builder::new().name("logind-locked".into()).spawn(move || {
+        let done = zbus::block_on(async {
+            let bus = Connection::system().await?;
+            let manager = Proxy::new(&bus, LOGIND, PATH, MANAGER).await?;
+            let path = session(&manager).await?;
+            let own = Proxy::new(&bus, LOGIND, path, SESSION).await?;
+            own.call_method("SetLockedHint", &(locked,)).await.map(drop)
+        });
+        if let Err(error) = done {
+            tracing::debug!(%error, locked, "the locked hint not taken");
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "no thread for logind");
+    }
+}
+
 /// Ends the session: niri quits, asking nothing.
 #[allow(dead_code)] // The session menu's to ask.
 pub fn log_out() {
@@ -121,9 +144,23 @@ async fn delay(manager: &Proxy<'_>) -> Option<OwnedFd> {
 enum Wake {
     Lock,
     Sleep(bool),
+    /// Something of the session's changed: the lock screen says it is up
+    /// by its locked hint.
+    Changed,
     Ask(Ask),
-    /// The moment after the lock was started is over.
-    Moment,
+    /// The lock was started and has had its time to come up: `tick` names
+    /// that sleep, for one given to a sleep since to be ignored.
+    Patience(u64),
+}
+
+/// Sleep held back goes, the machine about to sleep: says so, and answers
+/// whether the shell still listens. Nothing held is nothing to let go.
+fn let_go(held: &mut Option<OwnedFd>, sleeping: bool, send: &impl Fn(Said) -> bool) -> bool {
+    if sleeping && held.take().is_some() {
+        send(Said::Inhibitor(false))
+    } else {
+        true
+    }
 }
 
 async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -> zbus::Result<()> {
@@ -134,7 +171,18 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
     let manager = Proxy::new(&bus, LOGIND, PATH, MANAGER).await?;
     let path = session(&manager).await?;
     let own = Proxy::new(&bus, LOGIND, path.clone(), SESSION).await?;
-    let (moment, moments) = async_channel::unbounded::<()>();
+    // The session's own words: by its locked hint the lock screen says it
+    // is up, and sleep held back for it goes then.
+    let changed = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")
+        .member("PropertiesChanged")
+        .path(path.as_str())
+        .build()?;
+    // Which sleep is waited on: a patience given to one that is over is not
+    // taken for the next.
+    let (patience, patience_done) = async_channel::unbounded::<u64>();
+    let which = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
     // Unlock is not listened for: only the lock itself unlocks, by PAM.
     let mut wakes = select_all([
         Proxy::new(&listening, LOGIND, path.clone(), SESSION)
@@ -149,8 +197,12 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
             .await?
             .map(|signal| Wake::Sleep(signal.body().deserialize::<bool>().unwrap_or(false)))
             .boxed(),
+        MessageStream::for_match_rule(changed, &listening, None)
+            .await?
+            .map(|_| Wake::Changed)
+            .boxed(),
         asks.map(Wake::Ask).boxed(),
-        moments.map(|()| Wake::Moment).boxed(),
+        patience_done.map(Wake::Patience).boxed(),
     ]);
     let mut held = delay(&manager).await;
     let mut sleeping = false;
@@ -167,24 +219,40 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
             Wake::Sleep(false) => {
                 // Awake again: the next sleep waits for the lock too.
                 sleeping = false;
+                which.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 if held.is_none() {
                     held = delay(&manager).await;
                 }
                 send(Said::Sleep(false)) && send(Said::Inhibitor(held.is_some()))
             }
-            Wake::Ask(Ask::Ready) => {
+            Wake::Ask(Ask::Ready(false)) => let_go(&mut held, sleeping, send),
+            Wake::Ask(Ask::Ready(true)) => {
                 if sleeping && held.is_some() {
-                    let moment = moment.clone();
-                    let _ = std::thread::Builder::new().name("logind-moment".into()).spawn(move || {
-                        std::thread::sleep(MOMENT);
-                        let _ = moment.send_blocking(());
-                    });
+                    // The lock is coming up: it says so, or sleep goes all
+                    // the same once it has had its time.
+                    let tick = which.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                    let patience = patience.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("logind-patience".into())
+                        .spawn(move || {
+                            std::thread::sleep(PATIENCE);
+                            let _ = patience.send_blocking(tick);
+                        });
                 }
                 true
             }
-            Wake::Moment => {
-                if sleeping && held.take().is_some() {
-                    send(Said::Inhibitor(false))
+            Wake::Changed => {
+                // The lock screen is up: sleep held back for it goes now.
+                let locked = own.get_property::<bool>("LockedHint").await.unwrap_or(false);
+                if locked {
+                    let_go(&mut held, sleeping, send)
+                } else {
+                    true
+                }
+            }
+            Wake::Patience(tick) => {
+                if tick == which.load(std::sync::atomic::Ordering::SeqCst) {
+                    let_go(&mut held, sleeping, send)
                 } else {
                     true
                 }

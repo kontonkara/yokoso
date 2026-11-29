@@ -72,7 +72,9 @@ impl Bar {
                 self.idle.dim(true);
                 ui.refresh_surfaces();
             }
-            Step::Lock => self.lock(),
+            Step::Lock => {
+                self.lock();
+            }
             // Input brings them back by itself: niri's doing.
             Step::ScreensOff => {
                 self.idle.offs += 1;
@@ -97,11 +99,16 @@ impl Bar {
 
     /// Locks the session: what the config says does is run. A lock already
     /// there is its own to notice.
-    pub(super) fn lock(&mut self) {
+    /// Starts the lock, where the config has a command for one: whether it
+    /// was started.
+    pub(super) fn lock(&mut self) -> bool {
         self.idle.locks += 1;
         tracing::info!("locking");
         if let Some((program, args)) = self.config.idle.lock_command.split_first() {
             super::run(program, args);
+            true
+        } else {
+            false
         }
     }
 
@@ -117,12 +124,12 @@ impl Bar {
         match said {
             logind::Said::Session(session) => self.idle.session = session,
             logind::Said::Inhibitor(held) => self.idle.inhibitor = held,
-            logind::Said::Lock => self.lock(),
+            logind::Said::Lock => {
+                self.lock();
+            }
             logind::Said::Sleep(true) => {
-                if self.config.idle.lock_before_sleep {
-                    self.lock();
-                }
-                self.ask_logind(logind::Ask::Ready);
+                let started = self.config.idle.lock_before_sleep && self.lock();
+                self.ask_logind(logind::Ask::Ready(started));
             }
             // Awake again: the first input says so to the steps.
             logind::Said::Sleep(false) => {}

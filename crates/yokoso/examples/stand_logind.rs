@@ -7,9 +7,13 @@
 //!   busctl --user call org.freedesktop.login1 /stand stand.Login Lock
 //!   busctl --user call org.freedesktop.login1 /stand stand.Login Sleep b true
 
-use std::io::Read;
+use std::{
+    collections::HashMap,
+    io::Read,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
-use zbus::{Connection, OwnedFd, OwnedObjectPath, interface};
+use zbus::{Connection, OwnedFd, OwnedObjectPath, Variant, interface};
 
 const ROOT: &str = "/org/freedesktop/login1";
 const SESSION: &str = "/org/freedesktop/login1/session/zyxw";
@@ -62,7 +66,9 @@ impl Manager {
     }
 }
 
-struct Session;
+struct Session {
+    locked: AtomicBool,
+}
 
 #[interface(name = "org.freedesktop.login1.Session")]
 impl Session {
@@ -70,8 +76,31 @@ impl Session {
         println!("SetIdleHint {idle}");
     }
 
-    fn set_locked_hint(&self, locked: bool) {
+    /// Said as logind says it: the property changed, and those listening
+    /// are told, as the lock screen's word that it is up.
+    async fn set_locked_hint(&self, locked: bool, #[zbus(connection)] bus: &Connection) {
         println!("SetLockedHint {locked}");
+        if self.locked.swap(locked, Ordering::SeqCst) == locked {
+            return;
+        }
+        let values = HashMap::from([("LockedHint".to_owned(), Variant::from(locked))]);
+        let sent = bus
+            .emit_signal(
+                None::<&str>,
+                SESSION,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                &("org.freedesktop.login1.Session", values, Vec::<&str>::new()),
+            )
+            .await;
+        if let Err(error) = sent {
+            println!("no PropertiesChanged: {error}");
+        }
+    }
+
+    #[zbus(property)]
+    fn locked_hint(&self) -> bool {
+        self.locked.load(Ordering::SeqCst)
     }
 }
 
@@ -109,7 +138,14 @@ fn main() -> zbus::Result<()> {
         let bus = Connection::system().await?;
         let server = bus.object_server();
         server.at(ROOT, Manager).await?;
-        server.at(SESSION, Session).await?;
+        server
+            .at(
+                SESSION,
+                Session {
+                    locked: AtomicBool::new(false),
+                },
+            )
+            .await?;
         server.at("/stand", Stand).await?;
         bus.request_name("org.freedesktop.login1").await?;
         std::future::pending::<()>().await;

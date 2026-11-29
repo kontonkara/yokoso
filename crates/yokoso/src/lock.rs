@@ -442,18 +442,23 @@ impl Shell for Lock {
             LockEvent::Locked => {
                 tracing::info!("locked");
                 self.locked = true;
+                // Said to logind, for the sleep held back to go, and only now.
+                crate::logind::locked_hint(true);
                 ui.dirty_all();
             }
             LockEvent::Denied => {
+                crate::logind::locked_hint(false);
                 self.end.set(End::Denied);
                 ui.quit();
             }
             LockEvent::Lost => {
+                crate::logind::locked_hint(false);
                 self.end.set(End::Lost);
                 ui.quit();
             }
             // Heard by the compositor: only now may it go.
             LockEvent::Unlocked => {
+                crate::logind::locked_hint(false);
                 self.end.set(End::Unlocked);
                 ui.quit();
             }

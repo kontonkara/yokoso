@@ -1,7 +1,8 @@
 # logind's word, from the stand's own: told to lock, the session locks; told
 # the machine is about to sleep, it locks first, and the delay held on sleep
-# is let go only after; awake again, the delay is held anew. The machine is
-# asked to sleep only where the config has that step.
+# is let go only after, at once when the lock says it is up and a time after
+# its start when it says nothing; awake again, the delay is held anew. The
+# machine is asked to sleep only where the config has that step.
 idle() { "$binary" msg dump | jq -r ".idle | $1"; }
 until_idle() {
 	for _ in $(seq "${3:-50}"); do
@@ -27,6 +28,7 @@ until_said() {
 	fail "$2: $(tr '\n' ';' <"$out/logind.log")"
 }
 login() { busctl --user call org.freedesktop.login1 /stand stand.Login "$@" >/dev/null; }
+session() { busctl --user call org.freedesktop.login1 /org/freedesktop/login1/session/zyxw org.freedesktop.login1.Session "$@" >/dev/null; }
 
 # The session found, and the delay on sleep held from the start.
 until_idle '.session == "/org/freedesktop/login1/session/zyxw"' "the session not found"
@@ -43,7 +45,7 @@ login Sleep b true
 until_locks 2 "no lock before sleep"
 [ "$(said '^Released sleep$')" = 0 ] || fail "the delay let go before the lock was started"
 [ "$(idle '.inhibitor')" = true ] || fail "the delay not held as the lock starts"
-until_said '^Released sleep$' "the delay never let go"
+until_said '^Released sleep$' "the delay never let go" 80
 until_idle '.inhibitor == false' "the delay let go, the dump not saying so" 20
 
 # Awake: held anew, for the next sleep.
@@ -51,6 +53,20 @@ login Sleep b false
 until_idle '.inhibitor' "the delay not held again after waking" 20
 [ "$(said '^Inhibit sleep yokoso delay')" = 2 ] || fail "the delay not asked for anew"
 [ "$(locks)" = 2 ] || fail "waking locked again"
+
+# A lock that says it is up, as the lock screen does, is heard at once: the
+# delay goes well before the time given to a lock that says nothing.
+touch "$out/say-locked"
+login Sleep b true
+until_locks 3 "no lock before the second sleep"
+until_said '^Released sleep$' "the delay not let go on the lock's word" 30 2
+until_idle '.inhibitor == false' "the delay let go, the dump not saying so" 20
+session SetLockedHint b false
+login Sleep b false
+until_idle '.inhibitor' "the delay not held again after the second waking" 20
+[ "$(said '^Inhibit sleep yokoso delay')" = 3 ] || fail "the delay not asked for anew after the second sleep"
+[ "$(locks)" = 3 ] || fail "waking from the second sleep locked again"
+rm -f "$out/say-locked"
 
 # Nothing asked the machine to sleep: the config has no such step.
 [ "$(said '^Suspend')" = 0 ] || fail "asked to sleep though the config has it off"
