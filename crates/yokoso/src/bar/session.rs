@@ -223,15 +223,19 @@ impl Session {
         if can == self.can {
             return;
         }
-        let chosen = self.actions().get(self.chosen).copied();
+        let before = self.actions();
+        let chosen = before.get(self.chosen).copied();
         self.can = can;
         let shown = self.actions();
         self.chosen = chosen
             .and_then(|chosen| shown.iter().position(|action| *action == chosen))
             .unwrap_or(0);
         if self.panel.open {
-            let (button, to) = self.rects(self.view.0, self.view.1);
-            self.panel.resize(button, to);
+            // One more or fewer: it grows or shrinks to them.
+            if shown.len() != before.len() {
+                let (button, to) = self.rects(self.view.0, self.view.1);
+                self.panel.resize(button, to);
+            }
             self.stale = true;
         }
     }
@@ -708,7 +712,7 @@ mod tests {
         menu.key(Keysym::l, 0, Some("L"), false, now);
         assert_eq!(menu.actions()[menu.chosen], Action::Logout);
         // By where the key is, in a layout that types no such letter.
-        menu.key(Keysym::NoSymbol, 19, Some("\u{43a}"), false, now);
+        menu.key(Keysym::NoSymbol, 19, Some("\u{3c1}"), false, now);
         assert_eq!(menu.actions()[menu.chosen], Action::Reboot);
         // The arrows go round.
         menu.key(Keysym::Home, 0, None, false, now);
