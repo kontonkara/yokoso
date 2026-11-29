@@ -51,12 +51,19 @@ systemd-inhibit --what=sleep:idle --who=zyxw-held --why="a test" --mode=delay sl
 held=$!
 own $held
 until_noted 'Inhibit sleep:idle delay \"zyxw-held\" \"a test\"'
-[ "$(inhibited)" = 's "sleep:idle"' ] || fail "held, and the manager says $(inhibited)"
+# The shell's own sleep delay is held all along, when it has got that far:
+# only this one is looked for.
+case "$(inhibited)" in
+*sleep:idle*) ;;
+*) fail "held, and the manager says $(inhibited)" ;;
+esac
 manager ListInhibitors | grep -qF '"sleep:idle" "zyxw-held" "a test" "delay"' || fail "not listed: $(manager ListInhibitors)"
 if noted 'Released sleep:idle delay \"zyxw-held\"'; then fail "released while held"; fi
 kill "$held"
 until_noted 'Released sleep:idle delay \"zyxw-held\"'
-[ "$(inhibited)" = 's ""' ] || fail "released, and the manager says $(inhibited)"
+case "$(inhibited)" in
+*sleep:idle*) fail "released, and the manager says $(inhibited)" ;;
+esac
 
 # The signals, as a listener on the bus hears them.
 dbus-monitor --system "type='signal',path_namespace='/org/freedesktop/login1'" >"$out/signals.log" 2>&1 &
