@@ -103,8 +103,9 @@ sleep 0.6
 niri msg action set-window-height --id "$id" 820
 sleep 0.4
 
-# At rest: no frames.
-sleep 1
+# At rest: no frames. Tab left a field focused, and a caret blinks a while
+# after its field takes the focus: waited out here.
+sleep 11
 frames=$("$binary" msg --settings stats | jq .frames)
 sleep 2
 [ "$("$binary" msg --settings stats | jq .frames)" = "$frames" ] || fail "frames go on at rest"
