@@ -256,8 +256,6 @@ pub struct PressEl<M> {
     pub on_scroll: Option<std::rc::Rc<dyn Fn(f32) -> M>>,
     /// Shown as chosen: the button of the panel open now.
     pub selected: bool,
-    /// Waiting on the system: it pulses meanwhile.
-    pub pending: bool,
     /// It can be taken by the pointer to a drop zone of its group: `item`
     /// is what the zone is told was dropped.
     pub drag: Option<Drag>,
@@ -724,7 +722,6 @@ impl<M> El<M> {
             on_secondary: None,
             on_scroll: None,
             selected: false,
-            pending: false,
             drag: None,
             on_arrows: None,
         }))
@@ -787,14 +784,6 @@ impl<M> El<M> {
     pub fn on_scroll(mut self, message: impl Fn(f32) -> M + 'static) -> Self {
         if let Kind::Press(press) = &mut self.kind {
             press.on_scroll = Some(std::rc::Rc::new(message));
-        }
-        self
-    }
-
-    /// For a pressed group: waiting on the system, it pulses.
-    pub fn pending(mut self, pending: bool) -> Self {
-        if let Kind::Press(press) = &mut self.kind {
-            press.pending = pending;
         }
         self
     }

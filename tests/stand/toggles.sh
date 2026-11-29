@@ -1,5 +1,5 @@
-# Toggles: the quick one flips at once, the slow one waits for its answer and
-# pulses meanwhile, the disabled one takes nothing.
+# Toggles: the quick one flips at once, the slow one waits for its answer
+# and stays still meanwhile, the disabled one takes nothing.
 "$binary" msg page toggles
 sleep 0.3
 toggle() { # the middle of the Nth toggle, on the screen
@@ -15,11 +15,13 @@ move $(toggle 1)
 click
 [ "$(state slow_pending)" = true ] || fail "the slow toggle is not waiting"
 [ "$(state slow)" = false ] || fail "the slow toggle flipped before its answer"
-frames=$("$binary" msg stats | jq .frames)
+# Still while it waits: no pulse, no frames asked of it.
 sleep 0.5
+frames=$("$binary" msg stats | jq .frames)
+sleep 0.4
 shot waiting
-[ "$("$binary" msg stats | jq .frames)" -gt "$((frames + 10))" ] || fail "the waiting toggle does not pulse"
-sleep 1
+[ "$("$binary" msg stats | jq .frames)" = "$frames" ] || fail "the waiting toggle moved"
+sleep 0.6
 [ "$(state slow)" = true ] && [ "$(state slow_pending)" = false ] || fail "no answer came to the slow toggle"
 frames=$("$binary" msg stats | jq .frames)
 sleep 1

@@ -98,7 +98,8 @@ pub struct State {
     pub focus: Spring,
     /// For a toggle's thumb, a slider's handle and the like.
     pub value: Spring,
-    /// Seconds into a pulse, while the element waits on something.
+    /// Seconds since it was first laid out, for what comes and goes by
+    /// itself, as icons shown in turn.
     pub phase: f32,
     /// Its springs were set from a description once: after that they move
     /// to new values rather than jump.
@@ -271,7 +272,7 @@ pub struct Tree<M> {
     press_y: f32,
     /// What the pointer drags now, if anything.
     dragging: Option<drag::Dragging>,
-    /// Elements waiting on something, which pulse meanwhile.
+    /// Elements that move of themselves, frame after frame.
     pending: HashSet<Id>,
     /// The tooltip the pointer rests on, and since when (monotonic seconds).
     tip: Option<(Id, f64)>,
@@ -587,7 +588,7 @@ impl<M: Clone> Tree<M> {
             }
         }
         self.show_due_tip(now);
-        // What waits pulses, and keeps frames coming while it does.
+        // What moves of itself moves on, and asks for the frame after.
         for id in &self.pending {
             if let Some(state) = self.states.get_mut(id) {
                 state.phase += dt;
@@ -752,7 +753,8 @@ impl<M: Clone> Tree<M> {
             // What it set moving moves from the next frame: one is asked for.
             self.arrived |= kinds::settle(&el.kind, state);
             if kinds::pending(&el.kind) {
-                // It pulses from the next frame on: one is asked for.
+                // It moves of itself from the next frame on: one is asked
+                // for.
                 self.pending.insert(id);
                 self.arrived = true;
             } else {
@@ -1377,11 +1379,7 @@ impl<M: Clone> Tree<M> {
                 * state.fade.clamp(0.0, 1.0)
                 * if self.dragged() == Some(*id) { 0.3 } else { 1.0 }
                 * node.parent.map_or(1.0, |parent| passed[parent]);
-            let pulse = match &el.kind {
-                Kind::Press(press) if press.pending => 0.65 + 0.35 * (state.phase * std::f32::consts::TAU * 1.2).cos(),
-                _ => 1.0,
-            };
-            passed.push(here * pulse);
+            passed.push(here);
             if here < 1.0 || came < 1.0 {
                 frame.alpha(base_alpha * here);
                 frame.set_offset(base_offset.0, base_offset.1 + (1.0 - came) * 14.0);
@@ -1589,22 +1587,24 @@ mod tests {
     }
 
     #[test]
-    fn what_starts_waiting_asks_for_the_frames_it_pulses_in() {
-        let press = |pending: bool| El::<()>::press(0.0, vec![El::icon("wifi")], Some(())).pending(pending);
+    fn what_waits_on_the_system_asks_for_no_frames() {
+        use crate::el::TileEl;
+        let tile = El::<()>::tile(TileEl {
+            icon: "wifi",
+            title: "Wi-Fi".into(),
+            subtitle: "On".into(),
+            on: true,
+            pending: true,
+            on_press: Some(()),
+            on_more: None,
+        });
         let mut tree = Tree::<()>::default();
         let space = Rect::new(0.0, 0.0, 300.0, 100.0);
-        tree.set(press(false));
+        tree.set(El::column(0.0, vec![tile]));
         tree.layout_with(space, &mut measure);
-        tree.update(1.0, 0.0, &Theme::default());
-        assert_eq!(tree.wake(), None, "at rest");
-        tree.set(press(true));
-        tree.layout_with(space, &mut measure);
-        assert_eq!(
-            tree.wake(),
-            Some(std::time::Duration::ZERO),
-            "waiting, it asks for a frame"
-        );
-        assert!(tree.update(1.0 / 60.0, 0.0, &Theme::default()), "and pulses on");
+        // Laid out and settled, its icon popped in, it keeps still.
+        while tree.update(1.0 / 60.0, 0.0, &Theme::default()) {}
+        assert_eq!(tree.wake(), None, "waiting, it asks for no frame");
     }
 
     #[test]
@@ -1842,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn icons_pop_in_after_the_row_they_come_in_with_and_bounce_when_switched() {
+    fn icons_pop_in_after_the_row_they_come_in_with() {
         use crate::el::TileEl;
         let tile = |on: bool| {
             El::<()>::tile(TileEl {
@@ -1867,10 +1867,10 @@ mod tests {
         assert_eq!(state.pop_wait, STAGGER + POP_AFTER);
         while tree.update(1.0 / 240.0, 0.0, &Theme::default()) {}
         assert_eq!(tree.state(tree.nodes()[3].id).unwrap().pop.value, 1.0);
-        // Switched on: it bounces.
+        // Switched on: its icon stays as it is, at its size.
         tree.set(view(true));
         tree.layout_with(space, &mut |_: &El<()>, _| (10.0, 10.0));
-        assert!(tree.state(tree.nodes()[3].id).unwrap().pop.value < 1.0);
+        assert_eq!(tree.state(tree.nodes()[3].id).unwrap().pop.value, 1.0);
     }
 
     #[test]

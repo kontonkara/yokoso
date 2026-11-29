@@ -344,7 +344,6 @@ fn view(bar: &Bar) -> El<Sent> {
                         Some(say(Msg::Profile(profile))),
                     )
                     .selected(profile == shown)
-                    .pending(state.asked == Some(profile))
                     .key(("power:profile", profile.name()))
                     .width(Size::Fill(1.0))
                     .height(Size::Fill(1.0))
