@@ -176,7 +176,11 @@ impl Bar {
             .filter(|(place, _)| matches!(place, Place::Screen(_) | Place::Window))
             .find_map(|(_, surface)| surface.tree.rect_of("recording"));
         // Its tab in the launcher, to see that it is not cut off.
-        let tab = self.launcher.panel.tree.rect_of(("tab", "Capture"));
+        let tab = self
+            .launcher
+            .panel
+            .tree
+            .rect_of(("tab", super::launcher::Mode::Capture));
         let mut dump = self.shot.dump();
         dump["part"] = json!(part.map(|r| [r.x, r.y, r.w, r.h]));
         dump["tab"] = json!(tab.map(|r| [r.x, r.y, r.w, r.h]));
