@@ -21,8 +21,11 @@ use crate::{
     night::{DAY, Night, WallTimer, white},
 };
 
-/// How often a fade moves the screens on.
-const STEP: Duration = Duration::from_millis(40);
+/// How often a fade moves the screens on: every step is a table for the
+/// compositor to put on a screen, and a screen to draw again, so a fade
+/// asks for about ten a second, smooth enough for a light warming and
+/// little enough that nothing on the desktop stutters meanwhile.
+const STEP: Duration = Duration::from_millis(100);
 
 /// The night light, with what keeps it going.
 pub struct Light {
