@@ -52,6 +52,8 @@
           buildInputs = with pkgs; [
             wayland
             libxkbcommon
+            # The lock screen asks PAM.
+            linux-pam
           ];
           # EGL and GLES are opened at run time, through libglvnd.
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (

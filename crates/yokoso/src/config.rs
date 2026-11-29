@@ -24,6 +24,7 @@ pub struct Config {
     pub launcher: Launcher,
     pub polkit: Polkit,
     pub night: Night,
+    pub lock: Lock,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -889,4 +890,41 @@ fn kelvin<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::E
         )));
     }
     Ok(kelvin)
+}
+
+/// The lock screen, `yokoso lock`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lock {
+    /// The PAM service the password is checked by: a file of that name in
+    /// /etc/pam.d. Where there is none, `login` is asked.
+    pub pam_service: String,
+    /// The time on it, as strftime has it; empty for the bar's.
+    #[serde(deserialize_with = "strftime_or_empty")]
+    pub clock_format: String,
+    /// The date under the time; empty for the bar's.
+    #[serde(deserialize_with = "strftime_or_empty")]
+    pub date_format: String,
+    /// The battery's charge in a corner, where there is a battery.
+    pub show_battery: bool,
+}
+
+impl Default for Lock {
+    fn default() -> Self {
+        Self {
+            pam_service: "yokoso".into(),
+            clock_format: String::new(),
+            date_format: String::new(),
+            show_battery: true,
+        }
+    }
+}
+
+/// A time format, or none.
+fn strftime_or_empty<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+    let format = String::deserialize(from)?;
+    if !format.is_empty() {
+        crate::bar::clock::check(&format).map_err(serde::de::Error::custom)?;
+    }
+    Ok(format)
 }

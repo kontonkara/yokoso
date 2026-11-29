@@ -9,7 +9,7 @@ mod calendar;
 pub mod clock;
 mod control;
 mod history;
-mod keyboard;
+pub mod keyboard;
 mod launcher;
 mod media;
 mod mixer;
@@ -2446,6 +2446,8 @@ impl crate::ipc::Answer for Bar {
                 Ok(json!(null))
             }
             Some("night") => self.night_ask(ui, &words[1..]),
+            // The lock screen is a process of its own: only started here.
+            Some("lock") => crate::lock::spawn().map(|()| json!(null)),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {

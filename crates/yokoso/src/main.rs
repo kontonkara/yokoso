@@ -16,6 +16,7 @@ mod greeter;
 mod icon_theme;
 mod ipc;
 mod launch;
+mod lock;
 mod mpris;
 mod night;
 mod niri;
@@ -23,6 +24,7 @@ mod nm;
 mod nm_wifi;
 mod notes;
 mod notify;
+mod pam;
 mod panel;
 mod polkit;
 mod ppd;
@@ -48,7 +50,8 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
-       yokoso msg [--settings|--greeter] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds], idle <seconds|off>)";
+       yokoso lock                     (locks the session until the password is given; one already locking is left to it)
+       yokoso msg [--settings|--greeter|--lock] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds], idle <seconds|off>)";
 
 fn main() -> ExitCode {
     // First, before any thread: it changes the environment.
@@ -77,7 +80,11 @@ fn main() -> ExitCode {
         Some("msg") if args.get(1).is_some_and(|arg| arg == "--greeter") && args.len() > 2 => {
             ipc::send(greeter::SOCKET, &args[2..])
         }
+        Some("msg") if args.get(1).is_some_and(|arg| arg == "--lock") && args.len() > 2 => {
+            ipc::send(lock::SOCKET, &args[2..])
+        }
         Some("msg") if args.len() > 1 => ipc::send("yokoso", &args[1..]),
+        Some("lock") => lock(),
         Some("settings") => settings(args.get(1)),
         Some("greeter") => greeter(),
         Some("validate") => validate(args.get(1)),
@@ -443,4 +450,40 @@ fn greeter() -> Result<(), String> {
         let _ = std::fs::remove_file(path);
     }
     done
+}
+
+/// The lock screen: locks the session, shows on every output, and ends
+/// once PAM has taken the password. One already locking is left to it.
+/// Refused by the compositor, or the lock taken away: an error. However
+/// it ends but by the password, the session stays as the compositor has
+/// it: locked, if it was.
+fn lock() -> Result<(), String> {
+    if !matches!(ipc::ask(lock::SOCKET, &["ping".to_owned()]), Err(None)) {
+        tracing::info!("a lock screen is there already");
+        return Ok(());
+    }
+    let config = config::load(&config::dir()).unwrap_or_else(|error| {
+        tracing::warn!(%error, "config not read: the defaults are in force");
+        config::Config::default()
+    });
+    let end = std::rc::Rc::new(std::cell::Cell::new(lock::End::default()));
+    let mut socket = None;
+    let done = yokoso_ui::app::run(lock::Lock::new(config, end.clone()), |app| {
+        socket = Some(ipc::listen(&app.ui, lock::SOCKET)?);
+        lock::Lock::start(&mut app.ui, &mut app.shell)
+    });
+    if let Some(path) = socket {
+        let _ = std::fs::remove_file(path);
+    }
+    done?;
+    match end.get() {
+        lock::End::Unlocked => Ok(()),
+        lock::End::Denied => {
+            Err("the compositor would not lock the session: another locker holds it, or it has no way to".into())
+        }
+        lock::End::Lost => Err("the compositor took the lock away".into()),
+        lock::End::Other => {
+            Err("the lock screen ended without unlocking: the session stays as the compositor has it".into())
+        }
+    }
 }

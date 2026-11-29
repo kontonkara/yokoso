@@ -5,6 +5,7 @@
   makeWrapper,
   wayland,
   libxkbcommon,
+  linux-pam,
   libglvnd,
   fontconfig,
 }:
@@ -32,6 +33,8 @@ rustPlatform.buildRustPackage {
   buildInputs = [
     wayland
     libxkbcommon
+    # The lock screen asks PAM.
+    linux-pam
   ];
 
   # The stand needs a compositor and a GPU: its tests run there, not here.
