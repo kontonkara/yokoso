@@ -1272,8 +1272,8 @@ mod tests {
     fn modes_of_scripts_come_after_its_own_each_by_its_prefix() {
         let mut launcher = todo();
         let all = Mode::all(&launcher.custom);
-        assert_eq!(all[..6], Mode::ALL);
-        assert_eq!(all[6..], [Mode::Custom(0), Mode::Custom(1)]);
+        assert_eq!(all[..7], Mode::ALL);
+        assert_eq!(all[7..], [Mode::Custom(0), Mode::Custom(1)]);
         assert_eq!(Mode::Custom(0).name(&launcher.custom), "Todo");
         assert_eq!(Mode::Custom(0).prefix(&launcher.custom), "/todo");
         assert_eq!(Mode::Custom(0).icon(&launcher.custom), "play");

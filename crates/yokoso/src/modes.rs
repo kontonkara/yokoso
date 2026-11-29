@@ -26,8 +26,8 @@ const BYTES: u64 = 4 << 20;
 pub const SETTLE: Duration = Duration::from_millis(200);
 
 /// The words the launcher's own modes are typed and named by: taken.
-pub const TAKEN: [&str; 9] = [
-    "apps", "win", "windows", "calc", "emoji", "file", "files", "set", "settings",
+pub const TAKEN: [&str; 11] = [
+    "apps", "win", "windows", "calc", "emoji", "file", "files", "set", "settings", "shot", "capture",
 ];
 /// A name's letters, at most, and as many modes: their tabs, shown by
 /// their icons but for the one chosen, fit beside the launcher's own.
