@@ -31,6 +31,15 @@ pub struct Target {
     window: wayland_egl::WlEglSurface,
 }
 
+/// The names `prefer_mesa` set, found unset: the shell's own, not for what
+/// it starts.
+static OWN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
+
+/// What `prefer_mesa` put in the environment that was not there before.
+pub fn own_env() -> Vec<&'static str> {
+    OWN.lock().map(|own| own.clone()).unwrap_or_default()
+}
+
 /// Has libglvnd offer only Mesa's EGL. Mesa draws on the GPU the compositor
 /// draws on, while NVIDIA's EGL, loaded first otherwise, wakes a sleeping
 /// discrete GPU only by being loaded. A vendor list of one's own, or
@@ -40,10 +49,13 @@ pub struct Target {
 /// Called first thing in `main`, before any thread exists, as it changes the
 /// environment.
 pub fn prefer_mesa() {
-    let set = |name: &str, value: &str| {
+    let set = |name: &'static str, value: &str| {
         if std::env::var_os(name).is_none() {
             // SAFETY: called before the process has any other thread.
             unsafe { std::env::set_var(name, value) };
+            if let Ok(mut own) = OWN.lock() {
+                own.push(name);
+            }
         }
     };
     set("mesa_glthread", "false");

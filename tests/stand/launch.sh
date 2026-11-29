@@ -6,6 +6,7 @@ mkdir -p "$apps/tools"
 cat >"$out/started.sh" <<'EOT'
 #!/bin/sh
 pwd >"$0.where"
+env >"$0.env"
 echo "$@" >"$0.args"
 EOT
 chmod +x "$out/started.sh"
@@ -40,6 +41,11 @@ for _ in $(seq 30); do
 done
 [ "$(cat "$out/started.sh.where")" = "$out" ] || fail "it started in $(cat "$out/started.sh.where"), not its Path"
 [ "$(cat "$out/started.sh.args")" = "--from" ] || fail "its arguments were $(cat "$out/started.sh.args")"
+# The session's environment, not what the shell set for its own drawing.
+if grep -q "^mesa_glthread=" "$out/started.sh.env"; then
+	fail "it has the shell's own mesa_glthread"
+fi
+grep -q "^__EGL_VENDOR_LIBRARY_FILENAMES=" "$out/started.sh.env" || fail "it lost the session's EGL vendor"
 "$binary" launch tools-stand-tool/other || fail "its action did not start"
 sleep 0.5
 [ "$(cat "$out/started.sh.args")" = "--other" ] || fail "the action ran $(cat "$out/started.sh.args")"

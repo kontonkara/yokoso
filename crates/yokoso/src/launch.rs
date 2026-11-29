@@ -107,6 +107,10 @@ pub fn start(app: &App, action: Option<usize>, terminal: &[String], token: Optio
         // window, once.
         None => run.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID"),
     };
+    // What the shell set for its own drawing stays with it.
+    for name in yokoso_ui::gpu::own_env() {
+        run.env_remove(name);
+    }
     run.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
