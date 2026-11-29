@@ -393,6 +393,31 @@ pub fn refresh(bar: &mut Bar, ui: &mut Ui<Bar>) {
     }
 }
 
+/// What the control center shows of the shell's own state, beside its
+/// pages': it is built anew as that changes, and only then.
+#[derive(PartialEq)]
+pub struct Seen {
+    sound: pw::Sound,
+    mix: crate::pw::mixer::Mix,
+    brightness: Option<f32>,
+    airplane: bool,
+    net: nm::Net,
+    power: crate::upower::Power,
+}
+
+/// What it shows of the shell now; None while it is not open.
+pub fn seen(bar: &Bar) -> Option<Seen> {
+    showing(bar)?;
+    Some(Seen {
+        sound: bar.sound.clone(),
+        mix: bar.control.sound.mix.clone(),
+        brightness: bar.brightness,
+        airplane: bar.airplane,
+        net: bar.net.clone(),
+        power: bar.power,
+    })
+}
+
 /// How large it is, showing `page` or its tiles.
 pub fn size(bar: &Bar, page: Option<&'static str>) -> (f32, f32) {
     let sizes = &bar.theme.sizes;

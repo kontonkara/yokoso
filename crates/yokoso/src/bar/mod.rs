@@ -1927,16 +1927,10 @@ impl Shell for Bar {
     type Message = Message;
 
     fn message(&mut self, ui: &mut Ui<Self>, message: Message) {
-        // What the control center shows of, if it is open.
-        let shown = matches!(
-            &message,
-            Message::Config(_)
-                | Message::Power(_)
-                | Message::Net(_)
-                | Message::Airplane(_)
-                | Message::Sound(_)
-                | Message::Brightness(_)
-        );
+        // What the open control center shows of the shell, to build it anew
+        // only if that changed; with a new config, always.
+        let reload = matches!(&message, Message::Config(_));
+        let seen = control::seen(self);
         self.cause = match &message {
             Message::Config(_) => "config",
             Message::Niri(_) => "niri",
@@ -2088,7 +2082,7 @@ impl Shell for Bar {
                 }
             }
         }
-        if shown {
+        if seen.is_some() && (reload || control::seen(self) != seen) {
             control::refresh(self, ui);
         }
     }
