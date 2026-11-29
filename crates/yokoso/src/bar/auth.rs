@@ -486,9 +486,9 @@ impl Bar {
     fn auth_settle(&mut self, ui: &mut Ui<Self>) {
         if let Some((serial, user, cookie)) = self.auth.take_start() {
             match polkit::helper(&self.config.polkit.helper) {
-                Some(helper) => {
+                Some(source) => {
                     let sender = ui.sender();
-                    let session = Session::start(helper, user, cookie, move |line| {
+                    let session = Session::start(source, user, cookie, move |line| {
                         sender.send(Message::Polkit(Said::Helper(serial, line))).is_ok()
                     });
                     self.auth.started(serial, session);

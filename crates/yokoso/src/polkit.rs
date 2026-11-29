@@ -2,13 +2,15 @@
 //! registers with the authority on the system bus as its session's agent;
 //! the authority then calls it to have someone authenticated for an action,
 //! and waits in that call until it is done or given up. Whether what was
-//! typed is right is for polkit's own helper, a setuid program spoken to in
-//! lines: nothing here checks a password, or keeps one.
+//! typed is right is for polkit's own helper, spoken to in lines: the
+//! program the system runs for whoever connects to its socket, or the
+//! setuid one run here. Nothing here checks a password, or keeps one.
 
 use std::{
     collections::HashMap,
-    io::{BufRead, BufReader, Write},
-    os::unix::fs::MetadataExt,
+    io::{BufRead, BufReader, Read, Write},
+    net::Shutdown,
+    os::unix::{fs::MetadataExt, net::UnixStream},
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -25,7 +27,11 @@ const AUTHORITY_PATH: &str = "/org/freedesktop/PolicyKit1/Authority";
 const AUTHORITY_INTERFACE: &str = "org.freedesktop.PolicyKit1.Authority";
 /// Where the authority finds the agent on the shell's connection.
 pub const PATH: &str = "/org/yokoso/PolicyKit1/AuthenticationAgent";
-/// Where the helper is looked for, where the config names none.
+/// The socket the system's socket-activated helper listens on: where
+/// there is one, no setuid program is needed.
+const SOCKET: &str = "/run/polkit/agent-helper.socket";
+/// Where the setuid helper is looked for, where neither the config names
+/// one nor the system has the socket.
 const HELPERS: [&str; 3] = [
     "/run/wrappers/bin/polkit-agent-helper-1",
     "/usr/lib/polkit-1/polkit-agent-helper-1",
@@ -121,15 +127,57 @@ pub fn wipe(text: &mut String) {
     std::hint::black_box(&bytes);
 }
 
-/// The helper to run: the one the config names, else the first there is.
-pub fn helper(configured: &str) -> Option<String> {
+/// Where the password is checked: the system's socket-activated helper,
+/// which needs no setuid, or polkit's setuid program, run here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The system runs the helper on its socket, for whoever connects:
+    /// who connects is who is authenticated.
+    Socket,
+    /// The program to run, given the user.
+    Suid(String),
+}
+
+/// The helper to ask: the program the config names; else the system's
+/// socket, where it has one; else the first setuid helper there is.
+pub fn helper(configured: &str) -> Option<Source> {
+    let socket = std::path::Path::new(SOCKET).exists();
+    let found = HELPERS.iter().find(|path| std::path::Path::new(path).exists()).copied();
+    helper_in(configured, socket, found)
+}
+
+fn helper_in(configured: &str, socket: bool, found: Option<&str>) -> Option<Source> {
     if !configured.is_empty() {
-        return Some(configured.to_owned());
+        return Some(Source::Suid(configured.to_owned()));
     }
-    HELPERS
-        .iter()
-        .find(|path| std::path::Path::new(path).exists())
-        .map(|path| (*path).to_owned())
+    if socket {
+        return Some(Source::Socket);
+    }
+    found.map(|path| Source::Suid(path.to_owned()))
+}
+
+/// What runs while a password is being checked: the helper's program, or
+/// the connection the system's helper was run for.
+#[derive(Default)]
+enum Running {
+    #[default]
+    None,
+    Program(Child),
+    Socket(UnixStream),
+}
+
+/// Ends what ran: the program killed and waited for, the connection shut.
+fn end(running: Running) {
+    match running {
+        Running::None => {}
+        Running::Program(mut child) => {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        Running::Socket(socket) => {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 /// One run of the helper, for one try at authenticating: on a thread of its
@@ -137,26 +185,23 @@ pub fn helper(configured: &str) -> Option<String> {
 /// helper is stopped.
 pub struct Session {
     answers: mpsc::Sender<String>,
-    child: Arc<Mutex<Option<Child>>>,
+    running: Arc<Mutex<Running>>,
     dropped: Arc<AtomicBool>,
 }
 
 impl Session {
-    /// Runs `helper` for `user` and the request `cookie` names; `heard`
+    /// Asks `source` for `user` and the request `cookie` names; `heard`
     /// gets each of its lines, the last a success, a failure, or that it
     /// is gone.
-    pub fn start(helper: String, user: String, cookie: String, heard: impl Fn(Line) -> bool + Send + 'static) -> Self {
+    pub fn start(source: Source, user: String, cookie: String, heard: impl Fn(Line) -> bool + Send + 'static) -> Self {
         let (answers, asked) = mpsc::channel();
-        let child = Arc::new(Mutex::new(None));
+        let running = Arc::new(Mutex::new(Running::None));
         let dropped = Arc::new(AtomicBool::new(false));
-        let (shared, gone) = (child.clone(), dropped.clone());
+        let (shared, gone) = (running.clone(), dropped.clone());
         let spawned = std::thread::Builder::new().name("polkit-helper".into()).spawn(move || {
-            let last = converse(&helper, &user, &cookie, &asked, &shared, &gone, &heard);
-            let left = shared.lock().expect("not poisoned").take();
-            if let Some(mut child) = left {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            let last = converse(&source, &user, &cookie, &asked, &shared, &gone, &heard);
+            let left = std::mem::take(&mut *shared.lock().expect("not poisoned"));
+            end(left);
             if !gone.load(Ordering::SeqCst) {
                 heard(last);
             }
@@ -166,7 +211,7 @@ impl Session {
         }
         Self {
             answers,
-            child,
+            running,
             dropped,
         }
     }
@@ -180,47 +225,82 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.dropped.store(true, Ordering::SeqCst);
-        if let Some(child) = self.child.lock().expect("not poisoned").as_mut() {
-            let _ = child.kill();
+        let left = std::mem::take(&mut *self.running.lock().expect("not poisoned"));
+        end(left);
+    }
+}
+
+/// What is written to the helper, and what is read of it.
+type Ends = (Box<dyn Write + Send>, Box<dyn Read + Send>);
+
+/// Starts the helper `source` names: the system's, on its socket, told
+/// first who is authenticating; or the program, given the user.
+fn open(source: &Source, user: &str, shared: &Mutex<Running>) -> Result<Ends, Line> {
+    let did_not_start = |said: &str, error: &dyn std::fmt::Display| {
+        tracing::warn!(%error, "polkit's helper did not start: {said}");
+        Line::Gone("The system's authentication helper did not start".into())
+    };
+    match source {
+        Source::Socket => {
+            let socket =
+                UnixStream::connect(SOCKET).map_err(|error| did_not_start("the socket did not take", &error))?;
+            let output = socket
+                .try_clone()
+                .map_err(|error| did_not_start("the socket is one way", &error))?;
+            let mut input = socket
+                .try_clone()
+                .map_err(|error| did_not_start("the socket is one way", &error))?;
+            if input.write_all(user.as_bytes()).is_err() || input.write_all(b"\n").is_err() {
+                return Err(Line::Gone("The system's authentication helper stopped".into()));
+            }
+            *shared.lock().expect("not poisoned") = Running::Socket(socket);
+            Ok((Box::new(input), Box::new(output)))
+        }
+        Source::Suid(helper) => {
+            let run = Command::new(helper)
+                .arg(user)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn();
+            let mut child = match run {
+                Ok(child) => child,
+                Err(error) => {
+                    tracing::warn!(%error, helper, "polkit's helper did not start");
+                    return Err(Line::Gone("The system's authentication helper did not start".into()));
+                }
+            };
+            let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Line::Gone("The system's authentication helper did not start".into()));
+            };
+            *shared.lock().expect("not poisoned") = Running::Program(child);
+            Ok((Box::new(stdin), Box::new(stdout)))
         }
     }
 }
 
 /// Speaks with the helper until it ends; what it ended with.
 fn converse(
-    helper: &str,
+    source: &Source,
     user: &str,
     cookie: &str,
     asked: &mpsc::Receiver<String>,
-    shared: &Mutex<Option<Child>>,
+    shared: &Mutex<Running>,
     gone: &AtomicBool,
     heard: &impl Fn(Line) -> bool,
 ) -> Line {
-    let run = Command::new(helper)
-        .arg(user)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn();
-    let mut child = match run {
-        Ok(child) => child,
-        Err(error) => {
-            tracing::warn!(%error, helper, "polkit's helper did not start");
-            return Line::Gone("The system's authentication helper did not start".into());
-        }
+    let (mut input, output) = match open(source, user, shared) {
+        Ok(pair) => pair,
+        Err(says) => return says,
     };
-    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Line::Gone("The system's authentication helper did not start".into());
-    };
-    *shared.lock().expect("not poisoned") = Some(child);
     let left = || Line::Gone("The system's authentication helper stopped".into());
     // The cookie goes in first, on its input: an argument is seen by all.
-    if stdin.write_all(cookie.as_bytes()).is_err() || stdin.write_all(b"\n").is_err() {
+    if input.write_all(cookie.as_bytes()).is_err() || input.write_all(b"\n").is_err() {
         return left();
     }
-    let mut lines = BufReader::new(stdout);
+    let mut lines = BufReader::new(output);
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -235,7 +315,7 @@ fn converse(
                 let Ok(mut answer) = asked.recv() else {
                     return left();
                 };
-                let wrote = stdin.write_all(answer.as_bytes()).and_then(|()| stdin.write_all(b"\n"));
+                let wrote = input.write_all(answer.as_bytes()).and_then(|()| input.write_all(b"\n"));
                 wipe(&mut answer);
                 if wrote.is_err() {
                     return left();
@@ -547,6 +627,20 @@ mod tests {
             Some(Line::Info("two\nlines".into()))
         );
         assert_eq!(unescape("ends with \\"), "ends with \\");
+    }
+
+    #[test]
+    fn the_helper_is_the_one_named_else_the_socket_else_the_program() {
+        let program = "/run/wrappers/bin/polkit-agent-helper-1";
+        assert_eq!(
+            helper_in("/zyxw/helper", true, Some(program)),
+            Some(Source::Suid("/zyxw/helper".into()))
+        );
+        assert_eq!(helper_in("", true, None), Some(Source::Socket));
+        // The system's, where there is one: it needs no setuid.
+        assert_eq!(helper_in("", true, Some(program)), Some(Source::Socket));
+        assert_eq!(helper_in("", false, Some(program)), Some(Source::Suid(program.into())));
+        assert_eq!(helper_in("", false, None), None);
     }
 
     #[test]
