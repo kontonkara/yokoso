@@ -9,6 +9,7 @@ mod calendar;
 pub mod clock;
 mod control;
 mod history;
+mod idle;
 pub mod keyboard;
 mod launcher;
 mod media;
@@ -70,6 +71,8 @@ pub enum Message {
     Polkit(crate::polkit::Said),
     /// The activation token something waited for, or none.
     Token(activation::Waits, Option<String>),
+    /// What logind says: lock, the machine is about to sleep.
+    Logind(crate::logind::Said),
 }
 
 /// What its parts send when used.
@@ -146,6 +149,8 @@ pub enum Place {
     Auth(OutputId),
     /// The wallpaper, behind everything on a screen.
     Wallpaper(OutputId),
+    /// The dimming over a screen, with no input for a while.
+    Dim(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -210,6 +215,9 @@ pub struct Bar {
     /// The night light: its state and what keeps it going.
     night: night::Light,
     wallpaper: crate::wallpaper::Wallpaper,
+    /// The idle steps as they stand, and where what logind is asked goes.
+    idle: crate::idle::Idle,
+    logind: Option<async_channel::Sender<crate::logind::Ask>>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -295,6 +303,8 @@ impl Bar {
             auth_on: None,
             night,
             wallpaper: crate::wallpaper::Wallpaper::default(),
+            idle: crate::idle::Idle::default(),
+            logind: None,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -348,6 +358,7 @@ impl Bar {
         let sender = ui.sender();
         bar.wallpaper
             .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
+        bar.idle_start(ui);
         bar.arm_clock(ui);
         bar.night_start(ui);
     }
@@ -432,6 +443,7 @@ impl Bar {
                     let clocked = config.bar.clock != self.config.bar.clock;
                     self.config = config;
                     self.night_config(ui);
+                    self.idle_count(ui);
                     if clocked {
                         self.arm_clock(ui);
                     }
@@ -458,6 +470,7 @@ impl Bar {
             | Place::Osd(_)
             | Place::Launcher(_)
             | Place::Auth(_)
+            | Place::Dim(_)
             | Place::Wallpaper(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
@@ -477,6 +490,7 @@ impl Bar {
             | Place::Osd(id)
             | Place::Launcher(id)
             | Place::Auth(id)
+            | Place::Dim(id)
             | Place::Wallpaper(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
                 let output = self
@@ -841,6 +855,7 @@ impl Bar {
             let wallpaper = self.wallpaper.surfaces(outputs).into_iter();
             all.extend(wallpaper.map(|(output, spec)| (Place::Wallpaper(output), Spec::Layer(spec))));
         }
+        all.extend(self.idle_surfaces(outputs));
         all
     }
 
@@ -1206,6 +1221,7 @@ impl Bar {
             | Place::Osd(id)
             | Place::Launcher(id)
             | Place::Auth(id)
+            | Place::Dim(id)
             | Place::Wallpaper(id) => Some(id),
             Place::Window => None,
         };
@@ -1948,12 +1964,14 @@ impl Shell for Bar {
             Message::Control(_) => "control",
             Message::Polkit(_) => "polkit",
             Message::Token(..) => "activation",
+            Message::Logind(_) => "logind",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
             Message::Config(loaded) => self.apply(ui, *loaded),
             Message::Control(heard) => control::heard(self, ui, heard),
             Message::Polkit(said) => self.polkit_said(ui, said),
+            Message::Logind(said) => self.logind_said(ui, said),
             Message::Notes(said) => self.notified(ui, said),
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
@@ -2085,6 +2103,11 @@ impl Shell for Bar {
         if seen.is_some() && (reload || control::seen(self) != seen) {
             control::refresh(self, ui);
         }
+    }
+
+    fn idle(&mut self, ui: &mut Ui<Self>, id: yokoso_ui::idle::IdleId, event: yokoso_ui::idle::IdleEvent) {
+        self.cause = "idle";
+        self.idle_heard(ui, id, event);
     }
 
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
@@ -2257,6 +2280,9 @@ impl Shell for Bar {
         if let Place::Auth(_) = key {
             return self.auth.update(time.dt as f32, time.now, &self.theme);
         }
+        if let Place::Dim(_) = key {
+            return self.idle.update(time.now, &self.config.idle, self.theme.motion.mode);
+        }
         if let Place::Launcher(_) = key {
             return self.launcher.update(time.dt as f32, time.now, &self.theme);
         }
@@ -2305,6 +2331,9 @@ impl Shell for Bar {
         if let Place::Wallpaper(output) = key {
             let background = self.theme.colors.surface;
             self.wallpaper.layout(output, view, &self.config.wallpaper, background);
+            return;
+        }
+        if let Place::Dim(_) = key {
             return;
         }
         if let Place::Launcher(_) = key {
@@ -2405,6 +2434,10 @@ impl Shell for Bar {
             self.wallpaper.render(output, frame);
             return;
         }
+        if let Place::Dim(_) = key {
+            self.idle_render(frame);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.render(frame, theme);
             return;
@@ -2468,6 +2501,9 @@ impl Shell for Bar {
         if let Place::Auth(_) = key {
             return self.auth.wake();
         }
+        if let Place::Dim(_) = key {
+            return None;
+        }
         if let Place::Launcher(_) = key {
             return self.launcher.wake();
         }
@@ -2521,6 +2557,7 @@ impl crate::ipc::Answer for Bar {
             Some("night") => self.night_ask(ui, &words[1..]),
             // The lock screen is a process of its own: only started here.
             Some("lock") => crate::lock::spawn().map(|()| json!(null)),
+            Some("idle") => self.idle_ask(ui, &words[1..]),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2669,6 +2706,7 @@ impl crate::ipc::Answer for Bar {
                 "mixer": control::sound::dump(self),
                 "night": self.night_dump(ui),
                 "control": control::dump(self),
+                "idle": self.idle.dump(&self.config.idle),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,
