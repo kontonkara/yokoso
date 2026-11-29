@@ -4,7 +4,8 @@
 # as it is used, and Escape steps back, then closes. Open and settled, it
 # draws nothing.
 dump() { "$binary" msg dump; }
-cc() { dump | jq -c ".control${1:+.$1}"; }
+# What the control center says, or `jq-filter` of it.
+cc() { dump | jq -c ".control | ${1:-.}"; }
 # Waits up to two seconds for `jq-filter` on the dump to say `want`.
 until_says() {
 	for _ in $(seq 20); do
@@ -38,23 +39,25 @@ asked() {
 batch 0.125 false
 until_says .sound.volume 0.5
 echo 0.40 >&4
-[ "$(cc open)" = false ] || fail "open before it was asked for: $(cc)"
+[ "$(cc .open)" = false ] || fail "open before it was asked for: $(cc)"
 
 # By a word: at its tiles, all the config names, each inside the panel.
 "$binary" msg control open
 until_says .control.open true
-[ "$(cc page)" = null ] || fail "opened at $(cc page), not its tiles"
+[ "$(cc .page)" = null ] || fail "opened at $(cc .page), not its tiles"
 sleep 0.8
 shot open
 [ "$(cc '[.tiles[].id]')" = '["wifi","bluetooth","airplane","night","power","awake","probe"]' ] || fail "its tiles are $(cc '[.tiles[].id]')"
 cc | jq -e '.rect as $r | [.volume, .brightness, .mute, (.tiles[].rect)] | all(. != null and .[0] >= $r[0] and .[1] >= $r[1] and .[0] + .[2] <= $r[0] + $r[2] + 0.5 and .[1] + .[3] <= $r[1] + $r[3] + 0.5)' >/dev/null ||
 	fail "not all of it is inside it: $(cc)"
 # Pages not written yet say so on their tiles.
-[ "$(tile bluetooth line)" = '"Not available"' ] || fail "Bluetooth's tile says $(tile bluetooth line)"
-[ "$(tile bluetooth page)" = null ] || fail "Bluetooth's tile has a page"
-clear_of_minute
+[ "$(cc '[.tiles[] | select(.page == null and .id != "airplane" and .id != "awake") | .line] | all(. == "Not available")')" = true ] ||
+	fail "a tile with no page says more: $(cc .tiles)"
+# Longer than the services out of reach take to say so again: that changes
+# nothing it shows. Clear of the minute's turn all the while.
+[ "$(date +%S)" -lt 50 ] || sleep $((61 - $(date +%S)))
 before=$(frames)
-sleep 1.5
+sleep 5.5
 after=$(frames)
 [ "$before" = "$after" ] || fail "open and settled, it drew $((after - before)) frames"
 
@@ -74,7 +77,7 @@ asked 'set-mute @DEFAULT_AUDIO_SINK@ toggle'
 at .brightness 0.25 0.5
 click
 sleep 0.4
-dump | jq -e '.control.level >= 0.18 and .control.level <= 0.32' >/dev/null || fail "the backlight is at $(cc level)"
+dump | jq -e '.control.level >= 0.18 and .control.level <= 0.32' >/dev/null || fail "the backlight is at $(cc .level)"
 
 # Airplane mode: its tile asks the radios, waits, and says what they say.
 [ "$(tile airplane on)" = false ] || fail "airplane mode on at first"
@@ -93,7 +96,7 @@ click
 until_says .control.page '"probe"'
 sleep 0.6
 shot page
-[ "$(cc back)" != null ] || fail "no way back on the page"
+[ "$(cc .back)" != null ] || fail "no way back on the page"
 tall=$(cc '.rect[3]')
 # Used, it grows.
 read -r x y <<EOT
@@ -104,18 +107,21 @@ click
 click
 until_says .control.pages.probe.pressed 2
 sleep 0.5
-cc | jq -e ".rect[3] > $tall" >/dev/null || fail "two lines more, and as tall as before: $(cc rect)"
+cc | jq -e ".rect[3] > $tall" >/dev/null || fail "two lines more, and as tall as before: $(cc .rect)"
 shot grown
-sleep 1
+# The pointer off the button it pressed, and its hover gone.
+move 400 600
+sleep 1.5
 clear_of_minute
 before=$(frames)
+causes=$(dump | jq -c .redrawn)
 sleep 1.5
 after=$(frames)
-[ "$before" = "$after" ] || fail "at a page and settled, it drew $((after - before)) frames"
+[ "$before" = "$after" ] || fail "at a page and settled, it drew $((after - before)) frames: $causes then $(dump | jq -c .redrawn)"
 # Escape steps back to the tiles, then closes.
 wtype -k Escape
 until_says .control.page null
-[ "$(cc open)" = true ] || fail "Escape on a page closed it all"
+[ "$(cc .open)" = true ] || fail "Escape on a page closed it all"
 sleep 0.5
 [ "$(tile probe line)" = '"Pressed 2"' ] || fail "the probe's tile says $(tile probe line)"
 wtype -k Escape
@@ -139,7 +145,7 @@ printf '[bar.sound]\non_click = ["true"]\n' >>"$XDG_CONFIG_HOME/yokoso/config.to
 sleep 0.6
 click
 sleep 0.4
-[ "$(cc open)" = false ] || fail "a part with a command of its own opened the control center"
+[ "$(cc .open)" = false ] || fail "a part with a command of its own opened the control center"
 
 # By words: a page by its name, toggled away; one that is not, refused.
 "$binary" msg control toggle probe
