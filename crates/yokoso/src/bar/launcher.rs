@@ -1147,12 +1147,12 @@ impl Launcher {
                     if named {
                         face.push(El::text(name.clone(), Type::Label));
                     }
-                    let press = El::press(6.0, face, Some(Msg::Tab(mode)))
+                    El::press(6.0, face, Some(Msg::Tab(mode)))
                         .selected(mode == tab)
                         .padding(Edges::xy(7.0, 6.0))
                         .key(("tab", mode))
-                        .glide();
-                    if named { press } else { press.tooltip(name) }
+                        .tooltip(name)
+                        .glide()
                 })
                 .collect(),
         )
