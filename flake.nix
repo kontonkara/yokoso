@@ -19,12 +19,17 @@
       });
 
       homeManagerModules.default = import ./nix/hm-module.nix self;
+      nixosModules.default = import ./nix/nixos-module.nix self;
 
-      # The Home Manager module evaluated with what it is given, and what it
-      # writes read by yokoso itself.
+      # The modules evaluated with what they are given, and what they write
+      # read by yokoso itself.
       checks = forAllSystems (pkgs: {
         hm-module = pkgs.callPackage ./nix/hm-check.nix {
           module = self.homeManagerModules.default;
+          yokoso = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        };
+        nixos-module = pkgs.callPackage ./nix/nixos-check.nix {
+          module = self.nixosModules.default;
           yokoso = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
         };
       });
