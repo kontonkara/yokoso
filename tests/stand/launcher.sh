@@ -246,3 +246,25 @@ sleep 0.3
 	fail "typed after Ctrl+3, it is in $(launcher mode) with $(launcher query)"
 wtype -k Escape
 until_shown 0
+
+# A press on the panel off the search (its edge, the list's empty end)
+# leaves the keys with the search.
+"$binary" launcher open "zyxw"
+until_shown 1
+sleep 0.5
+read -r x y w h <<EOT
+$(launcher 'shape | "\(.[0] | floor) \(.[1] | floor) \(.[2] | floor) \(.[3] | floor)"')
+EOT
+move $((x + 4)) $((y + h - 4))
+click
+sleep 0.2
+wtype "a"
+sleep 0.3
+move $((x + w / 2)) $((y + h - 30))
+click
+sleep 0.2
+wtype "b"
+sleep 0.3
+[ "$(launcher query)" = zyxwab ] || fail "typed after a press on the panel, the search has $(launcher query)"
+wtype -k Escape
+until_shown 0
