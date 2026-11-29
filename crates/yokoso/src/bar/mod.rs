@@ -985,14 +985,14 @@ impl Bar {
     }
 
     /// A toast's action, the default one for a click on it: the app told,
-    /// the toast gone, and the notification with it unless it stays.
-    fn toast_action(&mut self, ui: &mut Ui<Self>, id: u32, key: &str) {
-        self.tell(notify::Ask::Invoke(id, key.to_owned(), None));
+    /// with a token for the window it shows, the toast gone, and the
+    /// notification with it unless it stays.
+    fn toast_action(&mut self, ui: &mut Ui<Self>, place: Place, id: u32, key: &str) {
         let resident = self.toast_notes.get(&id).is_some_and(|n| n.resident);
         self.leave_toast(ui, id);
-        if !resident && self.notes.remove(id).is_some() {
-            self.tell(notify::Ask::Closed(id, notify::Reason::Dismissed));
-        }
+        let closes = !resident && self.notes.remove(id).is_some();
+        let key = key.to_owned();
+        self.with_token(ui, place, activation::Waits::Invoke { id, key, closes });
         self.changed(ui);
     }
 
@@ -1329,17 +1329,16 @@ impl Bar {
                 self.changed(ui);
             }
             Msg::HistoryOpen(id) => {
-                self.tell(notify::Ask::Invoke(*id, "default".into(), None));
                 let resident = self.notes.list.iter().any(|n| n.id == *id && n.resident);
-                if !resident && self.notes.remove(*id).is_some() {
-                    self.tell(notify::Ask::Closed(*id, notify::Reason::Dismissed));
-                }
+                let closes = !resident && self.notes.remove(*id).is_some();
+                let (id, key) = (*id, "default".to_owned());
+                self.with_token(ui, place, activation::Waits::Invoke { id, key, closes });
                 self.close(ui);
                 self.changed(ui);
             }
             Msg::Control(msg) => control::act(self, ui, msg),
-            Msg::ToastOpen(id) => self.toast_action(ui, *id, "default"),
-            Msg::ToastAction(id, key) => self.toast_action(ui, *id, key),
+            Msg::ToastOpen(id) => self.toast_action(ui, place, *id, "default"),
+            Msg::ToastAction(id, key) => self.toast_action(ui, place, *id, key),
             Msg::ToastClose(id) => self.leave_toast(ui, *id),
             Msg::ToastDraft(id, text) => {
                 self.drafts.insert(*id, text.clone());

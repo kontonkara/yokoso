@@ -1,14 +1,14 @@
 //! What waits for an activation token: something the launcher starts, a
-//! tray item's answer to a click. A token is asked for on the surface the
-//! input came to, and what waited goes on as it comes, or without one
-//! where the compositor gives none: the window that shows for it takes the
-//! focus, an application already running brought to the front as well as
-//! one just started.
+//! tray item's answer to a click, a notification's action. A token is
+//! asked for on the surface the input came to, and what waited goes on as
+//! it comes, or without one where the compositor gives none: the window
+//! that shows for it takes the focus, an application already running
+//! brought to the front as well as one just started.
 
 use yokoso_ui::app::Ui;
 
 use super::{Bar, Message, Place, launcher};
-use crate::sni;
+use crate::{notify, sni};
 
 /// What goes on once the token is there.
 #[derive(Debug, PartialEq)]
@@ -17,6 +17,10 @@ pub enum Waits {
     Start(Box<launcher::Start>),
     /// Something asked of a tray item: the token is given to it first.
     Tray(sni::Ask),
+    /// A notification's action: its app is told the token, then the
+    /// action; then that the notification is closed, where the action
+    /// closes it.
+    Invoke { id: u32, key: String, closes: bool },
 }
 
 impl Bar {
@@ -34,6 +38,12 @@ impl Bar {
                     self.ask_tray(sni::Ask::Token(ask.address().to_owned(), token));
                 }
                 self.ask_tray(ask);
+            }
+            Waits::Invoke { id, key, closes } => {
+                self.tell(notify::Ask::Invoke(id, key, token));
+                if closes {
+                    self.tell(notify::Ask::Closed(id, notify::Reason::Dismissed));
+                }
             }
         }
     }
