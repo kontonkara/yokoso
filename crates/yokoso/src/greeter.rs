@@ -18,11 +18,15 @@ use yokoso_ui::{
     el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
     input::Input,
     motion::Mode,
+    picture::Picture,
     text::Text,
     theme::Theme,
 };
 
-use crate::greetd::{Ask, Failure, Request, Response};
+use crate::{
+    face, files,
+    greetd::{Ask, Failure, Request, Response},
+};
 
 /// Its socket for `yokoso msg --greeter`, and its window's app id.
 pub const SOCKET: &str = "yokoso-greeter";
@@ -40,6 +44,10 @@ pub enum Message {
     Greetd(Result<Response, String>),
     /// What logind lets be done: suspend, restart, power off.
     Power([bool; 3]),
+    /// Blurred wallpaper backdrop, when configured and readable.
+    Backdrop(Option<Picture>),
+    /// Circular avatar for the currently selected user.
+    Avatar(String, Option<Picture>),
 }
 
 /// What its elements tell it.
@@ -291,6 +299,11 @@ pub struct Greeter {
     started: bool,
     /// The element the keys go to after the next layout.
     focus: Option<&'static str>,
+    /// Configured wallpaper path and its blurred backdrop.
+    wallpaper_path: String,
+    backdrop: Option<Picture>,
+    /// Avatar of the active user, if readable from AccountsService.
+    avatar: Option<Picture>,
 }
 
 impl Greeter {
@@ -337,6 +350,9 @@ impl Greeter {
             aside: 0.0,
             refused: 0,
             started: false,
+            wallpaper_path: config.wallpaper.path.clone(),
+            backdrop: None,
+            avatar: None,
         }
     }
 
@@ -356,6 +372,20 @@ impl Greeter {
         if let Err(error) = asked {
             tracing::warn!(%error, "no thread for logind");
         }
+        let wall = (!shell.wallpaper_path.is_empty()).then(|| files::root(&shell.wallpaper_path));
+        let user = shell.user.trim().to_owned();
+        let bg = shell.theme.colors.surface;
+        let sender = ui.sender();
+        let _ = std::thread::Builder::new().name("greeter-art".into()).spawn(move || {
+            if !user.is_empty() {
+                let av = face::avatar(&user, None);
+                let _ = sender.send(Message::Avatar(user, av));
+            }
+            if let Some(path) = wall {
+                let pic = face::backdrop(&path, (1280, 720), bg);
+                let _ = sender.send(Message::Backdrop(pic));
+            }
+        });
         let minute = || Duration::from_millis(60_000 - (now_ms() % 60_000) + 20);
         let _ = ui
             .handle()
@@ -583,7 +613,30 @@ impl Greeter {
             .width(Size::Fill(1.0))
             .key("answer");
         let answer = if secret { answer.password() } else { answer };
-        let mut lines = vec![user, answer];
+        let avatar = if let Some(pic) = &self.avatar {
+            El::picture(pic.clone())
+                .width(Size::Fixed(72.0))
+                .height(Size::Fixed(72.0))
+        } else {
+            let badge = El::row(
+                0.0,
+                vec![
+                    El::spacer(),
+                    El::text(face::initials(self.user.trim()), Type::Title)
+                        .weight(600.0)
+                        .ink(Ink::Primary),
+                    El::spacer(),
+                ],
+            )
+            .align(Align::Center)
+            .width(Size::Fixed(72.0))
+            .height(Size::Fixed(72.0));
+            El::card(CardStyle::Filled, None, 0.0, vec![badge])
+                .width(Size::Fixed(72.0))
+                .height(Size::Fixed(72.0))
+        };
+        let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
+        let mut lines = vec![avatar_row, user, answer];
         lines.extend(self.told.iter().map(|(wrong, text)| {
             El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant })
         }));
@@ -610,7 +663,7 @@ impl Greeter {
                     .rolling()
                     .key("clock"),
                 El::text(now.format("%A, %-d %B").to_string(), Type::Title).ink(Ink::OnSurfaceVariant),
-                El::card(CardStyle::Filled, None, sizes.gap, lines)
+                El::card(CardStyle::Elevated, None, sizes.gap, lines)
                     .padding(Edges::all(sizes.pad * 1.5))
                     .width(Size::Fixed(400.0))
                     .key("card"),
@@ -618,6 +671,7 @@ impl Greeter {
                 El::row(sizes.gap, power).key("powers"),
             ],
         )
+        .stagger()
         .align(Align::Center)
         .padding(Edges::all(sizes.pad * 2.0))
         .fill()
@@ -652,6 +706,16 @@ impl Shell for Greeter {
         match message {
             Message::Greetd(response) => self.answered(ui, response),
             Message::Power(power) => self.power = power,
+            Message::Backdrop(backdrop) => {
+                if backdrop.is_some() {
+                    self.backdrop = backdrop;
+                }
+            }
+            Message::Avatar(user, avatar) => {
+                if user == self.user.trim() {
+                    self.avatar = avatar;
+                }
+            }
         }
         self.stale = true;
         ui.dirty_all();
@@ -712,11 +776,12 @@ impl Shell for Greeter {
 
     fn render(&self, _: Place, frame: &mut Frame) {
         let view = frame.view();
-        frame.fill(
-            Rect::new(0.0, 0.0, view.width, view.height),
-            0.0,
-            self.theme.colors.surface,
-        );
+        let full = Rect::new(0.0, 0.0, view.width, view.height);
+        frame.fill(full, 0.0, self.theme.colors.surface);
+        if let Some(backdrop) = &self.backdrop {
+            frame.picture(backdrop, full);
+            frame.fill(full, 0.0, self.theme.colors.surface.alpha(0.45));
+        }
         frame.set_offset(self.aside, 0.0);
         self.tree.paint(frame, &self.theme);
         frame.set_offset(0.0, 0.0);
