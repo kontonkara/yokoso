@@ -26,6 +26,7 @@ pub struct Config {
     pub night: Night,
     pub lock: Lock,
     pub control: Control,
+    pub idle: Idle,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -951,4 +952,71 @@ fn strftime_or_empty<'de, D: serde::Deserializer<'de>>(from: D) -> Result<String
         crate::bar::clock::check(&format).map_err(serde::de::Error::custom)?;
     }
     Ok(format)
+}
+
+/// With no input for a while: the screens dim, the session locks, the
+/// screens go off, the machine sleeps. Each after its own seconds with no
+/// input, 0 for never; what keeps the screen awake, as a film playing,
+/// holds them all off.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Idle {
+    /// Seconds until the screens dim, a warning of what comes next.
+    pub dim: u32,
+    /// Seconds until the session locks.
+    pub lock: u32,
+    /// Seconds until the screens go off.
+    pub screens_off: u32,
+    /// Seconds until the machine is suspended.
+    pub suspend: u32,
+    /// Seconds the dimming takes to come, and how dark it gets, 0 to 1.
+    #[serde(deserialize_with = "not_negative")]
+    pub dim_fade: f32,
+    #[serde(deserialize_with = "share")]
+    pub dim_opacity: f32,
+    /// What locks the session, as words: by a step here, when the system
+    /// asks for it, and before the machine sleeps.
+    #[serde(deserialize_with = "command")]
+    pub lock_command: Vec<String>,
+    /// The session locks before the machine sleeps.
+    pub lock_before_sleep: bool,
+}
+
+impl Default for Idle {
+    fn default() -> Self {
+        Self {
+            dim: 240,
+            lock: 300,
+            screens_off: 330,
+            suspend: 0,
+            dim_fade: 3.0,
+            dim_opacity: 0.7,
+            lock_command: vec!["yokoso".into(), "lock".into()],
+            lock_before_sleep: true,
+        }
+    }
+}
+
+fn not_negative<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let seconds = f32::deserialize(deserializer)?;
+    if !(seconds >= 0.0 && seconds.is_finite()) {
+        return Err(serde::de::Error::custom(format!("{seconds} is not a time: 0 or more")));
+    }
+    Ok(seconds)
+}
+
+fn share<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let share = f32::deserialize(deserializer)?;
+    if !(0.0..=1.0).contains(&share) {
+        return Err(serde::de::Error::custom(format!("{share} is not between 0 and 1")));
+    }
+    Ok(share)
+}
+
+fn command<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let words = Vec::<String>::deserialize(deserializer)?;
+    if words.first().is_none_or(String::is_empty) {
+        return Err(serde::de::Error::custom("a command needs a program: its first word"));
+    }
+    Ok(words)
 }
