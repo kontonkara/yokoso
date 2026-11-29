@@ -91,9 +91,11 @@ impl Shell for Probe {
     }
 
     fn clipboard(&mut self, ui: &mut Ui<Self>, event: yokoso_ui::data_control::Event) {
-        self.heard = self.clipboard.event(event);
-        self.field.clear();
-        ui.dirty_all();
+        if let Some(heard) = self.clipboard.event(ui, event) {
+            self.heard = heard;
+            self.field.clear();
+            ui.dirty_all();
+        }
     }
 
     fn idle(&mut self, ui: &mut Ui<Self>, id: IdleId, event: IdleEvent) {
@@ -510,6 +512,7 @@ impl crate::ipc::Answer for Probe {
         use serde_json::json;
         match words.first().map(String::as_str) {
             Some("ping") => Ok(json!("pong")),
+            Some("clipboard") => self.clipboard.answer(ui, &words[1..]),
             Some("overlay") => {
                 let on = match words.get(1).map(String::as_str) {
                     Some("on") => true,
@@ -561,7 +564,7 @@ impl crate::ipc::Answer for Probe {
                     LockState::Asked => "asked",
                     LockState::Locked => "locked",
                 },
-                "clipboard": self.clipboard.dump(),
+                "clipboard": self.clipboard.dump(ui),
                 "idle": self.idle.dump(ui),
                 "outputs": ui.outputs().iter().map(|o| json!({
                     "name": o.name, "description": o.description, "size": o.size,
