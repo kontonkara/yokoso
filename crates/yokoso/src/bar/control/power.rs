@@ -338,15 +338,18 @@ fn view(bar: &Bar) -> El<Sent> {
                 .offered
                 .iter()
                 .map(|&profile| {
-                    El::press(
+                    // Its name in the middle of the segment, clear of both
+                    // its edges.
+                    let name = El::row(
                         0.0,
-                        vec![El::text(label(profile), Type::Label)],
-                        Some(say(Msg::Profile(profile))),
+                        vec![El::spacer(), El::text(label(profile), Type::Label), El::spacer()],
                     )
-                    .selected(profile == shown)
-                    .key(("power:profile", profile.name()))
-                    .width(Size::Fill(1.0))
-                    .height(Size::Fill(1.0))
+                    .width(Size::Fill(1.0));
+                    El::press(0.0, vec![name], Some(say(Msg::Profile(profile))))
+                        .selected(profile == shown)
+                        .key(("power:profile", profile.name()))
+                        .width(Size::Fill(1.0))
+                        .height(Size::Fill(1.0))
                 })
                 .collect();
             parts.push(El::row(4.0, choices).key("power:profiles").height(Size::Fixed(SEGMENT)));
