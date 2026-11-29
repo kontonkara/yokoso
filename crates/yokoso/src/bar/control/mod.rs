@@ -587,7 +587,7 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
             );
             head.push(
                 El::press(6.0, parts, page("power").map(|_| Sent::Control(Msg::Page("power"))))
-                    .padding(Edges::xy(6.0, 4.0))
+                    .padding(Edges::all(6.0))
                     .key("control:battery"),
             );
             head.push(El::spacer());
@@ -622,7 +622,8 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
             "chevron-right",
             "control:sound",
             Some(Sent::Control(Msg::Page("sound"))),
-        ),
+        )
+        .tooltip("Sound"),
         None => room(),
     };
     rows.push(match &bar.sound {

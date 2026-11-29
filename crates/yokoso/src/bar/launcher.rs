@@ -1283,7 +1283,7 @@ impl Launcher {
             }
         }
         // A press on it took the keys off the search: they go back.
-        let search = ("search", self.mode.map(|mode| mode.name(&self.custom)));
+        let search = ("search", self.mode);
         if let Input::Release { .. } = input
             && self.panel.tree.state_of(search).is_none_or(|state| !state.editing)
         {

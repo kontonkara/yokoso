@@ -121,6 +121,7 @@ pub fn view(list: &[Notification], rows: &[Row], quiet: bool, theme: &Theme) -> 
         vec![
             El::text("Notifications", Type::Title)
                 .weight(600.0)
+                .ellipsis()
                 .width(Size::Fill(1.0))
                 .key("title"),
             El::text("Do not disturb", Type::Label).ink(faint).key("quiet-label"),
