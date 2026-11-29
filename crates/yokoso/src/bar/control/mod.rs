@@ -25,7 +25,7 @@ use yokoso_ui::{
     Rect,
     app::{OutputId, Ui},
     calloop::timer::{TimeoutAction, Timer},
-    el::{Align, Edges, El, Size, TileEl, Type},
+    el::{Align, Edges, El, Ink, Size, TileEl, Type},
 };
 
 use super::{Bar, Message, Msg as Sent, Place, popup};
@@ -434,11 +434,11 @@ pub fn size(bar: &Bar, page: Option<&'static str>) -> (f32, f32) {
     (width, height + 2.0 * sizes.pad)
 }
 
-/// How tall `levels` sliders over `tiles` tiles are, the tiles two to a row,
-/// `gap` between the rows.
+/// How tall the head, `levels` sliders and `tiles` tiles are, the tiles two to
+/// a row, `gap` between the rows.
 fn home_tall(levels: usize, tiles: usize, gap: f32) -> f32 {
     let rows = tiles.div_ceil(2);
-    levels as f32 * ROW + rows as f32 * TILE + (levels + rows).saturating_sub(1) as f32 * gap
+    HEAD + levels as f32 * ROW + rows as f32 * TILE + (levels + rows) as f32 * gap
 }
 
 /// A tile as it shows: its place in the config, its look, and its page.
@@ -551,11 +551,57 @@ fn level(start: El<Sent>, slider: El<Sent>, end: El<Sent>, gap: f32) -> El<Sent>
         .height(Size::Fixed(ROW))
 }
 
-/// The sliders and the tiles.
+/// The head, the sliders, and the tiles.
 fn home(bar: &Bar) -> Vec<El<Sent>> {
     let gap = bar.theme.sizes.gap;
     let room = || El::spacer().width(Size::Fixed(ROW)).height(Size::Fixed(ROW));
-    let mut rows = Vec::new();
+    let mut head = Vec::new();
+    match &bar.power {
+        crate::upower::Power::Battery(battery) => {
+            let ink = super::battery::ink(battery, &bar.theme);
+            let level = (battery.percentage as f32 / 100.0).clamp(0.0, 1.0);
+            let mut parts = Vec::new();
+            if matches!(battery.charge, crate::upower::Charge::Charging) {
+                parts.push(El::icon("bolt").ink(ink));
+            }
+            parts.push(El::battery(level, ink));
+            parts.push(
+                El::text(super::battery::about(battery), Type::Label)
+                    .ink(Ink::OnSurfaceVariant)
+                    .ellipsis(),
+            );
+            head.push(
+                El::press(6.0, parts, page("power").map(|_| Sent::Control(Msg::Page("power"))))
+                    .padding(Edges::xy(6.0, 4.0))
+                    .key("control:battery"),
+            );
+            head.push(El::spacer());
+        }
+        _ => {
+            head.push(
+                El::text("Control center", Type::Title)
+                    .weight(600.0)
+                    .width(Size::Fill(1.0))
+                    .key("control:title"),
+            );
+        }
+    }
+    head.push(
+        El::press(
+            0.0,
+            vec![El::icon("tune").ink(Ink::OnSurfaceVariant)],
+            Some(Sent::Settings("control")),
+        )
+        .padding(Edges::all(6.0))
+        .tooltip("Control center settings")
+        .key("control:settings"),
+    );
+    let mut rows = vec![
+        El::row(gap, head)
+            .align(Align::Center)
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(HEAD)),
+    ];
     let more = match page("sound") {
         Some(_) => round(
             "chevron-right",
@@ -691,6 +737,8 @@ pub fn dump(bar: &Bar) -> Value {
         "brightness": keyed("control:brightness"),
         "level": bar.brightness,
         "back": keyed("control:back"),
+        "battery": keyed("control:battery"),
+        "settings": keyed("control:settings"),
         "awake": bar.control.awake(),
         "tiles": tiles(bar).iter().map(|shown| json!({
             "id": shown.id,
@@ -710,10 +758,10 @@ mod tests {
 
     #[test]
     fn it_is_as_tall_as_its_sliders_and_its_rows_of_tiles() {
-        assert_eq!(home_tall(1, 6, 8.0), ROW + 3.0 * TILE + 3.0 * 8.0);
+        assert_eq!(home_tall(1, 6, 8.0), HEAD + ROW + 3.0 * TILE + 4.0 * 8.0);
         // One tile left over has a row of its own.
-        assert_eq!(home_tall(2, 3, 8.0), 2.0 * ROW + 2.0 * TILE + 3.0 * 8.0);
-        assert_eq!(home_tall(1, 0, 8.0), ROW);
+        assert_eq!(home_tall(2, 3, 8.0), HEAD + 2.0 * ROW + 2.0 * TILE + 4.0 * 8.0);
+        assert_eq!(home_tall(1, 0, 8.0), HEAD + ROW + 8.0);
     }
 
     #[test]

@@ -60,6 +60,17 @@ click
 until_page notifications
 [ "$(niri msg -j windows | jq '[.[] | select(.app_id == "yokoso-settings")] | length')" = 1 ] || fail "a second window"
 
+# The gear in the control center: the same window, at control.
+"$binary" msg control open >/dev/null
+sleep 0.8
+read -r cx cy <<EOT
+$(dump | jq -c '.control.settings' | centre)
+EOT
+move "$cx" "$cy"
+click
+until_page control
+[ "$(niri msg -j windows | jq '[.[] | select(.app_id == "yokoso-settings")] | length')" = 1 ] || fail "a second window"
+
 # By a word to the shell.
 "$binary" msg settings look >/dev/null
 until_page look

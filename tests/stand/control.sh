@@ -48,7 +48,7 @@ until_says .control.open true
 sleep 0.8
 shot open
 [ "$(cc '[.tiles[].id]')" = '["wifi","bluetooth","airplane","night","power","awake","probe"]' ] || fail "its tiles are $(cc '[.tiles[].id]')"
-cc | jq -e '.rect as $r | [.volume, .brightness, .mute, (.tiles[].rect)] | all(. != null and .[0] >= $r[0] and .[1] >= $r[1] and .[0] + .[2] <= $r[0] + $r[2] + 0.5 and .[1] + .[3] <= $r[1] + $r[3] + 0.5)' >/dev/null ||
+cc | jq -e '.rect as $r | [.settings, .volume, .brightness, .mute, (.tiles[].rect)] | all(. != null and .[0] >= $r[0] and .[1] >= $r[1] and .[0] + .[2] <= $r[0] + $r[2] + 0.5 and .[1] + .[3] <= $r[1] + $r[3] + 0.5)' >/dev/null ||
 	fail "not all of it is inside it: $(cc)"
 # Pages not written yet say so on their tiles.
 [ "$(cc '[.tiles[] | select(.page == null and .id != "airplane" and .id != "awake") | .line] | all(. == "Not available")')" = true ] ||
