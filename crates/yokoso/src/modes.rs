@@ -496,8 +496,12 @@ mod tests {
         assert_eq!(quick.lines, [row("now", "", "now")]);
         assert_eq!(slow.join().unwrap(), None);
         assert!(started.elapsed() < Duration::from_secs(5), "the slow one was waited on");
-        // And its group is gone.
+        // And its group is gone (a killed grandchild may take a moment for init to reap).
         let group = rustix::process::Pid::from_raw(pid as i32).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while rustix::process::test_kill_process_group(group).is_ok() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         assert!(rustix::process::test_kill_process_group(group).is_err());
     }
 
