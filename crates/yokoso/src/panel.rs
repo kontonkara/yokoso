@@ -20,6 +20,8 @@ const FADE: f32 = 0.15;
 /// Turned back while closing with less of its content showing than this,
 /// the content comes in anew.
 const AGAIN: f32 = 0.5;
+/// How far to the side content that slides in starts.
+const SLIDE: f32 = 36.0;
 
 pub struct Panel<M> {
     pub open: bool,
@@ -37,6 +39,9 @@ pub struct Panel<M> {
     /// Grown or shrunk to new content of the same kind: its content goes
     /// with its shape's top left rather than waiting where it will be.
     follow: bool,
+    /// The side its content comes in from as it comes in anew: 1 the right,
+    /// -1 the left, 0 where it is.
+    slide: f32,
     pub tree: Tree<M>,
 }
 
@@ -53,6 +58,7 @@ impl<M: Clone> Default for Panel<M> {
             from: Rect::default(),
             to: Rect::default(),
             follow: false,
+            slide: 0.0,
             tree: Tree::default(),
         }
     }
@@ -64,6 +70,7 @@ impl<M: Clone> Panel<M> {
     pub fn toggle(&mut self, button: Rect, to: Rect) {
         self.open = !self.open;
         self.follow = false;
+        self.slide = 0.0;
         self.from = button;
         self.to = to;
         let from_rest = !self.shape.is_moving() && self.shape.value == 0.0;
@@ -101,6 +108,7 @@ impl<M: Clone> Panel<M> {
             return;
         }
         self.follow = false;
+        self.slide = 0.0;
         self.from = button;
         self.to = to;
         self.x.to(to.x);
@@ -109,6 +117,12 @@ impl<M: Clone> Panel<M> {
         self.h.to(to.h);
         self.tree = Tree::default();
         self.content.snap(0.0);
+    }
+
+    /// What comes in anew comes from a side: the right for 1, the left for
+    /// -1. Until it is next opened, closed or sent on.
+    pub fn slide_from(&mut self, side: f32) {
+        self.slide = side;
     }
 
     /// Open, it grows or shrinks to `to` on its spring, its content kept as
@@ -220,7 +234,9 @@ impl<M: Clone> Panel<M> {
 
     pub fn layout(&mut self, view: &View, text: &mut Text, theme: &Theme) {
         let at = self.content_rect();
-        self.tree.set_origin(at.x, at.y);
+        // Coming in from a side, it is that much short of its place.
+        let short = self.slide * SLIDE * (1.0 - self.content.value.clamp(0.0, 1.0));
+        self.tree.set_origin(at.x + short, at.y);
         let inside = View {
             width: self.to.w,
             height: self.to.h,

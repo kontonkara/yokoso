@@ -285,6 +285,17 @@ pub fn change_volume(percent: f32, max: f32) {
     ]);
 }
 
+/// The default output at `percent` of full, up to `max` percent.
+pub fn set_volume(percent: f32, max: f32) {
+    wpctl(vec![
+        "set-volume".into(),
+        "-l".into(),
+        format!("{:.2}", max / 100.0),
+        "@DEFAULT_AUDIO_SINK@".into(),
+        format!("{:.0}%", percent.clamp(0.0, max.max(0.0)).round()),
+    ]);
+}
+
 /// The default output muted, or heard again.
 pub fn toggle_mute() {
     wpctl(vec!["set-mute".into(), "@DEFAULT_AUDIO_SINK@".into(), "toggle".into()]);

@@ -5,8 +5,9 @@
 //! instead, a line each, for the stand.
 
 use std::{
-    io::{BufRead, Read, Seek},
+    io::{BufRead, Read, Seek, Write},
     path::{Path, PathBuf},
+    sync::{OnceLock, mpsc},
     time::Duration,
 };
 
@@ -80,6 +81,64 @@ fn watch_pipe(path: &Path, send: &impl Fn(f32) -> bool) -> bool {
         }
     }
     true
+}
+
+/// Asks for the backlight at `level`, a share of its most: of logind, which
+/// writes it for the session's own user. Asked faster than that goes, as by a
+/// slider held, only the last counts. What came of it is heard as the
+/// kernel tells the change.
+pub fn set(level: f32) {
+    static ASKS: OnceLock<mpsc::Sender<f32>> = OnceLock::new();
+    let asks = ASKS.get_or_init(|| {
+        let (sender, asked) = mpsc::channel::<f32>();
+        let spawned = std::thread::Builder::new().name("backlight-set".into()).spawn(move || {
+            while let Ok(mut level) = asked.recv() {
+                while let Ok(later) = asked.try_recv() {
+                    level = later;
+                }
+                if let Err(error) = write(level.clamp(0.0, 1.0)) {
+                    tracing::warn!(%error, "the backlight was not set");
+                }
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "no thread to set the backlight on");
+        }
+        sender
+    });
+    let _ = asks.send(level);
+}
+
+/// Has `level` written: to the stand's pipe as a line, which is heard back
+/// as the level; else by logind, never all the way dark.
+fn write(level: f32) -> Result<(), String> {
+    if let Some(pipe) = std::env::var_os("YOKOSO_BACKLIGHT") {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(pipe)
+            .map_err(|error| error.to_string())?;
+        return writeln!(file, "{level:.2}").map_err(|error| error.to_string());
+    }
+    let device = device().ok_or("no backlight")?;
+    let most = number(&device.join("max_brightness")).ok_or("no most to it")?;
+    let name = device
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let value = (level * most).round().max(1.0) as u32;
+    zbus::block_on(async {
+        let bus = zbus::Connection::system().await?;
+        bus.call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1/session/auto",
+            Some("org.freedesktop.login1.Session"),
+            "SetBrightness",
+            &("backlight", name.as_str(), value),
+        )
+        .await?;
+        Ok::<(), zbus::Error>(())
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Watches the backlight on a thread of its own; without one, nothing is

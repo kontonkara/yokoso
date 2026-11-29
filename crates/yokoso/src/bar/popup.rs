@@ -32,6 +32,13 @@ pub enum Shows {
     },
     /// The history, `rows` rows of it.
     History { rows: usize },
+    /// The control center: a page of it or its tiles, the part of the bar
+    /// it grew from, and how large it is.
+    Control {
+        page: Option<&'static str>,
+        part: String,
+        size: (f32, f32),
+    },
 }
 
 impl Shows {
@@ -42,15 +49,38 @@ impl Shows {
             Self::Menu { address, .. } if address.is_empty() => HERE.into(),
             Self::Menu { address, .. } => format!("tray:{address}"),
             Self::History { .. } => "notifications".into(),
+            Self::Control { part, .. } => part.clone(),
         }
     }
 
     /// Whether `other` is the same panel, whatever it shows inside.
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Calendar { .. }, Self::Calendar { .. }) | (Self::History { .. }, Self::History { .. }) => true,
+            (Self::Calendar { .. }, Self::Calendar { .. })
+            | (Self::History { .. }, Self::History { .. })
+            | (Self::Control { .. }, Self::Control { .. }) => true,
             (Self::Menu { address: a, .. }, Self::Menu { address: b, .. }) => a == b,
             _ => false,
+        }
+    }
+
+    /// Whether going from `other` to this keeps what is in the panel, the
+    /// panel growing or shrinking around it: the history with more or fewer
+    /// rows, the control center at the same page.
+    pub fn keeps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::History { .. }, Self::History { .. }) => true,
+            (Self::Control { page: a, .. }, Self::Control { page: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+
+    /// What Escape sends where there is a level to go back: None closes.
+    pub fn back(&self) -> Option<Msg> {
+        match self {
+            Self::Menu { trail, .. } if !trail.is_empty() => Some(Msg::MenuBack),
+            Self::Control { page: Some(_), .. } => Some(Msg::Control(super::control::Msg::Back)),
+            _ => None,
         }
     }
 }

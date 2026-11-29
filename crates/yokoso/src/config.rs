@@ -25,6 +25,7 @@ pub struct Config {
     pub polkit: Polkit,
     pub night: Night,
     pub lock: Lock,
+    pub control: Control,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -786,6 +787,28 @@ impl Default for Polkit {
         Self {
             enabled: true,
             helper: String::new(),
+        }
+    }
+}
+
+/// The control center.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Control {
+    /// Its tiles, in the order shown: wifi, bluetooth, airplane, night,
+    /// power, awake.
+    pub tiles: Vec<String>,
+    /// How wide it is.
+    pub width: f32,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            tiles: ["wifi", "bluetooth", "airplane", "night", "power", "awake"]
+                .map(String::from)
+                .to_vec(),
+            width: 380.0,
         }
     }
 }

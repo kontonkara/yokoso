@@ -49,6 +49,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
+       yokoso control [toggle|open|close] [page]   (the control center: shown, at wifi, bluetooth, sound, power or night, or put away)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
        yokoso lock                     (locks the session until the password is given; one already locking is left to it)
@@ -94,7 +95,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
-        Some("launcher") => ipc::send("yokoso", &args),
+        Some("launcher" | "control") => ipc::send("yokoso", &args),
         Some("dmenu") => match dmenu(&args[1..]) {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::from(1),

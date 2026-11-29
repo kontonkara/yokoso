@@ -65,7 +65,6 @@ pub enum Message {
     /// A screen's wallpaper, made.
     Wallpaper(Box<crate::wallpaper::Loaded>),
     /// What a page of the control center heard from its service.
-    #[allow(dead_code)]
     Control(control::Heard),
     /// What polkit's authority asks, and what its helper says.
     Polkit(crate::polkit::Said),
@@ -229,7 +228,6 @@ pub struct Bar {
     /// The panel open now, or closing.
     popup: Option<popup::Popup>,
     /// The control center: what its pages keep.
-    #[allow(dead_code)]
     control: control::Control,
     /// The screen whose bar has a tooltip to show, and so a strip for it.
     tip: Option<OutputId>,
@@ -520,10 +518,13 @@ impl Bar {
         }
     }
 
-    /// What a click on `module` sends: None where the config gives it nothing
-    /// to open.
+    /// What a click on `module` sends: its command in the config, else its
+    /// page of the control center; None where it has neither.
     fn opens(&self, module: Module) -> Option<Msg> {
-        (!self.command(module).is_empty()).then_some(Msg::Open(module))
+        if self.command(module).is_empty() {
+            return control::opened_by(module);
+        }
+        Some(Msg::Open(module))
     }
 
     /// Runs what the config says `module` opens.
@@ -597,6 +598,7 @@ impl Bar {
             popup::Shows::Calendar { .. } => (calendar::WIDTH, calendar::HEIGHT),
             popup::Shows::Menu { entries, trail, .. } => popup::menu_size(entries, !trail.is_empty()),
             popup::Shows::History { rows } => history::size(*rows),
+            popup::Shows::Control { size, .. } => *size,
         }
     }
 
@@ -636,7 +638,7 @@ impl Bar {
                 // kept, to glide and fade as they change.
                 if !open.shows.same(&shows) || !open.panel.open {
                     open.panel.retarget(button, to);
-                } else if matches!(shows, popup::Shows::History { .. }) {
+                } else if shows.keeps(&open.shows) {
                     open.panel.resize(open.button, to);
                 } else {
                     open.panel.retarget(open.button, to);
@@ -1368,7 +1370,7 @@ impl Bar {
                 self.close(ui);
                 self.changed(ui);
             }
-            Msg::Control(msg) => control::act(self, ui, msg),
+            Msg::Control(msg) => control::act(self, ui, output, msg),
             Msg::ToastOpen(id) => self.toast_action(ui, place, *id, "default"),
             Msg::ToastAction(id, key) => self.toast_action(ui, place, *id, key),
             Msg::ToastClose(id) => self.leave_toast(ui, *id),
@@ -1599,9 +1601,8 @@ impl Bar {
                 ui.dirty(layer);
             }
             if response.escaped {
-                let deeper = matches!(&open.shows, popup::Shows::Menu { trail, .. } if !trail.is_empty());
-                if deeper {
-                    messages.push(Msg::MenuBack);
+                if let Some(back) = open.shows.back() {
+                    messages.push(back);
                 } else {
                     self.close(ui);
                     return;
@@ -1926,6 +1927,16 @@ impl Shell for Bar {
     type Message = Message;
 
     fn message(&mut self, ui: &mut Ui<Self>, message: Message) {
+        // What the control center shows of, if it is open.
+        let shown = matches!(
+            &message,
+            Message::Config(_)
+                | Message::Power(_)
+                | Message::Net(_)
+                | Message::Airplane(_)
+                | Message::Sound(_)
+                | Message::Brightness(_)
+        );
         self.cause = match &message {
             Message::Config(_) => "config",
             Message::Niri(_) => "niri",
@@ -2076,6 +2087,9 @@ impl Shell for Bar {
                     }
                 }
             }
+        }
+        if shown {
+            control::refresh(self, ui);
         }
     }
 
@@ -2329,6 +2343,7 @@ impl Shell for Bar {
                         let rows = history::rows(&self.notes.list, &self.folded);
                         history::view(&self.notes.list, &rows, self.notes.quiet, &self.theme)
                     }
+                    popup::Shows::Control { page, .. } => control::view(self, *page),
                 });
             if let Some(open) = &mut self.popup {
                 if let Some(content) = content {
@@ -2541,6 +2556,8 @@ impl crate::ipc::Answer for Bar {
             Some("control") if words.get(1).map(String::as_str) == Some("bluetooth") => {
                 control::bluetooth::answer(self, ui, &words[2..])
             }
+            // The control center itself: shown at a page, or put away.
+            Some("control") => control::ask(self, ui, &words[1..]),
             // The settings window, at a page: another process.
             Some("settings") => {
                 open_settings(words.get(1).map(String::as_str));
@@ -2657,6 +2674,7 @@ impl crate::ipc::Answer for Bar {
                 "launcher": self.launcher.dump(),
                 "mixer": control::sound::dump(self),
                 "night": self.night_dump(ui),
+                "control": control::dump(self),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,
@@ -2709,6 +2727,7 @@ impl crate::ipc::Answer for Bar {
                             "menu": entries.iter().map(|e| e.label.clone()).collect::<Vec<_>>(),
                             "depth": trail.len(),
                         }),
+                        popup::Shows::Control { page, .. } => json!({ "control": page }),
                     },
                     "rows": open.panel.tree.nodes().iter().filter(|n| n.role == yokoso_ui::el::tree::Role::Button).map(|n| [n.rect.x, n.rect.y, n.rect.w, n.rect.h]).collect::<Vec<_>>(),
                 })),

@@ -3,7 +3,11 @@
 //! kernel tells each radio as it is opened and each change after; nothing is
 //! asked on a timer.
 
-use std::{collections::HashMap, io::Read, time::Duration};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    time::Duration,
+};
 
 /// One event, as the kernel's `struct rfkill_event` has it: the radio's
 /// index, its kind, what happened, and whether software or hardware blocks it.
@@ -21,6 +25,8 @@ const SIZE: usize = 8;
 const ADD: u8 = 0;
 const DEL: u8 = 1;
 const CHANGE: u8 = 2;
+/// Every radio at once: what is asked of the kernel, never told by it.
+const CHANGE_ALL: u8 = 3;
 
 impl Event {
     pub fn parse(bytes: &[u8; SIZE]) -> Self {
@@ -48,6 +54,13 @@ impl Radios {
             DEL => {
                 self.blocked.remove(&event.idx);
             }
+            // The kernel answers this with each radio's own change; a pipe
+            // standing in for it hands it back as it was written.
+            CHANGE_ALL => {
+                for blocked in self.blocked.values_mut() {
+                    *blocked = event.soft;
+                }
+            }
             _ => {}
         }
     }
@@ -58,12 +71,48 @@ impl Radios {
     }
 }
 
+/// Where the radios' switches are: YOKOSO_RFKILL names another file, for the
+/// stand. Unit tests have none but that: never the machine's.
+fn path() -> Option<String> {
+    match std::env::var("YOKOSO_RFKILL") {
+        Ok(path) => Some(path),
+        Err(_) if cfg!(test) => None,
+        Err(_) => Some("/dev/rfkill".into()),
+    }
+}
+
+/// Asks the kernel to block every radio in software, or to let them all go:
+/// airplane mode on or off. What came of it is heard as the radios change.
+pub fn set_airplane(on: bool) {
+    let mut event = [0u8; SIZE];
+    event[5] = CHANGE_ALL;
+    event[6] = u8::from(on);
+    let Some(path) = path() else {
+        return;
+    };
+    // On a thread of its own: a pipe waits to be opened at its other end.
+    let spawned = std::thread::Builder::new().name("rfkill-set".into()).spawn(move || {
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(&event));
+        if let Err(error) = written {
+            tracing::warn!(%error, "the radios could not be switched");
+        }
+    });
+    if let Err(error) = spawned {
+        tracing::warn!(%error, "no thread to switch the radios on");
+    }
+}
+
 /// Watches the radios on a thread of its own: `send` hears whether airplane
 /// mode is on, at first and on each change. Where `/dev/rfkill` can't be
 /// read, it is off, and tried again a while later. YOKOSO_RFKILL names
 /// another file to read, for the stand.
 pub fn listen(send: impl Fn(bool) -> bool + Send + 'static) {
-    let path = std::env::var("YOKOSO_RFKILL").unwrap_or_else(|_| "/dev/rfkill".into());
+    let Some(path) = path() else {
+        return;
+    };
     let spawned = std::thread::Builder::new().name("rfkill".into()).spawn(move || {
         let mut said = false;
         loop {
@@ -127,6 +176,22 @@ mod tests {
         assert!(radios.airplane(), "one by a switch");
         radios.take(event(1, DEL, false, false));
         radios.take(event(0, CHANGE, false, false));
+        assert!(!radios.airplane());
+    }
+
+    #[test]
+    fn a_test_never_reaches_the_machines_switches() {
+        assert_ne!(path().as_deref(), Some("/dev/rfkill"));
+    }
+
+    #[test]
+    fn every_radio_asked_at_once_is_each_of_them() {
+        let mut radios = Radios::default();
+        radios.take(event(0, ADD, false, false));
+        radios.take(event(1, ADD, true, false));
+        radios.take(event(0, CHANGE_ALL, true, false));
+        assert!(radios.airplane());
+        radios.take(event(0, CHANGE_ALL, false, false));
         assert!(!radios.airplane());
     }
 }
