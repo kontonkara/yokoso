@@ -432,8 +432,16 @@ fn tile_more<M>(tile: &TileEl<M>) -> f32 {
     if tile.on_more.is_some() { TILE_MORE } else { 0.0 }
 }
 
+/// Where a tile's words start, past its icon.
+fn tile_text_left(theme: &Theme) -> f32 {
+    TILE_PAD + theme.sizes.icon + TILE_PAD * 0.75
+}
+
+/// How much room a tile's words have: from where they start to a gap
+/// before its arrow, so none of them runs into it or under it.
 fn tile_text_room<M>(tile: &TileEl<M>, rect: Rect, theme: &Theme) -> f32 {
-    (rect.w - TILE_PAD - theme.sizes.icon - TILE_PAD * 0.75 - tile_more(tile).max(TILE_PAD)).max(0.0)
+    let room = rect.w - tile_text_left(theme) - tile_more(tile).max(TILE_PAD) - TILE_PAD / 2.0;
+    room.max(0.0)
 }
 
 /// Whether `x` is on a tile's arrow into its details.

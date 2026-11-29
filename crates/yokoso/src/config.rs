@@ -852,7 +852,7 @@ impl Default for Control {
             tiles: ["wifi", "bluetooth", "airplane", "night", "power", "awake"]
                 .map(String::from)
                 .to_vec(),
-            width: 380.0,
+            width: 400.0,
         }
     }
 }

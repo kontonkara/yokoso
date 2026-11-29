@@ -128,6 +128,8 @@ const IDS: [&str; 5] = ["wifi", "bluetooth", "sound", "power", "night"];
 /// A slider's row, a page's head, and a tile: how tall each is.
 const ROW: f32 = 44.0;
 const HEAD: f32 = 36.0;
+/// A page's way back is drawn this large, its arrow easy to hit.
+const BACK: f32 = 24.0;
 const TILE: f32 = 64.0;
 /// How long a tile waits on the system before it says what is again.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -502,12 +504,12 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
         }
         "bluetooth" => paged("bluetooth", "bluetooth", "Bluetooth", None),
         "night" => paged("night", "moon", "Night light", None),
-        "power" => paged("power", "bolt", "Power profile", None),
+        "power" => paged("power", "bolt", "Power", None),
         "probe" if page("probe").is_some() => paged("probe", "tune", "Probe", None),
         "airplane" => Shown {
             id: "airplane",
             icon: "airplane",
-            title: "Airplane mode",
+            title: "Airplane",
             tile: Tile {
                 on: bar.airplane,
                 pending: bar.control.airplane_asked.is_some_and(|wanted| wanted != bar.airplane),
@@ -632,10 +634,18 @@ pub fn view(bar: &Bar, page: Option<&'static str>) -> El<Sent> {
             El::row(
                 sizes.gap,
                 vec![
-                    El::press(0.0, vec![El::icon("chevron-left")], Some(Sent::Control(Msg::Back)))
-                        .key("control:back")
-                        .width(Size::Fixed(HEAD))
-                        .height(Size::Fixed(HEAD)),
+                    El::press(
+                        0.0,
+                        vec![
+                            El::icon("chevron-left")
+                                .width(Size::Fixed(BACK))
+                                .height(Size::Fixed(BACK)),
+                        ],
+                        Some(Sent::Control(Msg::Back)),
+                    )
+                    .key("control:back")
+                    .width(Size::Fixed(HEAD))
+                    .height(Size::Fixed(HEAD)),
                     El::text(page.title, Type::Title).weight(600.0).key("control:title"),
                 ],
             )
