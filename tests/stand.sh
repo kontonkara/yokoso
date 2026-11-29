@@ -83,6 +83,10 @@ export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 # services is answered by a script's own stand-ins, or by no one; never by
 # the machine.
 export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS
+# The radios' switches as well: a file of the stand's, empty, unless a script
+# brings its own. What the shell asks of them never reaches the machine's.
+: >"$work/rfkill"
+export YOKOSO_RFKILL=$work/rfkill
 for _ in $(seq 50); do
 	[ -S "$XDG_RUNTIME_DIR/bus" ] && break
 	sleep 0.05
