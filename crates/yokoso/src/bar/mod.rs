@@ -2209,6 +2209,11 @@ impl Shell for Bar {
         self.idle_heard(ui, id, event);
     }
 
+    fn clipboard(&mut self, ui: &mut Ui<Self>, event: yokoso_ui::data_control::Event) {
+        self.cause = "clipboard";
+        self.clipboard_heard(ui, event);
+    }
+
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
         *self.screens.borrow_mut() = outputs
             .iter()

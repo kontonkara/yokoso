@@ -101,3 +101,26 @@ sleep 0.5
 shot empty
 wtype -k Escape
 until_shown 0
+
+# Another program copies: the shell watches the clipboard, reads the text
+# and keeps it, newest first.
+printf 'zyxw four' | wl-copy
+for _ in $(seq 30); do
+	[ "$(clip count)" = 1 ] && break
+	sleep 0.1
+done
+[ "$(clip count)" = 1 ] || fail "copied, the history is $(clip first)"
+[ "$(clip 'first | join(",")')" = "zyxw four" ] || fail "copied, the history is $(clip first)"
+[ "$("$binary" msg clipboard list | jq -r '.[0].line')" = "zyxw four" ] || fail "copied, the list is $(clip first)"
+
+# Paused, a copy is not read.
+"$binary" msg clipboard pause on >/dev/null
+printf 'zyxw paused' | wl-copy
+sleep 1
+[ "$(clip count)" = 1 ] || fail "paused, the copy went in: $(clip first)"
+"$binary" msg clipboard pause off >/dev/null
+
+# A secret one, as a password manager marks it, is not read at all.
+printf 'zyxw secret' | wl-copy --sensitive
+sleep 1
+[ "$(clip count)" = 1 ] || fail "the secret went in: $(clip first)"

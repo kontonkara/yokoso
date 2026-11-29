@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     app::Ui,
     calloop::timer::{TimeoutAction, Timer},
+    data_control::{End, Event},
 };
 
 use super::{Bar, Place, launcher::ClipDo};
@@ -18,6 +19,10 @@ use crate::clip::{self, Bounds, History};
 const SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The dump shows this many of the newest.
 const DUMPED: usize = 5;
+/// The most of a selection read, and how long the read waits for its
+/// owner.
+const LIMIT: usize = 1 << 20;
+const TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The history, shared with the launcher that shows it.
 #[derive(Default)]
@@ -27,6 +32,10 @@ pub struct Clips {
     opened: bool,
     /// A write is due already.
     saving: bool,
+    /// The clipboard is watched: told of every selection.
+    watched: bool,
+    /// The selection whose text is being read.
+    asked: Option<u64>,
     /// The text the shell itself put on the clipboard last: not news when
     /// it is read back.
     own: Option<String>,
@@ -52,6 +61,11 @@ impl Bar {
     /// at the start, bounded anew after; forgotten where it is turned off.
     pub(super) fn clipboard_apply(&mut self, ui: &mut Ui<Self>) {
         let config = self.config.clipboard.clone();
+        // Watched from the first time it is on: turned on later, it is
+        // told of what is copied from then on.
+        if config.enabled && !std::mem::replace(&mut self.clips.watched, true) && !ui.watch_clipboard() {
+            tracing::warn!("the compositor lets no program watch the clipboard");
+        }
         let bounds = self.clipboard_bounds();
         let path = (config.enabled && config.keep).then(History::path);
         if !std::mem::replace(&mut self.clips.opened, true) {
@@ -69,10 +83,44 @@ impl Bar {
         self.clipboard_changed(ui);
     }
 
-    /// Text copied somewhere, a `secret` if its owner said so: into the
-    /// history, unless it is what the shell put there itself.
-    #[allow(dead_code, reason = "fed once the clipboard is watched")]
-    pub(super) fn clipboard_copied(&mut self, ui: &mut Ui<Self>, text: String, secret: bool) {
+    /// What the compositor says of the clipboard, once it is watched: the
+    /// text another program put there is read, and goes into the history.
+    pub(super) fn clipboard_heard(&mut self, ui: &mut Ui<Self>, event: Event) {
+        match event {
+            Event::Selection(selection) => {
+                self.clips.asked = None;
+                // Secrets are not read at all; what the shell put there
+                // itself is not news; and off or paused, nothing is kept.
+                if selection.secret
+                    || selection.own
+                    || !self.config.clipboard.enabled
+                    || self.clips.history.borrow().paused
+                {
+                    return;
+                }
+                if let Some(kind) = selection.text() {
+                    self.clips.asked = Some(selection.id);
+                    ui.read_clipboard(kind, LIMIT, TIMEOUT);
+                }
+            }
+            Event::Cleared => self.clips.asked = None,
+            Event::Content(content) => {
+                // Only the whole text, and only of the selection asked
+                // for: a part of it, or one that already went, is none.
+                if self.clips.asked != Some(content.selection) || content.end != End::Whole {
+                    return;
+                }
+                self.clips.asked = None;
+                if let Ok(text) = String::from_utf8(content.data) {
+                    self.clipboard_copied(ui, text);
+                }
+            }
+        }
+    }
+
+    /// Text copied somewhere: into the history, unless it is what the
+    /// shell put there itself.
+    fn clipboard_copied(&mut self, ui: &mut Ui<Self>, text: String) {
         if !self.config.clipboard.enabled {
             return;
         }
@@ -81,7 +129,7 @@ impl Bar {
         }
         self.clips.own = None;
         let bounds = self.clipboard_bounds();
-        let taken = self.clips.history.borrow_mut().take(text, secret, now(), bounds);
+        let taken = self.clips.history.borrow_mut().take(text, false, now(), bounds);
         if taken {
             self.clipboard_changed(ui);
         }
