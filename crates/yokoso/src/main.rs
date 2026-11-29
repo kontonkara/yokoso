@@ -11,6 +11,7 @@ mod calc;
 mod clip;
 mod config;
 mod demo;
+mod face;
 mod files;
 mod greetd;
 mod greeter;

@@ -14,6 +14,7 @@ use yokoso_ui::{
     input::{Input, Key, KeyState, Keysym},
     lock::LockEvent,
     motion::Mode,
+    picture::Picture,
     text::{Paragraph, Style, Text},
     theme::Theme,
 };
@@ -21,7 +22,7 @@ use yokoso_ui::{
 use crate::{
     bar::{clock, keyboard},
     config::{self, Config},
-    niri,
+    face, files, niri,
     pam::{self, Outcome, Secret},
     upower::{Charge, Power},
 };
@@ -32,11 +33,16 @@ pub const SOCKET: &str = "yokoso-lock";
 /// The most a password is long, in bytes: its buffer never grows, so no
 /// copy of it is left behind unwiped.
 const LONGEST: usize = 1024;
-/// The field's size, and its dots.
-const FIELD: (f32, f32) = (340.0, 52.0);
+/// The card, avatar, field and dots.
+const CARD_W: f32 = 360.0;
+const CARD_PAD: f32 = 24.0;
+const AVATAR: f32 = 76.0;
+const FIELD: (f32, f32) = (312.0, 48.0);
 const DOT: f32 = 10.0;
 const DOT_GAP: f32 = 8.0;
-/// How far a wrong password shakes the field, and for how long, seconds.
+/// Entrance duration, dot pop duration, and wrong-password shake.
+const INTRO_FOR: f64 = 0.42;
+const DOT_POP: f64 = 0.16;
 const SHAKE: f32 = 14.0;
 const SHAKE_FOR: f64 = 0.45;
 /// The evdev code of U: Ctrl+U empties the field.
@@ -72,6 +78,8 @@ pub enum Message {
     Pam(Outcome),
     Power(Power),
     Niri(niri::Event),
+    Backdrop(Option<Picture>),
+    Avatar(Option<Picture>),
 }
 
 /// Its surfaces: one on every output.
@@ -247,6 +255,18 @@ pub struct Lock {
     laid: HashMap<Place, Laid>,
     /// The time and the date it says now.
     says: (String, String),
+    /// Who is locked out, and their avatar/initials.
+    user: String,
+    initials: String,
+    avatar: Option<Picture>,
+    /// Blurred wallpaper behind the lock card, when configured.
+    backdrop: Option<Picture>,
+    /// Staggered entrance progress (0..=1) and start time.
+    intro_from: Option<f64>,
+    intro: f32,
+    /// When each currently typed dot appeared, for pop-in scale.
+    dot_times: Vec<f64>,
+    now: f64,
     /// A shake asked for, and when it started.
     shake_due: bool,
     shake_from: Option<f64>,
@@ -256,6 +276,12 @@ pub struct Lock {
 impl Lock {
     pub fn new(config: Config, end: Rc<Cell<End>>) -> Self {
         let theme = config.theme();
+        let user = std::env::var("USER")
+            .ok()
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "User".into());
+        let initials = face::initials(&user);
+        let intro = if theme.motion.mode == Mode::Off { 1.0 } else { 0.0 };
         Self {
             config,
             theme,
@@ -271,13 +297,22 @@ impl Lock {
             views: HashMap::new(),
             laid: HashMap::new(),
             says: Default::default(),
+            user,
+            initials,
+            avatar: None,
+            backdrop: None,
+            intro_from: None,
+            intro,
+            dot_times: Vec::new(),
+            now: 0.0,
             shake_due: false,
             shake_from: None,
             shake: 0.0,
         }
     }
 
-    /// Starts what it listens to: PAM's thread, the battery, the layout.
+    /// Starts what it listens to: PAM's thread, the battery, the layout, and
+    /// background loading of avatar + blurred wallpaper.
     /// The lock is asked for first: an error where the compositor has no
     /// way to lock.
     pub fn start(ui: &mut Ui<Self>, lock: &mut Self) -> Result<(), String> {
@@ -298,6 +333,20 @@ impl Lock {
         }
         let sender = ui.sender();
         niri::listen(move |event| sender.send(Message::Niri(event)).is_ok());
+        // Load avatar and blurred wallpaper off the main thread so locking is instant.
+        let user = lock.user.clone();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let wall = (!lock.config.wallpaper.path.is_empty()).then(|| files::root(&lock.config.wallpaper.path));
+        let ground = lock.theme.colors.surface_container_lowest;
+        let sender = ui.sender();
+        let _ = std::thread::Builder::new().name("lock-art".into()).spawn(move || {
+            let av = face::avatar(&user, home.as_deref());
+            let _ = sender.send(Message::Avatar(av));
+            if let Some(path) = wall {
+                let bg = face::backdrop(&path, (1280, 720), ground);
+                let _ = sender.send(Message::Backdrop(bg));
+            }
+        });
         Ok(())
     }
 
@@ -355,11 +404,6 @@ impl Lock {
             (Some(said), Some(caps)) => Some(format!("{said} \u{b7} {caps}")),
             (said, caps) => said.or(caps),
         }
-    }
-
-    fn field(view: &View, shake: f32) -> Rect {
-        let x = ((view.width - FIELD.0) / 2.0).round() + shake;
-        Rect::new(x, (view.height * 0.56).round(), FIELD.0, FIELD.1)
     }
 
     /// For `yokoso msg`-like questions on its socket: what it shows, never
@@ -434,6 +478,18 @@ impl Shell for Lock {
                     ui.dirty_all();
                 }
             }
+            Message::Avatar(avatar) => {
+                if avatar.is_some() {
+                    self.avatar = avatar;
+                    ui.dirty_all();
+                }
+            }
+            Message::Backdrop(backdrop) => {
+                if backdrop.is_some() {
+                    self.backdrop = backdrop;
+                    ui.dirty_all();
+                }
+            }
         }
     }
 
@@ -483,7 +539,14 @@ impl Shell for Lock {
                             .answered(Outcome::Error("The password cannot be checked".into()));
                     }
                 }
-                if before != (self.entry.len(), self.entry.state.clone(), self.entry.caps_lock) {
+                let len = self.entry.len();
+                if len > self.dot_times.len() {
+                    let now = self.now;
+                    self.dot_times.resize(len, now);
+                } else {
+                    self.dot_times.truncate(len);
+                }
+                if before != (len, self.entry.state.clone(), self.entry.caps_lock) {
                     ui.dirty_all();
                 }
             }
@@ -492,27 +555,41 @@ impl Shell for Lock {
     }
 
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
+        self.now = time.now;
         let (said, date) = clock::says(&clock::now(), &self.clock());
         self.says = (said, date.unwrap_or_default());
+        let speed = f64::from(self.theme.motion.speed.max(0.1));
+        let mut moving = false;
+        if self.intro < 1.0 {
+            let from = *self.intro_from.get_or_insert(time.now);
+            let at = ((time.now - from) * speed / INTRO_FOR).clamp(0.0, 1.0);
+            self.intro = at as f32;
+            moving |= at < 1.0;
+        }
         if Some(key) != self.field_on() {
-            return false;
+            return moving;
         }
         if std::mem::take(&mut self.shake_due) {
             self.shake_from = Some(time.now);
         }
-        let Some(from) = self.shake_from else {
-            return false;
-        };
-        let speed = f64::from(self.theme.motion.speed.max(0.1));
-        let at = (time.now - from) * speed / SHAKE_FOR;
-        if at >= 1.0 {
-            self.shake_from = None;
-            self.shake = 0.0;
-            return false;
+        if let Some(from) = self.shake_from {
+            let at = (time.now - from) * speed / SHAKE_FOR;
+            if at >= 1.0 {
+                self.shake_from = None;
+                self.shake = 0.0;
+            } else {
+                // Three swings, dying away.
+                self.shake = SHAKE * ((at * 3.0 * std::f64::consts::TAU).sin() * (1.0 - at)) as f32;
+                moving = true;
+            }
         }
-        // Three swings, dying away.
-        self.shake = SHAKE * ((at * 3.0 * std::f64::consts::TAU).sin() * (1.0 - at)) as f32;
-        true
+        if self.theme.motion.mode != Mode::Off
+            && (matches!(self.entry.state, State::Checking)
+                || self.dot_times.last().is_some_and(|&t| (time.now - t) * speed < DOT_POP))
+        {
+            moving = true;
+        }
+        moving
     }
 
     fn layout(&mut self, key: Place, view: &View, text: &mut Text) {
@@ -525,13 +602,15 @@ impl Shell for Lock {
             State::Checking => "Checking\u{2026}",
             _ => "Password",
         };
-        let wanted: [(&'static str, Option<String>, f32, f32); 6] = [
-            ("time", Some(self.says.0.clone()), 112.0, 300.0),
-            ("date", Some(self.says.1.clone()), 22.0, 400.0),
+        let wanted: [(&'static str, Option<String>, f32, f32); 8] = [
+            ("time", Some(self.says.0.clone()), 108.0, 300.0),
+            ("date", Some(self.says.1.clone()), 21.0, 400.0),
+            ("user", field.then(|| self.user.clone()), 19.0, 600.0),
+            ("initials", field.then(|| self.initials.clone()), 28.0, 600.0),
             ("empty", field.then(|| empty.to_owned()), 15.0, 400.0),
             ("status", self.status().filter(|_| field), 14.0, 400.0),
             ("layout", self.layout_name().filter(|_| field), 13.0, 600.0),
-            ("battery", self.battery(), 14.0, 400.0),
+            ("battery", self.battery(), 13.0, 500.0),
         ];
         let laid = self.laid.entry(key).or_default();
         if laid.scale != view.scale {
@@ -568,37 +647,134 @@ impl Shell for Lock {
             colors.surface_container_lowest.0[2],
             1.0,
         ]);
-        frame.fill(Rect::new(0.0, 0.0, view.width, view.height), 0.0, ground);
+        let full = Rect::new(0.0, 0.0, view.width, view.height);
+        frame.fill(full, 0.0, ground);
+        if let Some(backdrop) = &self.backdrop {
+            frame.picture(backdrop, full);
+            frame.fill(full, 0.0, ground.alpha(0.45));
+        }
         let Some(laid) = self.laid.get(&key) else {
             return;
         };
         let line = |name: &str| laid.lines.get(name).map(|(_, paragraph)| paragraph);
         let centered = |paragraph: &Paragraph| ((view.width - paragraph.width()) / 2.0).round();
-        let mut y = (view.height * 0.22).round();
+
+        // Staggered entrance: clock first, then the login card, then corner status.
+        let (clock_a, clock_lift) = face::part(self.intro, 0.0, 0.65, 18.0);
+        let (card_a, card_lift) = face::part(self.intro, 0.14, 0.78, 22.0);
+        let (bat_a, _) = face::part(self.intro, 0.25, 0.75, 0.0);
+
+        let mut y = (view.height * 0.16).round() + clock_lift;
         if let Some(time) = line("time") {
-            frame.text(time, centered(time), y, colors.on_surface);
+            frame.text(time, centered(time), y, colors.on_surface.alpha(clock_a));
             y += time.height() + 4.0;
         }
         if let Some(date) = line("date") {
-            frame.text(date, centered(date), y, colors.on_surface_variant);
+            frame.text(date, centered(date), y, colors.on_surface_variant.alpha(clock_a));
         }
         if let Some(battery) = line("battery") {
-            let x = view.width - battery.width() - 24.0;
+            let bw = battery.width() + 24.0;
+            let bh = battery.height() + 12.0;
+            let pill = Rect::new(view.width - bw - 24.0, view.height - bh - 20.0, bw, bh);
+            frame.fill(pill, bh / 2.0, colors.surface_container_high.alpha(0.78 * bat_a));
+            frame.ring(pill, bh / 2.0, 1.0, colors.outline_variant.alpha(0.5 * bat_a));
             frame.text(
                 battery,
-                x,
-                view.height - battery.height() - 20.0,
-                colors.on_surface_variant,
+                pill.x + 12.0,
+                pill.y + (bh - battery.height()) / 2.0,
+                colors.on_surface_variant.alpha(bat_a),
             );
         }
         if Some(key) != self.field_on() {
             return;
         }
-        let field = Self::field(&view, self.shake);
+
+        // Elevated centered card: avatar, username, password field, and status.
+        let status = line("status");
+        let user_line = line("user");
+        let user_h = user_line.map_or(24.0, |p| p.height());
+        let status_h = status.map_or(0.0, |p| p.height() + 12.0);
+        let card_h = CARD_PAD + AVATAR + 12.0 + user_h + 18.0 + FIELD.1 + status_h + CARD_PAD;
+        let card_x = ((view.width - CARD_W) / 2.0).round();
+        let card_y = (view.height * 0.44)
+            .round()
+            .min(view.height - card_h - 48.0)
+            .max(y + 28.0)
+            + card_lift;
+        let card = Rect::new(card_x, card_y, CARD_W, card_h);
+        let card_bg = if self.backdrop.is_some() {
+            colors.surface_container.alpha(0.88 * card_a)
+        } else {
+            colors.surface_container.alpha(card_a)
+        };
+        frame.fill(card, 24.0, card_bg);
+        frame.ring(card, 24.0, 1.0, colors.outline_variant.alpha(0.65 * card_a));
+
         let refused = matches!(self.entry.state, State::Wrong | State::Error(_)) || self.broken.is_some();
-        frame.fill(field, field.h / 2.0, colors.surface_container_high);
-        let edge = if refused { colors.error } else { colors.outline_variant };
-        frame.ring(field, field.h / 2.0, if refused { 2.0 } else { 1.0 }, edge);
+        let checking = matches!(self.entry.state, State::Checking);
+
+        // Circular avatar or initials badge.
+        let av = Rect::new(
+            card.x + ((card.w - AVATAR) / 2.0).round(),
+            card.y + CARD_PAD,
+            AVATAR,
+            AVATAR,
+        );
+        if let Some(pic) = &self.avatar {
+            frame.picture(pic, av);
+        } else {
+            frame.fill(av, AVATAR / 2.0, colors.primary_container.alpha(card_a));
+            if let Some(init) = line("initials") {
+                frame.text(
+                    init,
+                    av.x + ((av.w - init.width()) / 2.0).round(),
+                    av.y + ((av.h - init.height()) / 2.0).round(),
+                    colors.on_primary_container.alpha(card_a),
+                );
+            }
+        }
+        let av_ring = if refused {
+            colors.error
+        } else if checking {
+            colors.primary
+        } else {
+            colors.outline_variant
+        };
+        frame.ring(
+            av,
+            AVATAR / 2.0,
+            if refused || checking { 2.0 } else { 1.5 },
+            av_ring.alpha(card_a),
+        );
+
+        let mut cy = av.bottom() + 12.0;
+        if let Some(user) = user_line {
+            frame.text(user, centered(user), cy, colors.on_surface.alpha(card_a));
+            cy += user.height();
+        }
+        cy += 18.0;
+
+        let field = Rect::new(
+            card.x + ((card.w - FIELD.0) / 2.0).round() + self.shake,
+            cy,
+            FIELD.0,
+            FIELD.1,
+        );
+        frame.fill(field, field.h / 2.0, colors.surface_container_high.alpha(card_a));
+        let edge = if refused {
+            colors.error
+        } else if checking {
+            colors.primary
+        } else {
+            colors.outline_variant
+        };
+        frame.ring(
+            field,
+            field.h / 2.0,
+            if refused || checking { 2.0 } else { 1.0 },
+            edge.alpha(card_a),
+        );
+
         let layout = line("layout");
         let room = field.w - 48.0 - layout.map_or(0.0, |layout| layout.width() + 12.0);
         if let Some(layout) = layout {
@@ -607,7 +783,7 @@ impl Shell for Lock {
                 layout,
                 x,
                 field.y + (field.h - layout.height()) / 2.0,
-                colors.on_surface_variant,
+                colors.on_surface_variant.alpha(card_a),
             );
         }
         let typed = self.entry.len();
@@ -618,30 +794,44 @@ impl Shell for Lock {
                     empty,
                     x,
                     field.y + (field.h - empty.height()) / 2.0,
-                    colors.on_surface_variant,
+                    colors.on_surface_variant.alpha(card_a),
                 );
             }
         } else {
-            // As many dots as fit; more typed shows no more.
+            // As many dots as fit; newly typed dots pop in, checking pulses in a wave.
             let fit = ((room + DOT_GAP) / (DOT + DOT_GAP)).floor().max(1.0) as usize;
             let shown = typed.min(fit);
             let across = shown as f32 * (DOT + DOT_GAP) - DOT_GAP;
             let mut x = field.x + 24.0 + ((room - across) / 2.0).round();
-            for _ in 0..shown {
-                let dot = Rect::new(x, field.y + (field.h - DOT) / 2.0, DOT, DOT);
-                frame.fill(dot, DOT / 2.0, colors.on_surface);
+            let speed = f64::from(self.theme.motion.speed.max(0.1));
+            let animate = self.theme.motion.mode != Mode::Off;
+            for i in 0..shown {
+                let pop = if animate {
+                    self.dot_times
+                        .get(i)
+                        .map_or(1.0, |&t| face::ease_out(((self.now - t) * speed / DOT_POP) as f32))
+                } else {
+                    1.0
+                };
+                let (scale, alpha) = if checking && animate {
+                    let wave = ((self.now * 6.0 - i as f64 * 0.45).sin() as f32) * 0.5 + 0.5;
+                    (0.78 + 0.28 * wave, 0.5 + 0.5 * wave)
+                } else {
+                    (0.35 + 0.65 * pop, 1.0)
+                };
+                let d = DOT * scale;
+                let dot = Rect::new(x + (DOT - d) / 2.0, field.y + (field.h - d) / 2.0, d, d);
+                frame.fill(dot, d / 2.0, colors.on_surface.alpha(card_a * alpha));
                 x += DOT + DOT_GAP;
             }
         }
-        if let Some(status) = line("status") {
+        if let Some(status) = status {
             let color = if refused {
                 colors.error
             } else {
                 colors.on_surface_variant
             };
-            // Under the field where it rests: the words do not shake.
-            let rest = Self::field(&view, 0.0);
-            frame.text(status, centered(status), rest.bottom() + 14.0, color);
+            frame.text(status, centered(status), field.bottom() + 12.0, color.alpha(card_a));
         }
     }
 
