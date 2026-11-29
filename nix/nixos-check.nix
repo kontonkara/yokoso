@@ -16,7 +16,6 @@ let
         options.security.pam.services = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
         options.services.greetd = {
           enable = lib.mkOption { type = lib.types.bool; };
-          vt = lib.mkOption { type = lib.types.ints.positive; };
           settings = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
         };
         options.systemd.services = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };

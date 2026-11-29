@@ -81,12 +81,6 @@ in
     greeter = {
       enable = lib.mkEnableOption "the yokoso login screen under greetd";
 
-      vt = lib.mkOption {
-        type = lib.types.ints.positive;
-        default = 1;
-        description = "Virtual terminal for greetd.";
-      };
-
       settings = lib.mkOption {
         inherit (toml) type;
         default = { };
@@ -129,7 +123,6 @@ in
       (lib.mkIf cfg.greeter.enable {
         services.greetd = {
           enable = true;
-          vt = cfg.greeter.vt;
           settings.default_session = {
             command = "${greeterWrapper}";
             user = "greeter";
