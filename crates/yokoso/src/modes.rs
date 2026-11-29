@@ -29,10 +29,10 @@ pub const SETTLE: Duration = Duration::from_millis(200);
 pub const TAKEN: [&str; 9] = [
     "apps", "win", "windows", "calc", "emoji", "file", "files", "set", "settings",
 ];
-/// A name's letters, at most, and as many modes: their tabs fit beside the
-/// launcher's own.
+/// A name's letters, at most, and as many modes: their tabs, shown by
+/// their icons but for the one chosen, fit beside the launcher's own.
 const NAME_MOST: usize = 16;
-const MODES_MOST: usize = 12;
+const MODES_MOST: usize = 5;
 
 /// One of the shell's own icons, by its name.
 pub fn icon(name: &str) -> Option<&'static str> {
@@ -377,9 +377,9 @@ mod tests {
         };
         assert_eq!(check(&[icon("play")]), Ok(()));
         assert!(check(&[icon("zyxw-no-icon")]).unwrap_err().contains("no icon"));
-        let many: Vec<Custom> = (0..13).map(|at| mode(&format!("mode-{at}"))).collect();
-        assert_eq!(check(&many[..12]), Ok(()));
-        assert!(check(&many).unwrap_err().contains("12 at most"));
+        let many: Vec<Custom> = (0..6).map(|at| mode(&format!("mode-{at}"))).collect();
+        assert_eq!(check(&many[..5]), Ok(()));
+        assert!(check(&many).unwrap_err().contains("5 at most"));
     }
 
     fn row(text: &str, sub: &str, value: &str) -> Line {

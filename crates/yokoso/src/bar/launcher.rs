@@ -982,22 +982,25 @@ impl Launcher {
             search = search.password();
         }
         let tab = self.tab();
+        // With modes of scripts too, all named would not fit: the one
+        // chosen is named, the others show their icons, named on a rest.
+        let few = self.custom.is_empty();
         let tabs = El::row(
             4.0,
             Mode::all(&self.custom)
                 .into_iter()
                 .map(|mode| {
-                    El::press(
-                        6.0,
-                        vec![
-                            El::icon(mode.icon(&self.custom)).ink(Ink::OnSurfaceVariant),
-                            El::text(mode.name(&self.custom), Type::Label),
-                        ],
-                        Some(Msg::Tab(mode)),
-                    )
-                    .selected(mode == tab)
-                    .padding(Edges::xy(10.0, 6.0))
-                    .key(("tab", mode))
+                    let name = mode.name(&self.custom);
+                    let named = few || mode == tab;
+                    let mut face = vec![El::icon(mode.icon(&self.custom)).ink(Ink::OnSurfaceVariant)];
+                    if named {
+                        face.push(El::text(name.clone(), Type::Label));
+                    }
+                    let press = El::press(6.0, face, Some(Msg::Tab(mode)))
+                        .selected(mode == tab)
+                        .padding(Edges::xy(10.0, 6.0))
+                        .key(("tab", mode));
+                    if named { press } else { press.tooltip(name) }
                 })
                 .collect(),
         )
