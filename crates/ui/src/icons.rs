@@ -339,11 +339,19 @@ impl Icons {
     }
 }
 
+/// The stroke of an icon drawn `size` pixels square: the grid's two of
+/// twenty-four, and never thinner than two buffer pixels, so that a small
+/// icon is drawn as even lines and not as a wobble of a pixel and a half.
+fn stroke(size: i32) -> f32 {
+    if size < 24 { 48.0 / size as f32 } else { 2.0 }
+}
+
 /// The icon `body` drawn `size` pixels square: white with its coverage in
 /// alpha, as the atlas keeps masks.
 fn draw(body: &str, size: i32) -> Option<Vec<u8>> {
+    let width = stroke(size);
     let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
     );
     let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size as u32, size as u32)?;
@@ -367,6 +375,18 @@ fn draw(body: &str, size: i32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_icon_is_drawn_with_two_whole_pixels_of_stroke() {
+        for size in [14, 16, 18, 20, 22] {
+            let pixels = stroke(size) * size as f32 / 24.0;
+            assert!((pixels - 2.0).abs() < 1e-4, "{size}: {pixels} pixels");
+        }
+        // From the grid's own size, the stroke is the grid's: two of 24.
+        for size in [24, 28, 36, 48] {
+            assert_eq!(stroke(size), 2.0, "{size}");
+        }
+    }
 
     #[test]
     fn every_icon_draws_and_covers_some_of_its_square() {
