@@ -13,7 +13,7 @@ cargo fmt --all --check || failed="$failed format"
 cargo clippy -q --workspace --all-targets -- -D warnings || failed="$failed lints"
 cargo test -q --workspace 2>&1 | grep -E 'test result|panicked|FAILED' || true
 cargo test -q --workspace >/dev/null 2>&1 || failed="$failed unit"
-cargo build -q --release --bin yokoso --example pointer || exit 1
+cargo build -q --release --bins --examples || exit 1
 for script in tests/stand/*.sh; do
 	[ -e "$script" ] || continue
 	name=${script##*/}
