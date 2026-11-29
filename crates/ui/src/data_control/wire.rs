@@ -2,7 +2,7 @@
 //! and the same events under two names. Each is wrapped so that the rest
 //! speaks to either alike, and what they say goes to the same few places.
 
-use std::sync::Arc;
+use std::{os::fd::AsFd, sync::Arc};
 
 use smithay_client_toolkit::{
     dispatch2::Dispatch2,
@@ -12,11 +12,13 @@ use smithay_client_toolkit::{
             ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
             ext_data_control_manager_v1::ExtDataControlManagerV1,
             ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+            ext_data_control_source_v1::{self, ExtDataControlSourceV1},
         },
         protocols_wlr::data_control::v1::client::{
             zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
             zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
             zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
+            zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
         },
     },
 };
@@ -40,6 +42,13 @@ pub(super) enum Device {
 pub(super) enum Offer {
     Ext(ExtDataControlOfferV1),
     Wlr(ZwlrDataControlOfferV1),
+}
+
+/// What we put on the clipboard: it is asked for its bytes.
+#[derive(PartialEq)]
+pub(super) enum Source {
+    Ext(ExtDataControlSourceV1),
+    Wlr(ZwlrDataControlSourceV1),
 }
 
 /// The same done to whichever of the two protocols `$value` is of.
@@ -77,17 +86,49 @@ impl Manager {
             Self::Wlr(manager) => Device::Wlr(manager.get_data_device(seat, qh, Heard)),
         }
     }
+
+    pub fn source<S: Shell>(&self, qh: &QueueHandle<App<S>>) -> Source {
+        match self {
+            Self::Ext(manager) => Source::Ext(manager.create_data_source(qh, Heard)),
+            Self::Wlr(manager) => Source::Wlr(manager.create_data_source(qh, Heard)),
+        }
+    }
 }
 
 impl Device {
+    /// Makes `source` the selection. A source of the other protocol cannot
+    /// be, and is not.
+    pub fn set_selection(&self, source: &Source) {
+        match (self, source) {
+            (Self::Ext(device), Source::Ext(source)) => device.set_selection(Some(source)),
+            (Self::Wlr(device), Source::Wlr(source)) => device.set_selection(Some(source)),
+            _ => {}
+        }
+    }
+
     pub fn destroy(&self) {
         either!(Self, self, device => device.destroy());
     }
 }
 
 impl Offer {
+    /// Asks its owner to write it as `kind` into `fd`.
+    pub fn receive(&self, kind: String, fd: impl AsFd) {
+        either!(Self, self, offer => offer.receive(kind, fd.as_fd()));
+    }
+
     pub fn destroy(&self) {
         either!(Self, self, offer => offer.destroy());
+    }
+}
+
+impl Source {
+    pub fn offer(&self, kind: String) {
+        either!(Self, self, source => source.offer(kind));
+    }
+
+    pub fn destroy(&self) {
+        either!(Self, self, source => source.destroy());
     }
 }
 
@@ -97,7 +138,7 @@ struct Heard;
 /// The events of one protocol's objects, each taken to where the rest
 /// handles it.
 macro_rules! heard {
-    ($which:ident: $manager:ty, $device_events:ident :: $device:ident, $offer_events:ident :: $offer:ident) => {
+    ($which:ident: $manager:ty, $device_events:ident :: $device:ident, $offer_events:ident :: $offer:ident, $source_events:ident :: $source:ident) => {
         impl<S: Shell> Dispatch2<$manager, App<S>> for Heard {
             fn event(
                 &self,
@@ -148,8 +189,27 @@ macro_rules! heard {
                 }
             }
         }
+
+        impl<S: Shell> Dispatch2<$source, App<S>> for Heard {
+            fn event(
+                &self,
+                app: &mut App<S>,
+                source: &$source,
+                event: $source_events::Event,
+                _: &Connection,
+                _: &QueueHandle<App<S>>,
+            ) {
+                match event {
+                    $source_events::Event::Send { mime_type, fd } => {
+                        app.source_asked(&Source::$which(source.clone()), mime_type, fd)
+                    }
+                    $source_events::Event::Cancelled => app.source_cancelled(Source::$which(source.clone())),
+                    _ => {}
+                }
+            }
+        }
     };
 }
 
-heard!(Ext: ExtDataControlManagerV1, ext_data_control_device_v1::ExtDataControlDeviceV1, ext_data_control_offer_v1::ExtDataControlOfferV1);
-heard!(Wlr: ZwlrDataControlManagerV1, zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, zwlr_data_control_offer_v1::ZwlrDataControlOfferV1);
+heard!(Ext: ExtDataControlManagerV1, ext_data_control_device_v1::ExtDataControlDeviceV1, ext_data_control_offer_v1::ExtDataControlOfferV1, ext_data_control_source_v1::ExtDataControlSourceV1);
+heard!(Wlr: ZwlrDataControlManagerV1, zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, zwlr_data_control_source_v1::ZwlrDataControlSourceV1);

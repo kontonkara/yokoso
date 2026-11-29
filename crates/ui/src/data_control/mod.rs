@@ -5,10 +5,11 @@
 //! `wlr-data-control-unstable-v1` where that is all there is.
 
 mod book;
+mod flow;
 pub mod pipe;
 mod wire;
 
-use std::rc::Rc;
+use std::{os::fd::OwnedFd, rc::Rc, time::Duration};
 
 use smithay_client_toolkit::reexports::client::{QueueHandle, globals::GlobalList};
 
@@ -120,6 +121,10 @@ pub(crate) struct DataControl {
     /// The shell asked to be told.
     watching: bool,
     book: Book<wire::Offer>,
+    /// What we put on the clipboard, while it is there; and the kinds of it
+    /// until the compositor says it is the selection.
+    own: Option<(wire::Source, Clip)>,
+    awaited: Option<Vec<String>>,
 }
 
 impl DataControl {
@@ -129,6 +134,8 @@ impl DataControl {
             device: None,
             watching: false,
             book: Book::default(),
+            own: None,
+            awaited: None,
         }
     }
 }
@@ -141,6 +148,46 @@ impl<S: Shell> Ui<S> {
         self.data_control.watching = true;
         self.clipboard_device();
         self.data_control.manager.is_some()
+    }
+
+    /// Asks for the selection as `kind`: it comes as `Event::Content`, at most
+    /// `limit` bytes of it, or what came within `timeout`. False where there
+    /// is no selection, or it cannot be had as `kind`.
+    pub fn read_clipboard(&mut self, kind: &str, limit: usize, timeout: Duration) -> bool {
+        let Some((offer, selection)) = self.data_control.book.offer() else {
+            return false;
+        };
+        if !selection.has(kind) {
+            return false;
+        }
+        let Ok((reader, writer)) = flow::pipe() else {
+            return false;
+        };
+        offer.receive(kind.to_owned(), &writer);
+        // Ours closed, the owner's closing ends what it writes.
+        drop(writer);
+        flow::read(&self.handle, (selection.id, kind.to_owned()), reader, limit, timeout)
+    }
+
+    /// Puts `clip` on the clipboard, with no keyboard focus needed; the
+    /// clipboard is watched from then on. It is not told back as new. False
+    /// where the compositor lets no program set it.
+    pub fn set_clipboard(&mut self, clip: Clip) -> bool {
+        self.watch_clipboard();
+        let control = &mut self.data_control;
+        let (Some(manager), Some(device)) = (&control.manager, &control.device) else {
+            return false;
+        };
+        let source = manager.source(&self.qh);
+        for kind in clip.kinds() {
+            source.offer(kind.to_owned());
+        }
+        device.set_selection(&source);
+        control.awaited = Some(clip.kinds().map(str::to_owned).collect());
+        if let Some((before, _)) = control.own.replace((source, clip)) {
+            before.destroy();
+        }
+        true
     }
 
     /// What is on the clipboard now, once it is watched.
@@ -180,7 +227,9 @@ impl<S: Shell> App<S> {
     }
 
     fn offer_selected(&mut self, offer: Option<wire::Offer>) {
-        let (before, next) = self.ui.data_control.book.select(offer);
+        let control = &mut self.ui.data_control;
+        let awaited = control.awaited.take();
+        let (before, next) = control.book.select(offer, awaited.as_deref());
         if let Some(before) = before {
             before.destroy();
         }
@@ -190,6 +239,26 @@ impl<S: Shell> App<S> {
             Next::Tell(selection) => self.shell.clipboard(&mut self.ui, Event::Selection(selection)),
             Next::Cleared => self.shell.clipboard(&mut self.ui, Event::Cleared),
         }
+    }
+
+    /// A program asks for what we put on the clipboard, as `kind`.
+    fn source_asked(&mut self, source: &wire::Source, kind: String, fd: OwnedFd) {
+        let bytes = match &self.ui.data_control.own {
+            Some((own, clip)) if own == source => clip.bytes(&kind),
+            _ => None,
+        };
+        if let Some(bytes) = bytes {
+            flow::write(&self.ui.handle, fd, bytes);
+        }
+    }
+
+    /// What we put on the clipboard is replaced.
+    fn source_cancelled(&mut self, source: wire::Source) {
+        let control = &mut self.ui.data_control;
+        if control.own.as_ref().is_some_and(|(own, _)| *own == source) {
+            control.own = None;
+        }
+        source.destroy();
     }
 
     /// The seat is gone, and its clipboard with it.
