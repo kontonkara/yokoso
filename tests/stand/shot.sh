@@ -55,6 +55,8 @@ rows=$(dump | jq -c .launcher.hits)
 [ "$rows" = '["shot:area","shot:screen","shot:window","shot:record","shot:area 3","shot:screen 3","shot:window 3","shot:folder"]' ] || fail "the rows are $rows"
 sleep 0.6
 shot capture
+# Its tab fits in the launcher beside the others.
+dump | jq -e '.shot.tab != null and .shot.tab[0] + .shot.tab[2] <= .launcher.shape[0] + .launcher.shape[2] - 8' >/dev/null || fail "the tab $(state tab) is cut off in $(dump | jq -c .launcher.shape)"
 # Its recording row, found by name and used: the recorder runs with its file.
 wtype "rec"
 sleep 0.3

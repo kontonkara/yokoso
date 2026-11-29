@@ -168,15 +168,18 @@ impl Bar {
 
 impl Bar {
     /// What `msg dump` says of it: the module's own, and where its part is
-    /// on a bar.
+    /// on a bar, its tab in the launcher.
     pub(super) fn shot_dump(&self) -> Value {
         let part = self
             .surfaces
             .iter()
             .filter(|(place, _)| matches!(place, Place::Screen(_) | Place::Window))
             .find_map(|(_, surface)| surface.tree.rect_of("recording"));
+        // Its tab in the launcher, to see that it is not cut off.
+        let tab = self.launcher.panel.tree.rect_of(("tab", "Capture"));
         let mut dump = self.shot.dump();
         dump["part"] = json!(part.map(|r| [r.x, r.y, r.w, r.h]));
+        dump["tab"] = json!(tab.map(|r| [r.x, r.y, r.w, r.h]));
         dump
     }
 }
