@@ -469,7 +469,11 @@ fn greeter() -> Result<(), String> {
 /// it ends but by the password, the session stays as the compositor has
 /// it: locked, if it was.
 fn lock() -> Result<(), String> {
-    if !matches!(ipc::ask(lock::SOCKET, &["ping".to_owned()]), Err(None)) {
+    // Only a lock screen that answers is one: anything else at that socket
+    // is a lock not made, which an error says plainly.
+    if let Ok(answer) = ipc::ask(lock::SOCKET, &["ping".to_owned()])
+        && answer.as_str() == Some("pong")
+    {
         tracing::info!("a lock screen is there already");
         return Ok(());
     }
