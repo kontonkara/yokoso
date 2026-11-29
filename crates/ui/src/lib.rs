@@ -19,6 +19,7 @@ pub mod lock;
 pub mod motion;
 pub mod paint;
 pub mod picture;
+pub mod resample;
 pub mod scale;
 pub mod text;
 pub mod theme;

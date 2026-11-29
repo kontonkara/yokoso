@@ -169,16 +169,19 @@ impl Vector {
         (size.width(), size.height())
     }
 
-    /// Drawn to fill `width` by `height` pixels.
-    pub fn draw(&self, width: u32, height: u32) -> Result<Picture, String> {
+    /// What of it, drawn `size` large, lies in the part of that `width` by
+    /// `height` at `x`, `y`: only that much is drawn.
+    pub fn draw(&self, size: (u32, u32), part: (u32, u32, u32, u32)) -> Result<Picture, String> {
+        use resvg::tiny_skia::{Pixmap, Transform};
+        let (x, y, width, height) = part;
         if width > LONGEST || height > LONGEST {
             return Err(format!("{width} by {height}: longer than {LONGEST} a side"));
         }
-        let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).ok_or("an empty picture")?;
+        let mut pixmap = Pixmap::new(width, height).ok_or("an empty picture")?;
         let (own_w, own_h) = self.size();
-        let scale =
-            resvg::tiny_skia::Transform::from_scale(width as f32 / own_w.max(1e-3), height as f32 / own_h.max(1e-3));
-        resvg::render(&self.0, scale, &mut pixmap.as_mut());
+        let placed = Transform::from_scale(size.0 as f32 / own_w.max(1e-3), size.1 as f32 / own_h.max(1e-3))
+            .post_translate(-(x as f32), -(y as f32));
+        resvg::render(&self.0, placed, &mut pixmap.as_mut());
         made(width, height, pixmap.take())
     }
 }
@@ -349,10 +352,18 @@ mod tests {
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8"><rect width="8" height="8" fill="#f00"/><rect x="8" width="8" height="8" fill="#00f"/></svg>"##;
         let vector = Vector::parse(svg).unwrap();
         assert_eq!(vector.size(), (16.0, 8.0));
-        let picture = vector.draw(400, 100).unwrap();
+        let picture = vector.draw((400, 100), (0, 0, 400, 100)).unwrap();
         assert_eq!((picture.width, picture.height), (400, 100));
         assert_eq!(pixel(&picture, 100, 50), [255, 0, 0, 255]);
         assert_eq!(pixel(&picture, 300, 50), [0, 0, 255, 255]);
+        // Only a part of it: the edge between its halves, 200 across, is
+        // 10 into a part from 190.
+        let part = vector.draw((400, 100), (190, 40, 20, 20)).unwrap();
+        assert_eq!((part.width, part.height), (20, 20));
+        assert_eq!(
+            [pixel(&part, 9, 5), pixel(&part, 10, 5)],
+            [[255, 0, 0, 255], [0, 0, 255, 255]]
+        );
         assert!(Vector::parse(b"<svg").is_err());
     }
 }
