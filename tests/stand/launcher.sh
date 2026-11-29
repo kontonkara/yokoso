@@ -268,3 +268,20 @@ sleep 0.3
 [ "$(launcher query)" = zyxwab ] || fail "typed after a press on the panel, the search has $(launcher query)"
 wtype -k Escape
 until_shown 0
+
+# The clipboard in the search: Ctrl+V pastes, Ctrl+X cuts to it.
+wl-copy "2+3"
+"$binary" launcher open
+until_shown 1
+sleep 0.4
+wtype -M ctrl v -m ctrl
+sleep 0.4
+[ "$(launcher query)" = 2+3 ] && [ "$(launcher 'hits[0]')" = calc:5 ] ||
+	fail "pasted, the search has $(launcher query) and finds $(launcher 'hits[0]')"
+wtype -M ctrl a -m ctrl
+wtype -M ctrl x -m ctrl
+sleep 0.4
+[ "$(launcher query)" = "" ] && [ "$(wl-paste --no-newline)" = 2+3 ] ||
+	fail "cut, the search has $(launcher query) and the clipboard $(wl-paste --no-newline)"
+wtype -k Escape
+until_shown 0

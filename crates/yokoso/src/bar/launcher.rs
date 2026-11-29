@@ -233,6 +233,10 @@ pub struct Launcher {
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
+    /// What the search cut or copied, for the clipboard; and whether it
+    /// asked to paste: taken by the shell after each input.
+    pub clip: Option<String>,
+    pub paste: bool,
     /// The screen's size it was last laid out for.
     view: (f32, f32),
     /// What runs a terminal application, and the web search's address with
@@ -934,6 +938,8 @@ impl Launcher {
         }
         let response = self.panel.tree.input(input);
         let mut done = if response.redraw { Done::Redraw } else { Done::Nothing };
+        self.clip = response.copy;
+        self.paste = response.paste;
         for message in response.messages {
             match message {
                 Msg::Typed(text) => {

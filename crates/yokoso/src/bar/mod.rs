@@ -1458,7 +1458,14 @@ impl Bar {
     }
 
     fn launcher_input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
-        match self.launcher.input(input) {
+        let done = self.launcher.input(input);
+        if let Some(text) = self.launcher.clip.take() {
+            ui.copy(text);
+        }
+        if std::mem::take(&mut self.launcher.paste) {
+            ui.paste(key);
+        }
+        match done {
             launcher::Done::Close => self.launcher_close(ui),
             launcher::Done::Start(start) => {
                 self.with_token(ui, key, activation::Waits::Start(start));
