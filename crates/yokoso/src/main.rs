@@ -19,6 +19,7 @@ mod ipc;
 mod launch;
 mod lock;
 mod logind;
+mod modes;
 mod mpris;
 mod night;
 mod niri;

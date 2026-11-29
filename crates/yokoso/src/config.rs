@@ -652,6 +652,40 @@ mod tests {
     }
 
     #[test]
+    fn the_launchers_modes_are_read_and_a_bad_one_is_named() {
+        let dir = dir_with(
+            "modes",
+            &[(
+                "config.toml",
+                "[[launcher.modes]]\nname = \"todo\"\nlist = \"cat todo.txt\"\n\n[[launcher.modes]]\nname = \"notes\"\nlist = \"notes list \\\"$1\\\"\"\nrun = \"notes open \\\"$1\\\"\"\nlive = true\nicon = \"file\"\n",
+            )],
+        );
+        let modes = load(&dir).unwrap().launcher.modes;
+        assert_eq!(modes.len(), 2);
+        assert_eq!(
+            modes[0],
+            Custom {
+                name: "todo".into(),
+                list: "cat todo.txt".into(),
+                ..Custom::default()
+            }
+        );
+        assert_eq!(modes[1].run, "notes open \"$1\"");
+        assert!(modes[1].live);
+        assert_eq!(modes[1].icon, "file");
+        let bad = |test: &str, mode: &str| {
+            let source = format!("[[launcher.modes]]\n{mode}\n");
+            let dir = dir_with(test, &[("config.toml", source.as_str())]);
+            load(&dir).unwrap_err()
+        };
+        assert!(bad("modes-name", "name = \"To Do\"\nlist = \"true\"").contains("To Do"));
+        assert!(bad("modes-own", "name = \"calc\"\nlist = \"true\"").contains("already"));
+        assert!(bad("modes-none", "list = \"true\"").contains("no name"));
+        assert!(bad("modes-list", "name = \"todo\"").contains("lists nothing"));
+        assert!(bad("modes-key", "name = \"todo\"\nlist = \"true\"\nlife = true").contains("life"));
+    }
+
+    #[test]
     fn a_broken_file_says_where() {
         let dir = dir_with("broken", &[("config.toml", "[probe]\nradius = = 4\n")]);
         let error = load(&dir).unwrap_err();
@@ -758,6 +792,9 @@ pub struct Launcher {
     pub web: String,
     /// The folder files are found in, `~` the home; empty for the home.
     pub files: String,
+    /// Modes made of scripts, each with a tab after the launcher's own.
+    #[serde(deserialize_with = "modes")]
+    pub modes: Vec<Custom>,
 }
 
 impl Default for Launcher {
@@ -766,6 +803,7 @@ impl Default for Launcher {
             terminal: String::new(),
             web: "https://duckduckgo.com/?q=%s".into(),
             files: String::new(),
+            modes: Vec::new(),
         }
     }
 }
@@ -812,6 +850,36 @@ impl Default for Control {
             width: 380.0,
         }
     }
+}
+
+/// A mode of the launcher made of scripts: gone to by `/name ` typed, or by
+/// its tab.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Custom {
+    /// What is typed after the slash: small letters, digits, `-` and `_`,
+    /// and none of the launcher's own words.
+    pub name: String,
+    /// A shell command that prints its rows, a line each:
+    /// `text<TAB>subtext<TAB>value`, the last two where there are any. Its
+    /// `$1` is what is typed, for a live one.
+    pub list: String,
+    /// A shell command run as a row is used: `$1` the row's value, or its
+    /// text where it has none, `$2` what is typed. With none, the value is
+    /// copied.
+    pub run: String,
+    /// Listed again as what is typed changes, a moment after the last key;
+    /// else once each time the launcher opens, what is typed finding among
+    /// its lines.
+    pub live: bool,
+    /// One of the shell's own icons, by name; a plain one with none.
+    pub icon: String,
+}
+
+fn modes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Custom>, D::Error> {
+    let modes = Vec::<Custom>::deserialize(deserializer)?;
+    crate::modes::check(&modes).map_err(serde::de::Error::custom)?;
+    Ok(modes)
 }
 
 /// The OSD: what changed, a moment at the bottom of the main screen.
