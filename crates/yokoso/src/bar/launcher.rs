@@ -735,10 +735,20 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
-            Row::Listed(at) => match self.line(at) {
-                Some(line) => Done::Copy(line.value.clone()),
-                None => Done::Close,
-            },
+            Row::Listed(at) => {
+                let (Mode::Custom(mode), Some(line)) = (self.tab(), self.line(at)) else {
+                    return Done::Close;
+                };
+                match self.custom.get(mode) {
+                    // With no command of its own, the row's value is copied.
+                    Some(mode) if mode.run.trim().is_empty() => Done::Copy(line.value.clone()),
+                    Some(mode) => {
+                        modes::run(mode, &line.value, self.query.trim());
+                        Done::Close
+                    }
+                    None => Done::Close,
+                }
+            }
             Row::Line(at) => {
                 let answer = self.dmenu.as_ref().and_then(|dmenu| {
                     let line = dmenu.lines.get(at)?;

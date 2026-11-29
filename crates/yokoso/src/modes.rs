@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{config::Custom, search::fit};
+use crate::{apps::App, config::Custom, launch, search::fit};
 
 /// Rows shown, at most.
 pub const MOST: usize = 200;
@@ -137,6 +137,28 @@ pub fn found(all: &[Line], typed: &str) -> Vec<usize> {
     hits.into_iter().map(|(at, _)| at).collect()
 }
 
+/// Where the commands run: the home, where there is one.
+fn home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .filter(|home| home.is_dir())
+}
+
+/// A row of `mode` used: its command run with the row's `value` as its
+/// `$1` and what is `typed` as its `$2`, apart from the shell as an
+/// application is, and never waited on.
+pub fn run(mode: &Custom, value: &str, typed: &str) {
+    let app = App {
+        id: format!("mode-{}", mode.name),
+        exec: ["sh", "-c", &mode.run, "sh", value, typed].map(str::to_owned).to_vec(),
+        path: home(),
+        ..App::default()
+    };
+    if let Err(error) = launch::start(&app, None, &[], None) {
+        tracing::warn!(%error, mode = %mode.name, "its command did not start");
+    }
+}
+
 /// A lock taken whatever became of the thread that held it last.
 fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -236,7 +258,7 @@ impl Ask {
             .stderr(Stdio::inherit())
             // A group of its own: stopped, what it started goes with it.
             .process_group(0);
-        if let Some(home) = std::env::var_os("HOME").filter(|home| std::path::Path::new(home).is_dir()) {
+        if let Some(home) = home() {
             command.current_dir(home);
         }
         let mut child = match command.spawn() {
