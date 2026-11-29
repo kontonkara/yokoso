@@ -263,11 +263,11 @@ pub struct Launcher {
     settings: Option<Vec<crate::settings::Setting>>,
     /// The modes made of scripts, as the config has them.
     pub custom: Vec<Custom>,
-    /// What the list of each said, by its place: asked once each time it
-    /// opens, none till it is there.
-    listed: HashMap<usize, Vec<modes::Line>>,
-    /// The list being made now: whose, and its number.
-    listing: Option<(usize, u64)>,
+    /// What the list of each said last, by its place, and what was typed as
+    /// it was asked: none till it is there, each time it opens.
+    listed: HashMap<usize, (String, Vec<modes::Line>)>,
+    /// The list being made now: whose, its number, and what was typed.
+    listing: Option<(usize, u64, String)>,
     lister: modes::Lister,
     ask_list: Option<modes::Ask>,
     stale: bool,
@@ -503,22 +503,46 @@ impl Launcher {
         self.chosen = 0;
     }
 
-    /// The rows of the mode of scripts `at` that `query` finds among what
-    /// its list said; the list asked for, once each time it opens.
+    /// The rows of the mode of scripts `at` for `query`. A live one's list
+    /// is asked with what is typed, anew as that changes, and its lines are
+    /// the rows, the last ones till the next are there; another's is asked
+    /// once each time it opens, and `query` finds among its lines.
     fn listed_found(&mut self, at: usize, query: &str) -> Vec<Row> {
         let Some(mode) = self.custom.get(at) else {
             return Vec::new();
         };
-        let asked = self.listed.contains_key(&at) || self.listing.is_some_and(|(whose, _)| whose == at);
-        if !asked {
-            let ask = self.lister.ask(&mode.name, &mode.list, "", Duration::ZERO, modes::KEPT);
-            self.listing = Some((at, ask.number()));
-            self.ask_list = Some(ask);
+        let live = mode.live;
+        let wanted = if live { query } else { "" };
+        // Whether what it said, and what is on its way, is for these words.
+        let have = self.listed.get(&at).map(|(typed, _)| typed == wanted);
+        let coming = self
+            .listing
+            .as_ref()
+            .filter(|(whose, ..)| *whose == at)
+            .map(|(.., typed)| typed == wanted);
+        match (have, coming) {
+            (_, Some(true)) | (Some(true), None) => {}
+            // Typed back to what it said: what is on its way is for other
+            // words, and not to come over it.
+            (Some(true), Some(false)) => self.stop_listing(),
+            _ => {
+                // Its first at once, the next a moment after the last key.
+                let wait = if have.is_none() && coming.is_none() {
+                    Duration::ZERO
+                } else {
+                    modes::SETTLE
+                };
+                let keep = if live { modes::MOST } else { modes::KEPT };
+                let ask = self.lister.ask(&mode.name, &mode.list, wanted, wait, keep);
+                self.listing = Some((at, ask.number(), wanted.to_owned()));
+                self.ask_list = Some(ask);
+            }
         }
-        self.listed
-            .get(&at)
-            .map(|lines| modes::found(lines, query).into_iter().map(Row::Listed).collect())
-            .unwrap_or_default()
+        match self.listed.get(&at) {
+            Some((_, lines)) if live => (0..lines.len().min(modes::MOST)).map(Row::Listed).collect(),
+            Some((_, lines)) => modes::found(lines, query).into_iter().map(Row::Listed).collect(),
+            None => Vec::new(),
+        }
     }
 
     /// A list to make now, if one is asked for: once.
@@ -529,20 +553,25 @@ impl Launcher {
     /// A list made: its mode's rows from now on, if it is the one waited
     /// on still.
     pub fn listed(&mut self, listed: modes::Listed) {
-        let Some((at, _)) = self.listing.take_if(|(_, number)| *number == listed.number) else {
+        let Some((at, _, typed)) = self.listing.take_if(|(_, number, _)| *number == listed.number) else {
             return;
         };
-        self.listed.insert(at, listed.lines);
+        self.listed.insert(at, (typed, listed.lines));
         if self.tab() == Mode::Custom(at) {
             self.find();
             self.stale = true;
         }
     }
 
+    /// Whether the list of the mode of scripts shown is being made now.
+    fn waiting(&self) -> bool {
+        matches!((self.tab(), &self.listing), (Mode::Custom(at), Some((whose, ..))) if at == *whose)
+    }
+
     /// The line `at` of those the mode of scripts shown listed.
     fn line(&self, at: usize) -> Option<&modes::Line> {
         match self.tab() {
-            Mode::Custom(mode) => self.listed.get(&mode)?.get(at),
+            Mode::Custom(mode) => self.listed.get(&mode)?.1.get(at),
             _ => None,
         }
     }
@@ -937,11 +966,11 @@ impl Launcher {
                 .padding(Edges::xy(12.0, 0.0))
                 .width(Size::Fill(1.0))
         };
-        // A list of a mode's own still being made is not yet nothing.
-        let waiting = matches!(self.tab(), Mode::Custom(at) if self.listing.is_some_and(|(whose, _)| whose == at));
+        // A list still being made is not yet nothing.
+        let empty = if self.waiting() { "Looking…" } else { "Nothing found" };
         let list = El::list(self.rows.len(), ROW, row)
             .choosing(Some(self.chosen), Msg::Pick, Msg::Pick)
-            .empty(if waiting { "Looking…" } else { "Nothing found" })
+            .empty(empty)
             .width(Size::Fill(1.0))
             .height(Size::Fixed(ROWS as f32 * ROW))
             .key("hits");
@@ -1256,6 +1285,52 @@ mod tests {
         // Back in the first, it is asked for again.
         launcher.turn(Mode::Custom(0));
         assert!(launcher.take_list().is_some());
+    }
+
+    #[test]
+    fn a_live_mode_is_listed_anew_as_what_is_typed_changes() {
+        let mut launcher = todo();
+        launcher.custom[0].live = true;
+        let texts = |launcher: &Launcher| -> Vec<String> {
+            (0..launcher.rows.len())
+                .filter_map(|at| launcher.line(at))
+                .map(|line| line.text.clone())
+                .collect()
+        };
+        launcher.typed("/todo ".into());
+        // Its first at once, with what is typed: nothing yet.
+        let first = launcher.take_list().unwrap();
+        assert_eq!(first.asked(), ("", Duration::ZERO, modes::MOST));
+        launcher.listed(modes::Listed {
+            number: first.number(),
+            lines: lines(&["Buy milk", "Call home"]),
+        });
+        assert_eq!(texts(&launcher), ["Buy milk", "Call home"]);
+        // More typed: asked anew after a moment, the rows it has kept
+        // till then, whatever is typed.
+        launcher.typed("zy".into());
+        let second = launcher.take_list().expect("asked anew");
+        assert_eq!(second.asked(), ("zy", modes::SETTLE, modes::MOST));
+        assert_eq!(texts(&launcher), ["Buy milk", "Call home"]);
+        launcher.listed(modes::Listed {
+            number: second.number(),
+            lines: lines(&["Zyxw"]),
+        });
+        assert_eq!(texts(&launcher), ["Zyxw"]);
+        // On, and back to what it has: the one on its way never comes
+        // over it, and none is asked.
+        launcher.typed("zyx".into());
+        let third = launcher.take_list().unwrap();
+        launcher.typed("zy".into());
+        assert!(launcher.take_list().is_none());
+        launcher.listed(modes::Listed {
+            number: third.number(),
+            lines: lines(&["Late"]),
+        });
+        assert_eq!(texts(&launcher), ["Zyxw"]);
+        // One not live is asked with nothing, and all its lines kept.
+        launcher.typed("/window le".into());
+        assert_eq!(launcher.take_list().unwrap().asked(), ("", Duration::ZERO, modes::KEPT));
     }
 
     #[test]

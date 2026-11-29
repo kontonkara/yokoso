@@ -22,6 +22,8 @@ pub const MOST: usize = 200;
 /// read of any list.
 pub const KEPT: usize = 10_000;
 const BYTES: u64 = 4 << 20;
+/// A live list is asked for anew this long after the last key.
+pub const SETTLE: Duration = Duration::from_millis(200);
 
 /// The words the launcher's own modes are typed and named by: taken.
 pub const TAKEN: [&str; 9] = [
@@ -233,6 +235,12 @@ pub struct Listed {
 impl Ask {
     pub fn number(&self) -> u64 {
         self.number
+    }
+
+    /// What it is asked with, after how long, and how many lines it keeps.
+    #[cfg(test)]
+    pub fn asked(&self) -> (&str, Duration, usize) {
+        (&self.typed, self.wait, self.keep)
     }
 
     /// Whether another was asked since, or all were stopped.
