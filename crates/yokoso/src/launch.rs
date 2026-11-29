@@ -101,9 +101,12 @@ pub fn start(app: &App, action: Option<usize>, terminal: &[String], token: Optio
     if let Some(dir) = app.path.as_ref().filter(|dir| dir.is_dir()) {
         run.current_dir(dir);
     }
-    if let Some(token) = token {
-        run.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token);
-    }
+    match token {
+        Some(token) => run.env("XDG_ACTIVATION_TOKEN", token).env("DESKTOP_STARTUP_ID", token),
+        // Never one the shell was itself started with: a token is for one
+        // window, once.
+        None => run.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID"),
+    };
     run.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
