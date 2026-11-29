@@ -8,6 +8,7 @@ mod backlight;
 mod bar;
 mod bluez;
 mod calc;
+mod clip;
 mod config;
 mod demo;
 mod files;

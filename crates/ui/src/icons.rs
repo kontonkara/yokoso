@@ -219,6 +219,11 @@ const SET: &[(&str, &str)] = &[
         "record",
         r#"<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/>"#,
     ),
+    // A board with a clip at its top: the clipboard.
+    (
+        "clipboard",
+        r#"<path d="M9 4.5H6.5A1.5 1.5 0 0 0 5 6v13.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H15"/><rect x="9" y="3" width="6" height="3.5" rx="1"/>"#,
+    ),
 ];
 
 /// The names of every icon there is.

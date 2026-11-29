@@ -29,6 +29,7 @@ pub struct Config {
     pub idle: Idle,
     pub session: Session,
     pub shot: Shot,
+    pub clipboard: Clipboard,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -961,6 +962,32 @@ impl Default for Shot {
             recorder: String::new(),
             delay: 3,
             notify: true,
+        }
+    }
+}
+
+/// The clipboard's history.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clipboard {
+    /// Whether what is copied is remembered at all.
+    pub enabled: bool,
+    /// The texts remembered, at most.
+    pub size: usize,
+    /// The longest text remembered, in bytes; a longer one is let go by.
+    pub max_bytes: usize,
+    /// Whether the history outlasts the shell, on disk; else it lives in
+    /// memory alone.
+    pub keep: bool,
+}
+
+impl Default for Clipboard {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            size: 100,
+            max_bytes: 1024 * 1024,
+            keep: true,
         }
     }
 }

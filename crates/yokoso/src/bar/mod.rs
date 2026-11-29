@@ -7,6 +7,7 @@ mod auth;
 mod battery;
 mod calendar;
 mod capture;
+mod clipboard;
 pub mod clock;
 mod control;
 mod history;
@@ -237,6 +238,8 @@ pub struct Bar {
     session_on: Option<OutputId>,
     /// Screenshots asked for, and the recording going on.
     shot: shot::Shot,
+    /// The clipboard's history.
+    clips: clipboard::Clips,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -327,6 +330,7 @@ impl Bar {
             session: session::Session::default(),
             session_on: None,
             shot: shot::Shot::default(),
+            clips: clipboard::Clips::default(),
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -352,6 +356,7 @@ impl Bar {
     /// Starts its services, and its clock: from now on it wakes only when
     /// what it says changes.
     pub fn start(ui: &mut Ui<Self>, bar: &mut Self) {
+        bar.clipboard_apply(ui);
         let sender = ui.sender();
         niri::listen(move |event| sender.send(Message::Niri(event)).is_ok());
         let sender = ui.sender();
@@ -467,6 +472,7 @@ impl Bar {
                     self.config = config;
                     self.night_config(ui);
                     self.idle_count(ui);
+                    self.clipboard_apply(ui);
                     if clocked {
                         self.arm_clock(ui);
                     }
@@ -1578,6 +1584,7 @@ impl Bar {
                 self.launcher_close(ui);
                 type_later(text);
             }
+            launcher::Done::Clip(what) => self.clipboard_done(ui, what),
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
         }
@@ -2643,6 +2650,7 @@ impl crate::ipc::Answer for Bar {
             Some("idle") => self.idle_ask(ui, &words[1..]),
             Some("session") => self.session_answer(ui, &words[1..]),
             Some("shot") => self.shot_ask(ui, &words[1..]),
+            Some("clipboard") => self.clipboard_ask(ui, &words[1..]),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2794,6 +2802,7 @@ impl crate::ipc::Answer for Bar {
                 "idle": self.idle.dump(&self.config.idle),
                 "session": self.session.dump(),
                 "shot": self.shot_dump(),
+                "clipboard": self.clipboard_dump(),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,

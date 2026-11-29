@@ -35,6 +35,8 @@ const ROWS: usize = 8;
 const SEARCH: f32 = 56.0;
 const TABS: f32 = 36.0;
 const PAD: f32 = 8.0;
+/// The line over the clipboard's rows, saying how its history is.
+const SAID: f32 = 18.0;
 /// Icons are drawn this many pixels across.
 const ICON: u32 = 32;
 /// Windows under the applications, at most.
@@ -52,13 +54,14 @@ pub enum Mode {
     Files,
     Settings,
     Capture,
+    Clipboard,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// The launcher's own.
-    pub const ALL: [Mode; 7] = [
+    pub const ALL: [Mode; 8] = [
         Mode::Apps,
         Mode::Windows,
         Mode::Calc,
@@ -66,6 +69,7 @@ impl Mode {
         Mode::Files,
         Mode::Settings,
         Mode::Capture,
+        Mode::Clipboard,
     ];
 
     /// Its own, then those made of scripts, `custom`.
@@ -87,6 +91,7 @@ impl Mode {
             Mode::Files => "Files".into(),
             Mode::Settings => "Settings".into(),
             Mode::Capture => "Capture".into(),
+            Mode::Clipboard => "Clipboard".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -108,6 +113,7 @@ impl Mode {
             Mode::Files => "/file".into(),
             Mode::Settings => "/set".into(),
             Mode::Capture => "/shot".into(),
+            Mode::Clipboard => "/clip".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -121,6 +127,7 @@ impl Mode {
             Mode::Files => "folder",
             Mode::Settings => "tune",
             Mode::Capture => "area",
+            Mode::Clipboard => "clipboard",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -178,6 +185,23 @@ enum Row {
     Capture(usize),
     /// A line the mode of scripts shown listed, by its place.
     Listed(usize),
+    /// A text copied, by its id in the history.
+    Clip(u64),
+    /// Something done to the history itself.
+    ClipDo(ClipDo),
+}
+
+/// What is done to the clipboard's history from its rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClipDo {
+    /// The entry of this id copied again, then closed.
+    Use(u64),
+    /// The entry of this id forgotten.
+    Drop(u64),
+    /// All of it forgotten.
+    Clear,
+    /// Paused, or going on.
+    Pause,
 }
 
 /// What a row shows at its start.
@@ -241,6 +265,8 @@ pub enum Done {
     /// Closed, then a screenshot or the recording, as `yokoso msg shot`
     /// takes it.
     Shot(Vec<String>),
+    /// To the clipboard's history: done by the shell, which keeps it.
+    Clip(ClipDo),
 }
 
 #[derive(Default)]
@@ -280,6 +306,10 @@ pub struct Launcher {
     listing: Option<(usize, u64, String)>,
     lister: modes::Lister,
     ask_list: Option<modes::Ask>,
+    /// The clipboard's history, the shell's own: read here, changed there.
+    pub clips: std::rc::Rc<std::cell::RefCell<crate::clip::History>>,
+    /// Whether the config has it remembering at all.
+    pub clips_on: bool,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
@@ -509,6 +539,22 @@ impl Launcher {
                     .map(|(at, _)| Row::Capture(at))
                     .collect()
             }
+            Mode::Clipboard => {
+                let history = self.clips.borrow();
+                let mut rows: Vec<Row> = history
+                    .found(&query)
+                    .into_iter()
+                    .map(|at| Row::Clip(history.list[at].id))
+                    .collect();
+                // With nothing typed, what is done to all of it, after it.
+                if query.is_empty() && self.clips_on {
+                    rows.push(Row::ClipDo(ClipDo::Pause));
+                    if !history.list.is_empty() {
+                        rows.push(Row::ClipDo(ClipDo::Clear));
+                    }
+                }
+                rows
+            }
             Mode::Files => {
                 if !self.files_fresh && !self.files_listing {
                     self.ask_files = true;
@@ -632,6 +678,17 @@ impl Launcher {
         }
     }
 
+    /// The clipboard's history changed: its rows are found again where
+    /// they show, the choice staying where it was.
+    pub fn clips_changed(&mut self) {
+        if self.panel.open && self.dmenu.is_none() && self.tab() == Mode::Clipboard {
+            let chosen = self.chosen;
+            self.find();
+            self.chosen = chosen.min(self.rows.len().saturating_sub(1));
+            self.stale = true;
+        }
+    }
+
     /// What is to be asked of `qalc` now, if anything: once.
     pub fn take_qalc(&mut self) -> Option<String> {
         self.ask_qalc.take()
@@ -716,6 +773,22 @@ impl Launcher {
             .collect();
         found.sort_by_key(|found| std::cmp::Reverse(found.1));
         found.into_iter().map(|(at, _)| at).collect()
+    }
+
+    /// How the clipboard's history is, in a line over its rows.
+    fn clips_said(&self) -> String {
+        let history = self.clips.borrow();
+        let kept = match history.list.len() {
+            1 => "1 text kept".to_owned(),
+            count => format!("{count} texts kept"),
+        };
+        if !self.clips_on {
+            "Off in the settings: nothing copied is kept".into()
+        } else if history.paused {
+            format!("Paused: nothing copied is kept · {kept}")
+        } else {
+            format!("{kept} · Return copies one again, Shift+Return forgets it")
+        }
     }
 
     /// The application of a hit, and its action if any.
@@ -838,6 +911,8 @@ impl Launcher {
                 self.launches.save();
                 Done::Type(emoji.as_str().to_owned())
             }
+            Row::Clip(id) => Done::Clip(ClipDo::Use(id)),
+            Row::ClipDo(what) => Done::Clip(what),
         }
     }
 
@@ -882,6 +957,40 @@ impl Launcher {
         }
         let (icon, own, name, sub) = match row {
             Row::Emoji(_) => unreachable!("shown above"),
+            Row::Clip(id) => {
+                let history = self.clips.borrow();
+                let entry = history.list.iter().find(|entry| entry.id == id);
+                let (name, sub) = entry.map_or_else(Default::default, |entry| {
+                    (
+                        crate::clip::line(&entry.text),
+                        crate::clip::about(&entry.text, entry.at, now()),
+                    )
+                });
+                (None, "clipboard", name, Some(sub))
+            }
+            Row::ClipDo(what) => {
+                let history = self.clips.borrow();
+                match what {
+                    ClipDo::Pause if history.paused => (
+                        None,
+                        "play",
+                        "Resume".into(),
+                        Some("What is copied is kept again".into()),
+                    ),
+                    ClipDo::Pause => (
+                        None,
+                        "pause",
+                        "Pause".into(),
+                        Some("Nothing copied is kept till it goes on".into()),
+                    ),
+                    _ => (
+                        None,
+                        "trash",
+                        "Clear history".into(),
+                        Some(format!("Forgets all {} kept", history.list.len())),
+                    ),
+                }
+            }
             Row::Line(at) => {
                 let line = self
                     .dmenu
@@ -997,13 +1106,23 @@ impl Launcher {
                 .padding(Edges::xy(12.0, 0.0))
                 .width(Size::Fill(1.0))
         };
+        // The clipboard's history says how it is above its rows.
+        let said = (self.dmenu.is_none() && self.tab() == Mode::Clipboard).then(|| self.clips_said());
+        let rows_tall = ROWS as f32 * ROW - if said.is_some() { SAID + PAD } else { 0.0 };
         // A list still being made is not yet nothing.
-        let empty = if self.waiting() { "Looking…" } else { "Nothing found" };
+        let empty = if self.waiting() {
+            "Looking…"
+        } else {
+            match &said {
+                Some(_) if self.query.trim().is_empty() => "Nothing copied yet",
+                _ => "Nothing found",
+            }
+        };
         let list = El::list(self.rows.len(), ROW, row)
             .choosing(Some(self.chosen), Msg::Pick, Msg::Pick)
             .empty(empty)
             .width(Size::Fill(1.0))
-            .height(Size::Fixed(ROWS as f32 * ROW))
+            .height(Size::Fixed(rows_tall))
             .key("hits");
         let prompt = self.dmenu.as_ref().map_or("Search", |dmenu| dmenu.prompt.as_str());
         let mut search = El::field(self.query.clone(), prompt, Some(Msg::Typed))
@@ -1013,9 +1132,10 @@ impl Launcher {
             search = search.password();
         }
         let tab = self.tab();
-        // With modes of scripts too, all named would not fit: the one
-        // chosen is named, the others show their icons, named on a rest.
-        let few = self.custom.is_empty();
+        // With modes of scripts too, or more of its own than seven, all
+        // named would not fit: the one chosen is named, the others show
+        // their icons, named on a rest.
+        let few = self.custom.is_empty() && Mode::ALL.len() <= 7;
         let tabs = El::row(
             2.0,
             Mode::all(&self.custom)
@@ -1039,6 +1159,14 @@ impl Launcher {
         // A script's lines: no tabs, no other modes.
         let parts = if self.dmenu.is_some() {
             vec![search, list]
+        } else if let Some(said) = said {
+            let said = El::text(&said, Type::Small)
+                .ink(Ink::OnSurfaceVariant)
+                .ellipsis()
+                .width(Size::Fill(1.0))
+                .height(Size::Fixed(SAID))
+                .key("clips-said");
+            vec![search, tabs, said, list]
         } else {
             vec![search, tabs, list]
         };
@@ -1093,6 +1221,14 @@ impl Launcher {
                     };
                     self.turn(tabs[next]);
                     return Done::Redraw;
+                }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Clip(_))) =>
+                {
+                    let Some(Row::Clip(id)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return Done::Clip(ClipDo::Drop(*id));
                 }
                 Keysym::Return | Keysym::KP_Enter => {
                     // Lines none fits, or a password: what is typed is the
@@ -1209,6 +1345,16 @@ impl Launcher {
                     self.settings.as_ref().map_or("", |all| all[*at].key.as_str())
                 ),
                 Row::Listed(at) => format!("row:{}", self.line(*at).map_or("", |line| line.text.as_str())),
+                Row::Clip(id) => {
+                    let history = self.clips.borrow();
+                    let entry = history.list.iter().find(|entry| entry.id == *id);
+                    format!(
+                        "clip:{}",
+                        entry.map_or_else(String::new, |entry| crate::clip::line(&entry.text))
+                    )
+                }
+                Row::ClipDo(ClipDo::Pause) => "do:pause".into(),
+                Row::ClipDo(_) => "do:clear".into(),
             })
             .collect();
         let shape = self.panel.shape();
