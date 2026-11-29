@@ -318,7 +318,7 @@ pub fn part(bar: &Bar, pad: Edges) -> Option<El<Sent>> {
         None => label(shown).into(),
     };
     Some(
-        El::press(4.0, vec![El::icon("bolt").ink(ink)], Some(say(Msg::Next)))
+        El::press(0.0, vec![El::icon("bolt").ink(ink)], Some(say(Msg::Next)))
             .on_scroll(|steps| say(Msg::Step(steps)))
             .key("power")
             .padding(pad)

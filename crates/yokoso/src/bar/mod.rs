@@ -1885,7 +1885,7 @@ impl Bar {
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
-            Module::Power => control::power::part(self, pad),
+            Module::Power => control::power::part(self, round),
             Module::Notifications => Some(history::bell(
                 self.notes.unread,
                 self.notes.list.len(),
