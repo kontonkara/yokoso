@@ -28,6 +28,7 @@ pub struct Config {
     pub control: Control,
     pub idle: Idle,
     pub session: Session,
+    pub shot: Shot,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -929,6 +930,37 @@ impl Default for Session {
             confirm_seconds: 5.0,
             lock_command: vec!["yokoso".into(), "lock".into()],
             logout_command: Vec::new(),
+        }
+    }
+}
+
+/// Screenshots and screen recording.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shot {
+    /// The folder screenshots are saved in, and watched for new ones; `~`
+    /// the home.
+    pub folder: String,
+    /// The folder recordings are saved in.
+    pub videos: String,
+    /// What records the screen, with `{file}` where it writes; empty for
+    /// `wf-recorder`, else `gpu-screen-recorder`, whichever is installed.
+    pub recorder: String,
+    /// Seconds the launcher's delayed rows wait before the picture; 0 for
+    /// none of those rows.
+    pub delay: u32,
+    /// A notification for each screenshot and recording saved.
+    pub notify: bool,
+}
+
+impl Default for Shot {
+    fn default() -> Self {
+        Self {
+            folder: "~/Pictures/Screenshots".into(),
+            videos: "~/Videos/Recordings".into(),
+            recorder: String::new(),
+            delay: 3,
+            notify: true,
         }
     }
 }
