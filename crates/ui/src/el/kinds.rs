@@ -46,9 +46,12 @@ pub fn focusable<M>(kind: &Kind<M>) -> bool {
     interactive(kind) && !matches!(kind, Kind::Tooltip { .. } | Kind::Scroll(_))
 }
 
-/// Whether it moves of itself, frame after frame: icons shown in turn.
+/// Whether it waits on something, pulsing meanwhile.
 pub fn pending<M>(kind: &Kind<M>) -> bool {
-    matches!(kind, Kind::Icons { .. })
+    matches!(kind, Kind::Toggle { pending: true, .. })
+        || matches!(kind, Kind::Tile(tile) if tile.pending)
+        || matches!(kind, Kind::Press(press) if press.pending)
+        || matches!(kind, Kind::Icons { .. })
 }
 
 /// Aims its springs at what the description says: a toggle's thumb at its
@@ -63,6 +66,12 @@ pub fn settle<M>(kind: &Kind<M>, state: &mut State) -> bool {
         _ => None,
     };
     if let Some(target) = target {
+        // A tile switched on or off: its icon bounces.
+        if state.known && matches!(kind, Kind::Tile(_)) && (state.value.target - target).abs() > 0.5 {
+            state.pop.snap(0.7);
+            state.pop.to(1.0);
+            moving = true;
+        }
         if state.known {
             state.value.to(target);
             moving |= state.value.is_moving();
@@ -340,8 +349,8 @@ pub fn paint<M>(
                 frame.text(paragraph, x, y, content);
             }
         }
-        Kind::Toggle { on, on_toggle, .. } => {
-            paint_toggle(*on, on_toggle.is_some(), rect, state, focused, frame, theme);
+        Kind::Toggle { on, pending, on_toggle } => {
+            paint_toggle(*on, *pending, on_toggle.is_some(), rect, state, focused, frame, theme);
         }
         Kind::Slider(slider) => paint_slider(slider, rect, state, paragraph, focused, frame, theme),
         Kind::Day(day) => super::day::paint(day, rect, state, paragraphs, focused, frame, theme),
@@ -470,11 +479,15 @@ fn paint_tile<M>(
         let layer = state.hover.value * state::HOVER + press * state::PRESS;
         frame.fill(rect, radius, content.alpha(layer.clamp(0.0, 1.0)));
     }
-    // Asked of the system, a tile shows what was asked at once, as it will
-    // be; nothing on it moves while the answer is on its way.
+    // Waiting on the system, its icon pulses.
+    let pulse = if tile.pending {
+        0.45 + 0.55 * (state.phase * std::f32::consts::TAU * 1.2).cos().abs()
+    } else {
+        1.0
+    };
     let size = theme.sizes.icon;
     let icon = Rect::new(rect.x + TILE_PAD, rect.y + (rect.h - size) / 2.0, size, size);
-    frame.icon_scaled(tile.icon, icon, content, state.pop.value);
+    frame.icon_scaled(tile.icon, icon, content.alpha(pulse), state.pop.value);
     let x = icon.right() + TILE_PAD * 0.75;
     if let [title, subtitle] = paragraphs {
         let total = title.height() + subtitle.height();
@@ -585,7 +598,16 @@ fn paint_slider<M>(
 const TRACK: (f32, f32) = (52.0, 32.0);
 
 #[allow(clippy::too_many_arguments)]
-fn paint_toggle(on: bool, enabled: bool, rect: Rect, state: &State, focused: bool, frame: &mut Frame, theme: &Theme) {
+fn paint_toggle(
+    on: bool,
+    pending: bool,
+    enabled: bool,
+    rect: Rect,
+    state: &State,
+    focused: bool,
+    frame: &mut Frame,
+    theme: &Theme,
+) {
     let colors = &theme.colors;
     let track = Rect::new(
         rect.x + (rect.w - TRACK.0) / 2.0,
@@ -626,10 +648,16 @@ fn paint_toggle(on: bool, enabled: bool, rect: Rect, state: &State, focused: boo
         );
     }
     let thumb_color = colors.outline.mix(colors.on_primary, shown);
+    // Waiting on the system, the thumb pulses.
+    let pulse = if pending {
+        0.6 + 0.4 * (state.phase * std::f32::consts::TAU * 1.2).cos()
+    } else {
+        1.0
+    };
     frame.fill(
         Rect::new(x - size / 2.0, y - size / 2.0, size, size),
         size / 2.0,
-        fade(thumb_color),
+        fade(thumb_color).alpha(pulse),
     );
     if focused {
         ring(frame, track, radius, state, theme);

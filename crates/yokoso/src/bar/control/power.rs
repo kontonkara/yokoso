@@ -347,6 +347,7 @@ fn view(bar: &Bar) -> El<Sent> {
                     .width(Size::Fill(1.0));
                     El::press(0.0, vec![name], Some(say(Msg::Profile(profile))))
                         .selected(profile == shown)
+                        .pending(state.asked == Some(profile))
                         .key(("power:profile", profile.name()))
                         .width(Size::Fill(1.0))
                         .height(Size::Fill(1.0))

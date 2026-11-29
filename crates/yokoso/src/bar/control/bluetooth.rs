@@ -353,7 +353,9 @@ fn row(state: &State, device: &Device) -> El<Sent> {
     let mut parts = vec![
         El::icon("bluetooth"),
         words,
-        El::button(label, ButtonStyle::Tonal, (!busy).then(|| say(msg))).key(("bluetooth:act", path)),
+        El::button(label, ButtonStyle::Tonal, (!busy).then(|| say(msg)))
+            .pending(busy)
+            .key(("bluetooth:act", path)),
     ];
     if device.paired {
         let forget = (!busy).then(|| say(Msg::Forget(path.to_owned())));
