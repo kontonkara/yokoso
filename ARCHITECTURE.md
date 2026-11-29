@@ -46,6 +46,9 @@ When a surface draws:
 - Only when it is dirty or something on it moves.
 - When it turns dirty with no frame callback pending, one draw is queued on
   the loop's idle: many changes in one dispatch make one frame.
+- A surface whose part of the shell says nothing of it changed draws no
+  frame, whatever marked it dirty: a wallpaper is not drawn again because
+  the clock ticked.
 - Each commit asks for a frame callback. When it comes, the surface draws
   again only if it is still dirty or moving. Otherwise nothing happens:
   **idle is zero frames and no timers.**
@@ -64,6 +67,8 @@ When a surface draws:
 - Shapes are signed distance fields in one shader: rounded rectangles,
   borders, shadows, all crisp at any scale. Text and icons come from atlases,
   one per scale.
+- Large pictures, as a wallpaper, are textures of their own, made the
+  size they show on a worker thread and drawn a pixel to a pixel.
 - A frame repaints only what changed (buffer age) and tells the compositor
   only that region.
 - Images decode on a worker thread, never in a frame.

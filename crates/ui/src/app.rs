@@ -168,7 +168,8 @@ pub trait Shell: Sized + 'static {
     fn layout(&mut self, _key: Self::Key, _view: &View, _text: &mut Text) {}
 
     /// Where `key` changed since its last frame, in logical pixels; None for
-    /// all of it. Asked after layout.
+    /// all of it, and nowhere for no frame at all, unless it moves or was
+    /// resized. Asked after layout.
     fn damage(&mut self, _key: Self::Key) -> Option<Vec<Rect>> {
         None
     }
@@ -829,8 +830,14 @@ impl<S: Shell> Ui<S> {
         };
         shell.layout(key, &view, &mut self.text);
         let asked = shell.damage(key);
-        // Render.
         let (width, height) = surface.buffer_size();
+        // Nothing of it changed, the shell says, and nothing moves: no
+        // frame, though something marked it dirty.
+        if !surface.moving && surface.drawn == (width, height) && asked.as_ref().is_some_and(Vec::is_empty) {
+            surface.dirty = false;
+            return Ok(());
+        }
+        // Render.
         match &surface.target {
             Some(target) => self.gpu.resize(target, width, height),
             None => surface.target = Some(self.gpu.target(surface.wl().id(), width, height)?),
