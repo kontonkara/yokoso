@@ -44,7 +44,7 @@ sleep 0.3
 until_shown 1
 sleep 0.5
 wtype "/"
-until_is 'hits | join("|")' "mode:Apps|mode:Windows|mode:Calc|mode:Emoji|mode:Files|mode:Settings|mode:Capture|mode:Zyxw-notes|mode:Zyxw-live|mode:Zyxw-slow|mode:Zyxw-broken"
+until_is 'hits | join("|")' "mode:Apps|mode:Windows|mode:Calc|mode:Emoji|mode:Files|mode:Settings|mode:Capture|mode:Clipboard|mode:Zyxw-notes|mode:Zyxw-live|mode:Zyxw-slow|mode:Zyxw-broken"
 sleep 0.4
 shot slash
 wtype "zyxw-n"
@@ -81,24 +81,28 @@ until_shown 0
 until_file "$out/used"
 [ "$(cat "$out/used")" = "Zyxw gamma|gam" ] || fail "the command was run with $(cat "$out/used")"
 
-# Their tabs come after the launcher's own seven: Ctrl+8 is the first, and
-# Tab goes on from Settings to Capture, and round.
+# Their tabs come after the launcher's own eight: Ctrl+9 is the first, and
+# Tab goes on from Settings through Capture and Clipboard to it, and round.
 "$binary" launcher
 until_shown 1
 sleep 0.5
-wtype -M ctrl 8 -m ctrl
+wtype -M ctrl 9 -m ctrl
 until_is mode Zyxw-notes
 wtype -M ctrl 6 -m ctrl
 until_is mode Settings
 wtype -k Tab
 until_is mode Capture
 wtype -k Tab
+until_is mode Clipboard
+wtype -k Tab
 until_is mode Zyxw-notes
 wtype -M shift -k Tab -m shift
-until_is mode Capture
+until_is mode Clipboard
 wtype -M shift -k Tab -m shift
-until_is mode Settings
+until_is mode Capture
 wtype -M ctrl 9 -m ctrl
+until_is mode Zyxw-notes
+wtype -k Tab
 until_is mode Zyxw-live
 wtype -k Tab
 until_is mode Zyxw-slow
@@ -110,6 +114,7 @@ until_is mode Apps
 # A live one: listed with what is typed, anew as that changes, a moment
 # after the last key rather than at each.
 wtype -M ctrl 9 -m ctrl
+wtype -k Tab
 until_is mode Zyxw-live
 until_is 'hits | join("|")' "row:Typed []|row:Zyxw always"
 wtype "zyxwvu"
@@ -142,12 +147,13 @@ now=$("$binary" msg stats | jq .frames)
 # Typed in still; and another mode's list, asked for, stops it.
 wtype "al"
 until_is query al
-wtype -M ctrl 8 -m ctrl
+wtype -M ctrl 9 -m ctrl
 until_is 'hits | join("|")' "row:Zyxw alpha"
 gone "$slow" || fail "the slow list goes on after another was asked for"
 # Asked for again, back in its tab; closed, it is stopped too.
 rm -f "$out/slow.sh.pid"
 wtype -M ctrl 9 -m ctrl
+wtype -k Tab
 until_is mode Zyxw-live
 wtype -k Tab
 until_is mode Zyxw-slow
