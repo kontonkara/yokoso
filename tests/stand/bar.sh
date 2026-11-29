@@ -31,13 +31,13 @@ for _ in $(seq 50); do
 done
 tall=$(niri msg -j windows | jq '.[0].layout.tile_size[1] | floor')
 [ "$tall" -le $((900 - 48 - 2 * 16)) ] || fail "a window reaches under the bar: $tall tall"
-# Hidden, and back.
+# Hidden, and back; the wallpaper stays, as it is not the bar.
 "$binary" msg bar hide >/dev/null
 sleep 0.3
-[ "$(dump | jq '.surfaces | length')" = 0 ] || fail "the hidden bar still shows"
+[ "$(dump | jq '[.surfaces[] | select(.key | test("Wallpaper") | not)] | length')" = 0 ] || fail "the hidden bar still shows"
 "$binary" msg bar show >/dev/null
 sleep 0.5
-[ "$(dump | jq '.surfaces | length')" = 1 ] || fail "the bar did not come back"
+[ "$(dump | jq '[.surfaces[] | select(.key | test("Wallpaper") | not)] | length')" = 1 ] || fail "the bar did not come back"
 # At rest, nothing is drawn: no frames but the clock's, once a minute, and
 # that rolls in: measured clear of a minute's turning.
 sleep 1.2
