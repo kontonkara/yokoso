@@ -62,6 +62,8 @@ pub enum Message {
     Notes(notify::Said),
     /// The backlight, a share of its most.
     Brightness(f32),
+    /// A screen's wallpaper, made.
+    Wallpaper(Box<crate::wallpaper::Loaded>),
     /// What a page of the control center heard from its service.
     #[allow(dead_code)]
     Control(control::Heard),
@@ -143,6 +145,8 @@ pub enum Place {
     Launcher(OutputId),
     /// The authentication dialog, in the middle of a screen, over all of it.
     Auth(OutputId),
+    /// The wallpaper, behind everything on a screen.
+    Wallpaper(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -206,6 +210,7 @@ pub struct Bar {
     auth_on: Option<OutputId>,
     /// The night light: its state and what keeps it going.
     night: night::Light,
+    wallpaper: crate::wallpaper::Wallpaper,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -291,6 +296,7 @@ impl Bar {
             auth: auth::Auth::default(),
             auth_on: None,
             night,
+            wallpaper: crate::wallpaper::Wallpaper::default(),
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -341,6 +347,9 @@ impl Bar {
             let sender = ui.sender();
             crate::polkit::listen(move |said| sender.send(Message::Polkit(said)).is_ok());
         }
+        let sender = ui.sender();
+        bar.wallpaper
+            .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.arm_clock(ui);
         bar.night_start(ui);
     }
@@ -390,6 +399,21 @@ impl Bar {
         }
     }
 
+    /// `msg wallpaper`: what shows where. `set <path>` writes the path as
+    /// the settings window does, and it shows at once.
+    fn wallpaper_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
+        match words {
+            [] => Ok(self.wallpaper.said()),
+            [set, path] if set == "set" => {
+                let dir = crate::config::dir();
+                crate::wallpaper::set_path(&dir, path)?;
+                self.apply(ui, crate::config::load(&dir));
+                Ok(json!(null))
+            }
+            _ => Err("wallpaper, or wallpaper set <path>".into()),
+        }
+    }
+
     fn apply(&mut self, ui: &mut Ui<Self>, loaded: Result<Config, String>) {
         match loaded {
             Ok(config) => {
@@ -435,7 +459,8 @@ impl Bar {
             | Place::Toasts(_)
             | Place::Osd(_)
             | Place::Launcher(_)
-            | Place::Auth(_) => Rect::new(0.0, 0.0, view.width, view.height),
+            | Place::Auth(_)
+            | Place::Wallpaper(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
                 Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
@@ -453,7 +478,8 @@ impl Bar {
             | Place::Toasts(id)
             | Place::Osd(id)
             | Place::Launcher(id)
-            | Place::Auth(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
+            | Place::Auth(id)
+            | Place::Wallpaper(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
                 let output = self
                     .niri
@@ -786,7 +812,8 @@ impl Bar {
             })
     }
 
-    /// What shows over the rest, the bar there or not: the toasts and the OSD.
+    /// What shows, the bar there or not: over the rest the toasts and the
+    /// OSD, beneath it all the wallpaper.
     fn overlays(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
         let mut all = self.toast_surfaces(outputs);
         if let Some(output) = self.osd_on.filter(|id| outputs.iter().any(|o| o.id == *id))
@@ -807,6 +834,10 @@ impl Bar {
                 through: true,
             };
             all.push((Place::Osd(output), Spec::Layer(spec)));
+        }
+        if !self.window {
+            let wallpaper = self.wallpaper.surfaces(outputs).into_iter();
+            all.extend(wallpaper.map(|(output, spec)| (Place::Wallpaper(output), Spec::Layer(spec))));
         }
         all
     }
@@ -1172,7 +1203,8 @@ impl Bar {
             | Place::Toasts(id)
             | Place::Osd(id)
             | Place::Launcher(id)
-            | Place::Auth(id) => Some(id),
+            | Place::Auth(id)
+            | Place::Wallpaper(id) => Some(id),
             Place::Window => None,
         };
         match msg {
@@ -1907,6 +1939,7 @@ impl Shell for Bar {
             Message::Brightness(_) => "brightness",
             Message::Qalc(..) => "launcher",
             Message::Files(_) => "launcher",
+            Message::Wallpaper(_) => "wallpaper",
             Message::Control(_) => "control",
             Message::Polkit(_) => "polkit",
             Message::Token(..) => "activation",
@@ -2003,6 +2036,11 @@ impl Shell for Bar {
                     let seen = battery::looks(&power) != battery::looks(&self.power);
                     self.power = power;
                     self.changed_if(ui, seen);
+                }
+            }
+            Message::Wallpaper(loaded) => {
+                if let Some(output) = self.wallpaper.loaded(*loaded, |picture| ui.image(picture)) {
+                    ui.dirty(Place::Wallpaper(output));
                 }
             }
             Message::Files(files) => {
@@ -2158,6 +2196,9 @@ impl Shell for Bar {
             self.auth_input(ui, key, input);
             return;
         }
+        if let Place::Wallpaper(_) = key {
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher_input(ui, key, input);
             return;
@@ -2253,6 +2294,11 @@ impl Shell for Bar {
             self.auth.layout(view, text, &self.theme);
             return;
         }
+        if let Place::Wallpaper(output) = key {
+            let background = self.theme.colors.surface;
+            self.wallpaper.layout(output, view, &self.config.wallpaper, background);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.layout(view, text, &self.theme);
             return;
@@ -2346,6 +2392,10 @@ impl Shell for Bar {
             return;
         }
         let theme = &self.theme;
+        if let Place::Wallpaper(output) = key {
+            self.wallpaper.render(output, frame);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.render(frame, theme);
             return;
@@ -2388,6 +2438,13 @@ impl Shell for Bar {
             let [x, y, w, h] = springs.map(|spring| spring.value);
             let at = Rect::new(x, y, w, h);
             frame.ring(at, (h / 2.0).min(theme.sizes.radius), 1.5, theme.colors.primary);
+        }
+    }
+
+    fn damage(&mut self, key: Place) -> Option<Vec<Rect>> {
+        match key {
+            Place::Wallpaper(output) => self.wallpaper.damage(output),
+            _ => None,
         }
     }
 
@@ -2489,6 +2546,7 @@ impl crate::ipc::Answer for Bar {
                 open_settings(words.get(1).map(String::as_str));
                 Ok(json!(null))
             }
+            Some("wallpaper") => self.wallpaper_ask(ui, &words[1..]),
             // A pill to see how it looks, as the settings window asks: the
             // first kind the config does not hide, as things are now.
             Some("osd") if words.get(1).map(String::as_str) == Some("try") => {

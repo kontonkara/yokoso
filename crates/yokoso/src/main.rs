@@ -36,6 +36,7 @@ mod search;
 mod settings;
 mod sni;
 mod upower;
+mod wallpaper;
 
 use std::process::ExitCode;
 

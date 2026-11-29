@@ -28,6 +28,7 @@ pub struct Config {
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
+    pub wallpaper: crate::wallpaper::Config,
     pub debug: Debug,
     pub greeter: Greeter,
 }

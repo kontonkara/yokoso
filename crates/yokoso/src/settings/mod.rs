@@ -22,7 +22,7 @@ use store::{Key, Store};
 mod bar_page;
 mod export;
 mod session_page;
-mod store;
+pub(crate) mod store;
 
 /// The app id it goes by, and finds itself by in niri.
 pub const APP_ID: &str = "yokoso-settings";
