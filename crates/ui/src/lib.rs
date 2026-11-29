@@ -6,6 +6,7 @@ pub mod app;
 pub mod atlas;
 pub mod clipboard;
 pub mod data_control;
+pub mod decode;
 pub mod el;
 pub mod gamma;
 pub mod geometry;
