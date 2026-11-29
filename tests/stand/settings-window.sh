@@ -43,7 +43,7 @@ shot about
 
 # A page by a click; it is kept.
 read -r x y <<EOT
-$("$binary" msg --settings dump | jq -r '.pages[1] | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"')
+$("$binary" msg --settings dump | jq -r '.pages.notifications | "\(.[0] + .[2] / 2 | floor) \(.[1] + .[3] / 2 | floor)"')
 EOT
 wx=$(niri msg -j focused-window | jq '.layout.tile_pos_in_workspace_view[0] // 0 | floor')
 wy=$(niri msg -j focused-window | jq '.layout.tile_pos_in_workspace_view[1] // 0 | floor')

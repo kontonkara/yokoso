@@ -65,6 +65,11 @@ fn module_name(module: Module) -> &'static str {
         .map_or("?", |(_, name)| *name)
 }
 
+/// A path from where the shell runs, "~/" the home's.
+fn absolute(path: &str) -> bool {
+    path.starts_with('/') || path.starts_with("~/")
+}
+
 /// What a field typed in can be written as, if it is right yet.
 pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) -> Option<toml::Value> {
     let words = || -> Vec<toml::Value> {
@@ -93,6 +98,26 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
         None if key == CLOCK_FORMAT || key == DATE_FORMAT => {
             (!text.is_empty() && crate::bar::clock::check(text).is_ok()).then(|| toml::Value::String(text.into()))
         }
+        None if key == super::lock_page::CLOCK || key == super::lock_page::DATE => {
+            (text.is_empty() || crate::bar::clock::check(text).is_ok()).then(|| toml::Value::String(text.into()))
+        }
+        None if key == super::wallpaper_page::PATH => {
+            let path = text.trim();
+            (path.is_empty() || (absolute(path) && super::wallpaper_page::reads(path)))
+                .then(|| toml::Value::String(path.into()))
+        }
+        None if key == super::wallpaper_page::COLOR => {
+            let color = text.trim();
+            (color.is_empty() || yokoso_ui::Color::hex(color).is_some()).then(|| toml::Value::String(color.into()))
+        }
+        None if key == super::shot_page::FOLDER || key == super::shot_page::VIDEOS => {
+            let folder = text.trim();
+            (folder.is_empty() || absolute(folder)).then(|| toml::Value::String(folder.into()))
+        }
+        None if key == super::shot_page::RECORDER => Some(toml::Value::String(text.trim().into())),
+        None if key == super::lock_page::PAM => {
+            (!text.trim().is_empty()).then(|| toml::Value::String(text.trim().into()))
+        }
         None if ON_CLICK.iter().any(|(click, _)| *click == key) => Some(toml::Value::Array(words())),
         None if key == super::session_page::HELPER => Some(toml::Value::String(text.trim().into())),
         None => time_ok(text).then(|| toml::Value::String(text.into())),
@@ -114,6 +139,14 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == ON_CLICK[2].0 => bar.sound.on_click.join(" "),
         None if key == ON_CLICK[3].0 => bar.privacy.on_click.join(" "),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
+        None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
+        None if key == super::wallpaper_page::COLOR => config.wallpaper.color.clone(),
+        None if key == super::shot_page::FOLDER => config.shot.folder.clone(),
+        None if key == super::shot_page::VIDEOS => config.shot.videos.clone(),
+        None if key == super::shot_page::RECORDER => config.shot.recorder.clone(),
+        None if key == super::lock_page::CLOCK => config.lock.clock_format.clone(),
+        None if key == super::lock_page::DATE => config.lock.date_format.clone(),
+        None if key == super::lock_page::PAM => config.lock.pam_service.clone(),
         None if key == super::QUIET_FROM => n.quiet_from.clone(),
         None => n.quiet_until.clone(),
     }

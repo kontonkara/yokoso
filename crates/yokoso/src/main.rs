@@ -50,7 +50,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso probe [--window|--lock] [--idle SECONDS]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks; --idle SECONDS, idle timers said as they go off)
        yokoso probe [--clipboard]      (the same card, and the clipboard watched and logged)
        yokoso demo [--layer]           (every element, in a window or as a layer)
-       yokoso settings [page|key]      (the settings window: bar, notifications, osd, look, about; or at a setting, as bar.height)
+       yokoso settings [page|key]      (the settings window: bar, wallpaper, notifications, osd, clipboard, screenshots, control, lock, look, session, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
@@ -391,6 +391,15 @@ fn probe(window: bool, lock: bool, clipboard: bool, args: &[String]) -> Result<(
     done
 }
 
+/// The pages' words, as the usage and a wrong one have them listed.
+fn pages() -> String {
+    settings::Page::ALL
+        .iter()
+        .map(|page| page.word())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The settings window, at `page`; one already open turns to it and is
 /// raised instead.
 fn settings(page: Option<&String>) -> Result<(), String> {
@@ -405,10 +414,7 @@ fn settings(page: Option<&String>) -> Result<(), String> {
             settings::Page::named(found.page)
         }
         None => page
-            .map(|word| {
-                settings::Page::named(word)
-                    .ok_or_else(|| format!("no page {word}: bar, notifications, osd, look or about"))
-            })
+            .map(|word| settings::Page::named(word).ok_or_else(|| format!("no page {word}: {}", pages())))
             .transpose()?,
     };
     let show: Vec<String> = std::iter::once("show".to_owned())

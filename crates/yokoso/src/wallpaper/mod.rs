@@ -92,7 +92,7 @@ pub fn set_path(dir: &Path, path: &str) -> Result<(), String> {
     store.set(&["wallpaper", "path"], toml::Value::String(path.into()))
 }
 
-fn expand(path: &str) -> Option<PathBuf> {
+pub(crate) fn expand(path: &str) -> Option<PathBuf> {
     let path = path.trim();
     if path.is_empty() {
         return None;

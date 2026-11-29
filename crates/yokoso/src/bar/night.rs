@@ -155,6 +155,19 @@ impl Bar {
                 let on = !self.night.state.active();
                 self.night.state.ask(on);
             }
+            // For a moment: warm now, back as it was after a few seconds.
+            Some("try") => {
+                if !self.night.state.active() {
+                    self.night.state.ask(true);
+                    let _ = ui
+                        .handle()
+                        .insert_source(Timer::from_duration(Duration::from_secs(3)), |_, _, app| {
+                            app.shell.night.state.ask(false);
+                            app.shell.night_look(&mut app.ui);
+                            TimeoutAction::Drop
+                        });
+                }
+            }
             Some("temperature") => {
                 let kelvin = word(1)
                     .and_then(|kelvin| kelvin.trim_end_matches(['K', 'k']).parse::<u32>().ok())
@@ -172,7 +185,9 @@ impl Bar {
                     .ok_or("clock takes a time of day, as 19:59:58")?;
                 self.night.state.pretend(time);
             }
-            Some(other) => return Err(format!("on, off, toggle or temperature <kelvin>, not {other}")),
+            Some(other) => {
+                return Err(format!("on, off, toggle, try or temperature <kelvin>, not {other}"));
+            }
         }
         self.night_look(ui);
         Ok(self.night_dump(ui))

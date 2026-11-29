@@ -21,9 +21,13 @@ use store::{Key, Store};
 
 mod bar_page;
 mod clipboard_page;
+mod control_page;
 mod export;
+mod lock_page;
 mod session_page;
+mod shot_page;
 pub(crate) mod store;
+mod wallpaper_page;
 
 /// The app id it goes by, and finds itself by in niri.
 pub const APP_ID: &str = "yokoso-settings";
@@ -35,20 +39,28 @@ pub const SOCKET: &str = "yokoso-settings";
 pub enum Page {
     #[default]
     Bar,
+    Wallpaper,
     Notifications,
     Osd,
     Clipboard,
+    Screenshots,
+    Control,
+    Lock,
     Look,
     Session,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 11] = [
         Page::Bar,
+        Page::Wallpaper,
         Page::Notifications,
         Page::Osd,
         Page::Clipboard,
+        Page::Screenshots,
+        Page::Control,
+        Page::Lock,
         Page::Look,
         Page::Session,
         Page::About,
@@ -57,9 +69,13 @@ impl Page {
     fn name(self) -> &'static str {
         match self {
             Page::Bar => "Bar",
+            Page::Wallpaper => "Wallpaper",
             Page::Notifications => "Notifications",
             Page::Osd => "OSD",
             Page::Clipboard => "Clipboard",
+            Page::Screenshots => "Screenshots",
+            Page::Control => "Control center",
+            Page::Lock => "Lock & idle",
             Page::Look => "Look & motion",
             Page::Session => "Session",
             Page::About => "About",
@@ -69,9 +85,13 @@ impl Page {
     fn icon(self) -> &'static str {
         match self {
             Page::Bar => "bar",
+            Page::Wallpaper => "screen",
             Page::Notifications => "bell",
             Page::Osd => "volume",
             Page::Clipboard => "clipboard",
+            Page::Screenshots => "camera",
+            Page::Control => "tune",
+            Page::Lock => "lock",
             Page::Look => "palette",
             Page::Session => "shield",
             Page::About => "info",
@@ -82,9 +102,13 @@ impl Page {
     fn about(self) -> &'static str {
         match self {
             Page::Bar => "Where the bar is, what is on it, and how its panels open.",
+            Page::Wallpaper => "The picture behind every window: how it fits, and a blurred copy for the overview.",
             Page::Notifications => "How long they show, quiet times, history and rules.",
             Page::Osd => "The pill that shows a change of volume, brightness or layout.",
             Page::Clipboard => "What is copied, remembered to copy again.",
+            Page::Screenshots => "The toast after each, where they and recordings go, and what records.",
+            Page::Control => "Which tiles the panel has, in what order, and the night light.",
+            Page::Lock => "When the screens dim, lock and go off, and what the lock screen shows.",
             Page::Look => "Dark or light, the accent, and how things move.",
             Page::Session => "The dialog that asks for a password when an app needs more rights.",
             Page::About => "The version, and where the config and the state are kept.",
@@ -95,9 +119,13 @@ impl Page {
     pub fn word(self) -> &'static str {
         match self {
             Page::Bar => "bar",
+            Page::Wallpaper => "wallpaper",
             Page::Notifications => "notifications",
             Page::Osd => "osd",
             Page::Clipboard => "clipboard",
+            Page::Screenshots => "screenshots",
+            Page::Control => "control",
+            Page::Lock => "lock",
             Page::Look => "look",
             Page::Session => "session",
             Page::About => "about",
@@ -222,6 +250,24 @@ pub enum Msg {
     VpnNew(String),
     VpnAdd,
     VpnRemove(usize),
+    /// A tile dropped in the panel's order, at a place among the others.
+    TileDrop(usize, usize),
+    /// A tile dragged over an order, where it would go there, or off it:
+    /// laid out there meanwhile, the others making room.
+    TileOver(usize, Option<usize>),
+    /// A tile moved by the arrows, up (-1) or down (1).
+    TileShift(usize, i32),
+    TileRemove(usize),
+    /// A tile added to the panel's end, by its place in `KINDS`.
+    TileAdd(usize),
+    /// The night light's stretch of the day, in minutes from midnight.
+    NightDay(u32, u32),
+    /// The night light for a moment, from the shell.
+    TryNight,
+    /// Lock the session now.
+    LockNow,
+    /// What checks the lock screen's passwords shows, or is put away.
+    LockMore,
 }
 
 const PALETTE: Key = &["look", "palette"];
@@ -334,6 +380,11 @@ pub struct Settings {
     /// A part being dragged, and where it would go now: the place and its
     /// spot there.
     parts_over: Option<(crate::config::Module, usize, usize)>,
+    /// A tile being dragged, and where it would go now: the tile and its
+    /// spot there.
+    tiles_over: Option<(usize, usize)>,
+    /// What checks the lock screen's passwords shows.
+    lock_more: bool,
     /// For the clipboard, once the input that asked for it is done.
     copy: Option<String>,
     /// What was copied last: as Nix, or as TOML.
@@ -403,6 +454,8 @@ impl Settings {
             stacked: kept.size.0 < STACKED as u32,
             advanced: false,
             parts_over: None,
+            tiles_over: None,
+            lock_more: false,
             copy: None,
             copied: None,
             query: String::new(),
@@ -584,6 +637,43 @@ impl Settings {
                 let value = toml::Value::Array(names.into_iter().map(toml::Value::String).collect());
                 self.problem = self.store.set(bar_page::VPN, value).err();
             }
+            Msg::TileDrop(item, place) => {
+                self.tiles_over = None;
+                self.change_tiles(|tiles| control_page::over(tiles, item, place));
+            }
+            Msg::TileOver(item, place) => self.tiles_over = place.map(|place| (item, place)),
+            Msg::TileShift(at, dy) => self.change_tiles(|tiles| {
+                let to = at as i32 + dy;
+                if to >= 0 && (to as usize) < tiles.len() {
+                    tiles.swap(at, to as usize);
+                }
+            }),
+            Msg::TileRemove(at) => self.change_tiles(|tiles| {
+                if at < tiles.len() {
+                    tiles.remove(at);
+                }
+            }),
+            Msg::TileAdd(item) => self.change_tiles(|tiles| {
+                if let Some((id, _, _)) = control_page::KINDS.get(item) {
+                    tiles.push((*id).to_owned());
+                }
+            }),
+            Msg::NightDay(from, until) => self.set_night(from, until),
+            Msg::TryNight => {
+                self.problem = match crate::ipc::ask("yokoso", &["night".into(), "try".into()]) {
+                    Ok(_) => None,
+                    Err(Some(error)) => Some(format!("No night light: {error}")),
+                    Err(None) => Some("No night light: the shell is not running".into()),
+                };
+            }
+            Msg::LockNow => {
+                self.problem = match crate::ipc::ask("yokoso", &["lock".into()]) {
+                    Ok(_) => None,
+                    Err(Some(error)) => Some(format!("Not locked: {error}")),
+                    Err(None) => Some("Not locked: the shell is not running".into()),
+                };
+            }
+            Msg::LockMore => self.lock_more = !self.lock_more,
             Msg::RuleApp(at, app) => self.change_rules(|rules| {
                 if let Some(rule) = rules.get_mut(at) {
                     rule.app = app;
@@ -664,6 +754,35 @@ impl Settings {
             Ok(value) => self.store.set(RULES, value).err(),
             Err(error) => Some(error.to_string()),
         };
+    }
+
+    /// The panel's tiles, changed: `change` gets them in their order.
+    fn change_tiles(&mut self, change: impl FnOnce(&mut Vec<String>)) {
+        let mut tiles: Vec<String> = self
+            .store
+            .config
+            .control
+            .tiles
+            .iter()
+            .filter(|id| control_page::KINDS.iter().any(|(known, _, _)| *known == id.as_str()))
+            .cloned()
+            .collect();
+        change(&mut tiles);
+        let value = toml::Value::Array(tiles.into_iter().map(toml::Value::String).collect());
+        self.problem = self.store.set(control_page::TILES, value).err();
+    }
+
+    /// The night light's stretch of the day, from `from` to `until` minutes
+    /// into it, both written.
+    fn set_night(&mut self, from: u32, until: u32) {
+        let at = |minutes: u32| format!("{:02}:{:02}", minutes / 60, minutes % 60);
+        for (key, minutes) in [(control_page::FROM, from), (control_page::UNTIL, until)] {
+            if let Err(error) = self.store.set(key, toml::Value::String(at(minutes))) {
+                self.problem = Some(error);
+                return;
+            }
+        }
+        self.problem = None;
     }
 
     /// A file changed on disk: the window shows it, and looks as the shell.
@@ -754,10 +873,14 @@ impl Settings {
         } else {
             match page {
                 Page::Look => content.extend(self.look()),
+                Page::Wallpaper => content.extend(self.wallpaper_page()),
                 Page::Session => content.extend(self.session_page()),
                 Page::Osd => content.extend(self.osd()),
                 Page::Clipboard => content.extend(self.clipboard()),
+                Page::Screenshots => content.extend(self.shot_page()),
                 Page::Notifications => content.extend(self.notifications()),
+                Page::Control => content.extend(self.control_page()),
+                Page::Lock => content.extend(self.lock_page()),
                 Page::Bar => content.extend(self.bar_page()),
                 Page::About => content.push(self.about()),
             }
@@ -808,19 +931,27 @@ impl Settings {
         self.index.borrow_mut().clear();
         for page in [
             Page::Bar,
+            Page::Wallpaper,
             Page::Notifications,
             Page::Osd,
             Page::Clipboard,
+            Page::Screenshots,
+            Page::Control,
+            Page::Lock,
             Page::Look,
             Page::Session,
         ] {
             self.indexing.set(Some(page));
             let _ = match page {
                 Page::Bar => self.bar_page(),
+                Page::Wallpaper => self.wallpaper_page(),
                 Page::Notifications => self.notifications(),
                 Page::Osd => self.osd(),
                 Page::Session => self.session_page(),
                 Page::Clipboard => self.clipboard(),
+                Page::Screenshots => self.shot_page(),
+                Page::Control => self.control_page(),
+                Page::Lock => self.lock_page(),
                 _ => self.look(),
             };
         }
@@ -1688,6 +1819,33 @@ impl Settings {
             clipboard_page::SIZE,
             clipboard_page::MAX_BYTES,
             clipboard_page::KEEP,
+            wallpaper_page::PATH,
+            wallpaper_page::FIT,
+            wallpaper_page::COLOR,
+            wallpaper_page::BACKDROP,
+            shot_page::NOTIFY,
+            shot_page::FOLDER,
+            shot_page::VIDEOS,
+            shot_page::RECORDER,
+            shot_page::DELAY,
+            control_page::TILES,
+            control_page::WIDTH,
+            control_page::TEMPERATURE,
+            control_page::MODE,
+            control_page::FROM,
+            control_page::UNTIL,
+            control_page::FADE,
+            lock_page::DIM,
+            lock_page::LOCK,
+            lock_page::SCREENS,
+            lock_page::SUSPEND,
+            lock_page::FADE,
+            lock_page::OPACITY,
+            lock_page::BEFORE_SLEEP,
+            lock_page::CLOCK,
+            lock_page::DATE,
+            lock_page::BATTERY,
+            lock_page::PAM,
         ];
         for key in keys {
             let name = key.join(".");
@@ -1710,6 +1868,13 @@ impl Settings {
             "scroll",
             "copy-nix",
             "copy-toml",
+            "lock-now",
+            "lock-advanced",
+            "lock-advanced-open",
+            "try-night",
+            "tile-add",
+            "tiles-zone",
+            "night-day",
         ] {
             rects.insert(name.into(), json!(at_rect(self.tree.rect_of(name))));
         }
@@ -1735,6 +1900,7 @@ impl Settings {
             );
         }
         self.bar_rects(&mut rects);
+        self.control_rects(&mut rects);
         for at in 0..20usize {
             rects.insert(format!("found.{at}"), json!(at_rect(self.tree.rect_of(("found", at)))));
         }
@@ -1798,11 +1964,17 @@ impl crate::ipc::Answer for Settings {
                 "osd": { "duration": self.store.config.osd.duration, "hidden": self.store.config.osd.hidden },
                 "notifications": self.store.config.notifications,
                 "bar": self.store.config.bar,
+                "wallpaper": self.store.config.wallpaper,
+                "shot": self.store.config.shot,
+                "control": self.store.config.control,
+                "night": self.store.config.night,
+                "idle": self.store.config.idle,
+                "lock": self.store.config.lock,
                 "outputs": self.outputs.borrow().iter().map(|o| [o.name.clone(), o.description.clone()]).collect::<Vec<_>>(),
                 "rects": self.rects(),
                 "pages": Page::ALL.iter().map(|page| {
-                    self.tree.rect_of(("page", page.word())).map(|r| [r.x, r.y, r.w, r.h])
-                }).collect::<Vec<_>>(),
+                    (page.word().to_owned(), self.tree.rect_of(("page", page.word())).map(|r| json!([r.x, r.y, r.w, r.h])).unwrap_or(Value::Null))
+                }).collect::<serde_json::Map<_, _>>(),
             })),
             Some(other) => Err(format!("no such command: {other}")),
             None => Err("no command".into()),
