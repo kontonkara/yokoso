@@ -157,12 +157,41 @@ pub enum Msg {
     Tab(Mode),
 }
 
+/// What the launcher starts, kept until the compositor has said what
+/// token its window may take the focus by.
+#[derive(Debug, PartialEq)]
+pub struct Start {
+    app: App,
+    action: Option<usize>,
+    terminal: Vec<String>,
+    /// What was typed for it, where the launch is kept: an application's.
+    typed: Option<String>,
+}
+
+impl Start {
+    /// `words` run as an application named `id` would be.
+    fn boxed(id: &str, words: Vec<String>) -> Box<Self> {
+        Box::new(Self {
+            app: App {
+                id: id.to_owned(),
+                exec: words,
+                ..App::default()
+            },
+            action: None,
+            terminal: Vec::new(),
+            typed: None,
+        })
+    }
+}
+
 /// What an input came to.
 #[derive(Debug, PartialEq)]
 pub enum Done {
     Nothing,
     Redraw,
     Close,
+    /// Started once its activation token is there, and closed now.
+    Start(Box<Start>),
     /// To niri: a window to go to, then closed.
     Focus(u64),
     /// To the clipboard, then closed.
@@ -557,15 +586,17 @@ impl Launcher {
         })
     }
 
-    /// Runs `words` as the launcher starts applications: in a scope.
-    fn run(&self, id: &str, words: Vec<String>) {
-        let app = App {
-            id: id.to_owned(),
-            exec: words,
-            ..App::default()
-        };
-        if let Err(error) = launch::start(&app, None, &[], None) {
-            tracing::warn!(%error, "not started");
+    /// Starts what a row chosen was to start, in a scope of its own,
+    /// `token` given to its window; an application's launch is kept.
+    pub fn start(&mut self, start: &Start, token: Option<&str>) {
+        match launch::start(&start.app, start.action, &start.terminal, token) {
+            Ok(()) => {
+                if let Some(typed) = &start.typed {
+                    self.launches.launched(&start.app.id, typed, now());
+                    self.launches.save();
+                }
+            }
+            Err(error) => tracing::warn!(%error, "not started"),
         }
     }
 
@@ -579,33 +610,23 @@ impl Launcher {
                 let Some((app, action)) = self.app_of(hit) else {
                     return Done::Close;
                 };
-                let terminal = launch::terminal(&self.terminal, self.apps.last());
-                match launch::start(app, action, &terminal, None) {
-                    Ok(()) => {
-                        let id = app.id.clone();
-                        self.launches.launched(&id, &self.query, now());
-                        self.launches.save();
-                    }
-                    Err(error) => tracing::warn!(%error, "not started"),
-                }
-                Done::Close
+                Done::Start(Box::new(Start {
+                    app: app.clone(),
+                    action,
+                    terminal: launch::terminal(&self.terminal, self.apps.last()),
+                    typed: Some(self.query.clone()),
+                }))
             }
             Row::Window(window) => match self.windows.get(window) {
                 Some(window) => Done::Focus(window.id),
                 None => Done::Close,
             },
-            Row::Command(command) => {
-                if !command.is_empty() {
-                    self.run("command", vec!["sh".into(), "-c".into(), command]);
-                }
-                Done::Close
-            }
+            Row::Command(command) if command.is_empty() => Done::Close,
+            Row::Command(command) => Done::Start(Start::boxed("command", vec!["sh".into(), "-c".into(), command])),
+            Row::Web(words) if words.is_empty() => Done::Close,
             Row::Web(words) => {
-                if !words.is_empty() {
-                    let address = self.web.replace("%s", &url_words(&words));
-                    self.run("web", vec!["xdg-open".into(), address]);
-                }
-                Done::Close
+                let address = self.web.replace("%s", &url_words(&words));
+                Done::Start(Start::boxed("web", vec!["xdg-open".into(), address]))
             }
             Row::Mode(mode) => {
                 self.turn(mode);
@@ -625,20 +646,21 @@ impl Launcher {
                     .as_ref()
                     .and_then(|all| all.get(at))
                     .map(|setting| setting.key.clone());
-                if let (Some(key), Ok(me)) = (key, std::env::current_exe()) {
-                    self.run(
+                match (key, std::env::current_exe()) {
+                    (Some(key), Ok(me)) => Done::Start(Start::boxed(
                         "settings",
                         vec![me.to_string_lossy().into_owned(), "settings".into(), key],
-                    );
+                    )),
+                    _ => Done::Close,
                 }
-                Done::Close
             }
-            Row::File(at) => {
-                if let Some(path) = self.files.get(at) {
-                    self.run("open", vec!["xdg-open".into(), path.to_string_lossy().into_owned()]);
-                }
-                Done::Close
-            }
+            Row::File(at) => match self.files.get(at) {
+                Some(path) => Done::Start(Start::boxed(
+                    "open",
+                    vec!["xdg-open".into(), path.to_string_lossy().into_owned()],
+                )),
+                None => Done::Close,
+            },
             Row::Emoji(emoji) => {
                 self.launches.picked(emoji.as_str());
                 self.launches.save();

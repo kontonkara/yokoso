@@ -2,6 +2,7 @@
 //! its middle and at its end. Each part shows what the system says now and
 //! changes the frame it hears of a change; at rest it draws nothing.
 
+mod activation;
 mod auth;
 mod battery;
 mod calendar;
@@ -66,6 +67,8 @@ pub enum Message {
     Control(control::Heard),
     /// What polkit's authority asks, and what its helper says.
     Polkit(crate::polkit::Said),
+    /// The activation token something waited for, or none.
+    Token(activation::Waits, Option<String>),
 }
 
 /// What its parts send when used.
@@ -1449,6 +1452,10 @@ impl Bar {
     fn launcher_input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
         match self.launcher.input(input) {
             launcher::Done::Close => self.launcher_close(ui),
+            launcher::Done::Start(start) => {
+                self.with_token(ui, key, activation::Waits::Start(start));
+                self.launcher_close(ui);
+            }
             launcher::Done::Focus(id) => {
                 crate::niri::act(json!({ "FocusWindow": { "id": id } }));
                 self.launcher_close(ui);
@@ -1889,8 +1896,10 @@ impl Shell for Bar {
             Message::Files(_) => "launcher",
             Message::Control(_) => "control",
             Message::Polkit(_) => "polkit",
+            Message::Token(..) => "activation",
         };
         match message {
+            Message::Token(waits, token) => self.go_on(waits, token),
             Message::Config(loaded) => self.apply(ui, *loaded),
             Message::Control(heard) => control::heard(self, ui, heard),
             Message::Polkit(said) => self.polkit_said(ui, said),
