@@ -90,6 +90,7 @@ pub fn bell(unread: usize, total: usize, quiet: bool, serving: bool, open: bool,
     };
     El::press(4.0, parts, Some(Msg::History))
         .on_middle(Msg::Quiet)
+        .on_secondary(Msg::Quiet)
         .selected(open)
         .key("notifications")
         .padding(pad)
@@ -254,6 +255,7 @@ impl RowView {
                     ],
                     Some(Msg::HistoryFold(app.clone())),
                 )
+                .on_secondary(Msg::HistoryClear(Some(app.clone())))
                 .align(Align::Center)
                 .key(("app", app.as_str()))
                 .width(Size::Fill(1.0))
@@ -279,6 +281,7 @@ impl RowView {
                     ],
                     opens.then_some(Msg::HistoryOpen(*id)),
                 )
+                .on_secondary(Msg::HistoryRemove(*id))
                 .align(Align::Center)
                 .key(("note", *id))
                 .padding(Edges {

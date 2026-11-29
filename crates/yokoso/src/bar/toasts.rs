@@ -373,6 +373,7 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
         vec![El::column(8.0, rows).width(Size::Fill(1.0))],
         notification.default_action.then_some(Msg::ToastOpen(id)),
     )
+    .on_secondary(Msg::ToastClose(id))
     .key(("toast", id))
     .padding(Edges::all(14.0))
     .width(Size::Fixed(WIDTH))
