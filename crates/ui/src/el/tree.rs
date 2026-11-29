@@ -492,6 +492,11 @@ impl<M: Clone> Tree<M> {
     }
 
     /// Whether a tooltip is to be seen: the pointer rests on one, or one is
+    /// Whether a pointer button is held on an element in this tree.
+    pub fn held(&self) -> bool {
+        self.pressed.is_some()
+    }
+
     /// in sight or fading.
     pub fn tip_seen(&self) -> bool {
         self.tip.is_some()

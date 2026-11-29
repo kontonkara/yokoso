@@ -78,6 +78,18 @@ at .brightness 0.25 0.5
 click
 sleep 0.4
 dump | jq -e '.control.level >= 0.18 and .control.level <= 0.32' >/dev/null || fail "the backlight is at $(cc .level)"
+# Dragging past the panel's edge keeps moving the slider, releasing outside
+# leaves the panel open and lets go of the slider so later motion does not
+# move it.
+read -r sx sy ox oy <<EOT
+$(cc | jq -r '.brightness as $b | .rect as $r | "\($b[0] + $b[2] * 0.5 | floor) \($b[1] + $b[3] * 0.5 | floor) \($r[0] - 40 | floor) \($b[1] + $b[3] * 0.5 | floor)"')
+EOT
+drag "$sx" "$sy" "$ox" "$oy"
+sleep 0.3
+[ "$(cc .open)" = true ] || fail "releasing a dragged slider outside closed the panel"
+at .brightness 0.8 0.5
+sleep 0.3
+dump | jq -e '.control.level <= 0.05' >/dev/null || fail "the slider stuck after releasing outside: $(cc .level)"
 
 # Airplane mode: its tile asks the radios, waits, and says what they say.
 [ "$(tile airplane on)" = false ] || fail "airplane mode on at first"

@@ -1701,6 +1701,18 @@ impl Bar {
                 }
             }
             messages.extend(response.messages);
+        } else if open.panel.tree.held() {
+            // Something held in the panel (a slider, a scrollbar, a drag) keeps
+            // the pointer even past the panel's edge, and letting go outside
+            // does not close the panel.
+            let response = open.panel.tree.input(input);
+            if response.redraw {
+                ui.dirty(layer);
+            }
+            if let Some(wake) = response.wake {
+                ui.wake_after(layer, wake);
+            }
+            messages.extend(response.messages);
         } else if over_bar {
             if !open.on_bar {
                 open.on_bar = true;
