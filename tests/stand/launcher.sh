@@ -95,7 +95,7 @@ sleep 0.5
 # A lone slash: the modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files,mode:Settings" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files,mode:Settings,mode:Capture" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # A prefix and a space: to its mode, the rest left to type.
 wtype "win "
 sleep 0.4
