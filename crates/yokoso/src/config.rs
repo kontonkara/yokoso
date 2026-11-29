@@ -27,6 +27,7 @@ pub struct Config {
     pub lock: Lock,
     pub control: Control,
     pub idle: Idle,
+    pub session: Session,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -126,6 +127,8 @@ pub enum Module {
     Power,
     /// The bell: how many are new, quiet or not; the history opens from it.
     Notifications,
+    /// A power button: the session menu opens from it.
+    Session,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -880,6 +883,54 @@ fn modes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Custom
     let modes = Vec::<Custom>::deserialize(deserializer)?;
     crate::modes::check(&modes).map_err(serde::de::Error::custom)?;
     Ok(modes)
+}
+
+/// What the session menu can do.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionAction {
+    Lock,
+    Logout,
+    Suspend,
+    Hibernate,
+    Reboot,
+    Poweroff,
+}
+
+/// The session menu.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Session {
+    /// Its actions, in order: lock, logout, suspend, hibernate, reboot,
+    /// poweroff. Hibernate shows only where the machine can.
+    pub actions: Vec<SessionAction>,
+    /// Logging out, restarting and powering off ask once before they do it.
+    pub confirm: bool,
+    /// Seconds the question waits for its answer.
+    pub confirm_seconds: f32,
+    /// What locks the screen, as words.
+    pub lock_command: Vec<String>,
+    /// What logs out, as words; empty to have niri quit.
+    pub logout_command: Vec<String>,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            actions: vec![
+                SessionAction::Lock,
+                SessionAction::Logout,
+                SessionAction::Suspend,
+                SessionAction::Hibernate,
+                SessionAction::Reboot,
+                SessionAction::Poweroff,
+            ],
+            confirm: true,
+            confirm_seconds: 5.0,
+            lock_command: vec!["yokoso".into(), "lock".into()],
+            logout_command: Vec::new(),
+        }
+    }
 }
 
 /// The OSD: what changed, a moment at the bottom of the main screen.

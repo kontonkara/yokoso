@@ -33,7 +33,7 @@ pub const SECTIONS: [(Key, &str); 3] = [
     (&["bar", "right"], "End"),
 ];
 /// Every part there is, in the order they are offered.
-const MODULES: [(Module, &str); 11] = [
+const MODULES: [(Module, &str); 12] = [
     (Module::Workspaces, "Workspaces"),
     (Module::Media, "Media"),
     (Module::Clock, "Clock"),
@@ -45,6 +45,7 @@ const MODULES: [(Module, &str); 11] = [
     (Module::Battery, "Battery"),
     (Module::Power, "Power profile"),
     (Module::Notifications, "Notifications"),
+    (Module::Session, "Session"),
 ];
 
 /// `module` taken from wherever it is in `places` and put in place `to`,

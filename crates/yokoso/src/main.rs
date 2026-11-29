@@ -30,6 +30,7 @@ mod notify;
 mod pam;
 mod panel;
 mod polkit;
+mod power_actions;
 mod ppd;
 mod probe;
 mod probe_clipboard;
@@ -56,6 +57,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
        yokoso lock                     (locks the session until the password is given; one already locking is left to it)
+       yokoso session [toggle|open|close]   (the session menu: lock, log out, suspend, restart, power off)
        yokoso msg [--settings|--greeter|--lock] <command> [args…]   (ping, stats, dump, reload, overlay [on|off], move [seconds], idle <seconds|off>)";
 
 fn main() -> ExitCode {
@@ -98,7 +100,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
-        Some("launcher" | "control") => ipc::send("yokoso", &args),
+        Some("launcher" | "control" | "session") => ipc::send("yokoso", &args),
         Some("dmenu") => match dmenu(&args[1..]) {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::from(1),

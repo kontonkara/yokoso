@@ -19,6 +19,7 @@ mod night;
 mod osd;
 mod popup;
 mod privacy;
+mod session;
 mod sound;
 mod toasts;
 mod tray;
@@ -75,6 +76,8 @@ pub enum Message {
     Token(activation::Waits, Option<String>),
     /// What logind says: lock, the machine is about to sleep.
     Logind(crate::logind::Said),
+    /// What logind says it can do, for the session menu.
+    SessionCan(crate::power_actions::Can),
 }
 
 /// What its parts send when used.
@@ -119,6 +122,8 @@ pub enum Msg {
     HistoryClear(Option<String>),
     /// The settings window, at a page.
     Settings(&'static str),
+    /// The session menu, from its part.
+    Session,
     HistoryFold(String),
     HistoryRemove(u32),
     HistoryOpen(u32),
@@ -153,6 +158,8 @@ pub enum Place {
     Wallpaper(OutputId),
     /// The dimming over a screen, with no input for a while.
     Dim(OutputId),
+    /// The session menu, in the middle of a screen, over all of it.
+    Session(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -220,6 +227,9 @@ pub struct Bar {
     /// The idle steps as they stand, and where what logind is asked goes.
     idle: crate::idle::Idle,
     logind: Option<async_channel::Sender<crate::logind::Ask>>,
+    /// The session menu, and the screen it shows on while it does.
+    session: session::Session,
+    session_on: Option<OutputId>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -307,6 +317,8 @@ impl Bar {
             wallpaper: crate::wallpaper::Wallpaper::default(),
             idle: crate::idle::Idle::default(),
             logind: None,
+            session: session::Session::default(),
+            session_on: None,
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -473,7 +485,8 @@ impl Bar {
             | Place::Launcher(_)
             | Place::Auth(_)
             | Place::Dim(_)
-            | Place::Wallpaper(_) => Rect::new(0.0, 0.0, view.width, view.height),
+            | Place::Wallpaper(_)
+            | Place::Session(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
                 Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
@@ -493,7 +506,8 @@ impl Bar {
             | Place::Launcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
-            | Place::Wallpaper(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
+            | Place::Wallpaper(id)
+            | Place::Session(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
                 let output = self
                     .niri
@@ -1224,7 +1238,8 @@ impl Bar {
             | Place::Launcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
-            | Place::Wallpaper(id) => Some(id),
+            | Place::Wallpaper(id)
+            | Place::Session(id) => Some(id),
             Place::Window => None,
         };
         match msg {
@@ -1349,6 +1364,7 @@ impl Bar {
                 self.close(ui);
                 open_settings(Some(page));
             }
+            Msg::Session => self.session_ask(ui, None),
             Msg::Quiet => {
                 self.notes.set_quiet(!self.notes.quiet);
                 self.refresh_history(ui);
@@ -1776,6 +1792,7 @@ impl Bar {
                 )
             }
             Module::Layout => keyboard::view(&self.niri, pad),
+            Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
             Module::Power => control::power::part(self, pad),
             Module::Notifications => Some(history::bell(
@@ -1918,7 +1935,7 @@ const BTN_RIGHT: u32 = 0x111;
 const SLACK: Duration = Duration::from_millis(5);
 
 /// The keys the bar's parts are laid out by, for `msg dump`.
-const PART_KEYS: [&str; 11] = [
+const PART_KEYS: [&str; 12] = [
     "workspaces",
     "media",
     "clock",
@@ -1930,6 +1947,7 @@ const PART_KEYS: [&str; 11] = [
     "battery",
     "power",
     "notifications",
+    "session",
 ];
 
 /// The screens a bar goes on: those the config names, by description or
@@ -1977,6 +1995,7 @@ impl Shell for Bar {
             Message::Token(..) => "activation",
             Message::Logind(_) => "logind",
             Message::Listed(_) => "launcher",
+            Message::SessionCan(_) => "session",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2078,6 +2097,7 @@ impl Shell for Bar {
                     ui.dirty(Place::Wallpaper(output));
                 }
             }
+            Message::SessionCan(can) => self.session_can(ui, can),
             Message::Files(files) => {
                 self.launcher.files_listed(files);
                 if let Some(output) = self.launcher_on {
@@ -2219,6 +2239,7 @@ impl Shell for Bar {
             let spec = auth::layer(output, self.auth.panel.open);
             all.push((Place::Auth(output), Spec::Layer(spec)));
         }
+        all.extend(self.session_surface(outputs));
         // A tooltip's strip: just past the bar, the screen across, wherever
         // the compositor put the bar, as it keeps clear of every bar there.
         if let Some(output) = self.tip
@@ -2251,6 +2272,10 @@ impl Shell for Bar {
         }
         if let Place::Launcher(_) = key {
             self.launcher_input(ui, key, input);
+            return;
+        }
+        if let Place::Session(_) = key {
+            self.session_input(ui, key, input);
             return;
         }
         self.cause = "input";
@@ -2305,6 +2330,9 @@ impl Shell for Bar {
         if let Place::Launcher(_) = key {
             return self.launcher.update(time.dt as f32, time.now, &self.theme);
         }
+        if let Place::Session(_) = key {
+            return self.session.update(time.dt as f32, time.now, &self.theme);
+        }
         if let Place::Toasts(_) = key {
             return self.toasts.update(time.dt as f32, time.now, &self.theme);
         }
@@ -2357,6 +2385,10 @@ impl Shell for Bar {
         }
         if let Place::Launcher(_) = key {
             self.launcher.layout(view, text, &self.theme);
+            return;
+        }
+        if let Place::Session(_) = key {
+            self.session.layout(view, text, &self.theme);
             return;
         }
         if let Place::Osd(_) = key {
@@ -2461,6 +2493,10 @@ impl Shell for Bar {
             self.launcher.render(frame, theme);
             return;
         }
+        if let Place::Session(_) = key {
+            self.session.render(frame, theme);
+            return;
+        }
         if let Place::Toasts(_) = key {
             self.toasts.render(frame, theme);
             return;
@@ -2526,6 +2562,9 @@ impl Shell for Bar {
         if let Place::Launcher(_) = key {
             return self.launcher.wake();
         }
+        if let Place::Session(_) = key {
+            return self.session.wake();
+        }
         if let Place::Osd(_) = key {
             return self.osd.wake();
         }
@@ -2577,6 +2616,7 @@ impl crate::ipc::Answer for Bar {
             // The lock screen is a process of its own: only started here.
             Some("lock") => crate::lock::spawn().map(|()| json!(null)),
             Some("idle") => self.idle_ask(ui, &words[1..]),
+            Some("session") => self.session_answer(ui, &words[1..]),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2726,6 +2766,7 @@ impl crate::ipc::Answer for Bar {
                 "night": self.night_dump(ui),
                 "control": control::dump(self),
                 "idle": self.idle.dump(&self.config.idle),
+                "session": self.session.dump(),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,
