@@ -1017,7 +1017,7 @@ impl Launcher {
         // chosen is named, the others show their icons, named on a rest.
         let few = self.custom.is_empty();
         let tabs = El::row(
-            4.0,
+            2.0,
             Mode::all(&self.custom)
                 .into_iter()
                 .map(|mode| {
@@ -1029,7 +1029,7 @@ impl Launcher {
                     }
                     let press = El::press(6.0, face, Some(Msg::Tab(mode)))
                         .selected(mode == tab)
-                        .padding(Edges::xy(10.0, 6.0))
+                        .padding(Edges::xy(7.0, 6.0))
                         .key(("tab", mode));
                     if named { press } else { press.tooltip(name) }
                 })
