@@ -412,7 +412,9 @@ pub struct Ui<S: Shell> {
     pub(crate) clipboard: crate::clipboard::Clipboard,
     pub(crate) data_control: crate::data_control::DataControl,
     pub(crate) idle: crate::idle::Idle,
-    /// The last input event's serial: what lets us set the clipboard.
+    pub(crate) activation: crate::activation::Activation<S::Message>,
+    /// The last input event's serial: what lets us set the clipboard, and
+    /// ask for an activation token.
     pub(crate) serial: u32,
     registry: RegistryState,
     output_state: OutputState,
@@ -440,7 +442,7 @@ pub struct Ui<S: Shell> {
     surfaces: Vec<Surface<S::Key>>,
     /// Surfaces are to be matched with what the shell wants.
     refresh: bool,
-    sender: channel::Sender<S::Message>,
+    pub(crate) sender: channel::Sender<S::Message>,
     stats: Stats,
     /// How much larger than its own logical pixels everything is drawn.
     zoom: f32,
@@ -541,6 +543,16 @@ impl<S: Shell> Ui<S> {
         if let Some(Role::Window(window)) = self.surfaces.iter().find(|s| s.key == key).map(|s| &s.role) {
             window.set_fullscreen(None);
         }
+    }
+
+    /// `key`'s surface, while it has one.
+    pub(crate) fn wl_surface(&self, key: S::Key) -> Option<wl_surface::WlSurface> {
+        self.surfaces.iter().find(|s| s.key == key).map(|s| s.wl().clone())
+    }
+
+    /// The seat input comes from: the first, where there are more.
+    pub(crate) fn seat(&self) -> Option<wl_seat::WlSeat> {
+        self.seat.seats().next()
     }
 
     pub(crate) fn set_scale(&mut self, wl: &wl_surface::WlSurface, scale: f32) {
@@ -961,6 +973,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         ),
         data_control: crate::data_control::DataControl::bind(&globals, &qh),
         idle: crate::idle::Idle::bind(&globals, &qh),
+        activation: crate::activation::Activation::bind(&globals, &qh),
         serial: 0,
         registry: RegistryState::new(&globals),
         output_state: OutputState::new(&globals, &qh),

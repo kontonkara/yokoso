@@ -1,6 +1,7 @@
 //! The toolkit yokoso draws itself with: Wayland surfaces, the GPU, text,
 //! input and motion. It knows nothing of bars or Wi-Fi.
 
+pub mod activation;
 pub mod app;
 pub mod atlas;
 pub mod clipboard;
