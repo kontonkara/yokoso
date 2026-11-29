@@ -20,6 +20,7 @@ use crate::config;
 use store::{Key, Store};
 
 mod bar_page;
+mod clipboard_page;
 mod export;
 mod session_page;
 pub(crate) mod store;
@@ -36,16 +37,18 @@ pub enum Page {
     Bar,
     Notifications,
     Osd,
+    Clipboard,
     Look,
     Session,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 7] = [
         Page::Bar,
         Page::Notifications,
         Page::Osd,
+        Page::Clipboard,
         Page::Look,
         Page::Session,
         Page::About,
@@ -56,6 +59,7 @@ impl Page {
             Page::Bar => "Bar",
             Page::Notifications => "Notifications",
             Page::Osd => "OSD",
+            Page::Clipboard => "Clipboard",
             Page::Look => "Look & motion",
             Page::Session => "Session",
             Page::About => "About",
@@ -67,6 +71,7 @@ impl Page {
             Page::Bar => "bar",
             Page::Notifications => "bell",
             Page::Osd => "volume",
+            Page::Clipboard => "clipboard",
             Page::Look => "palette",
             Page::Session => "shield",
             Page::About => "info",
@@ -79,6 +84,7 @@ impl Page {
             Page::Bar => "Where the bar is, what is on it, and how its panels open.",
             Page::Notifications => "How long they show, quiet times, history and rules.",
             Page::Osd => "The pill that shows a change of volume, brightness or layout.",
+            Page::Clipboard => "What is copied, remembered to copy again.",
             Page::Look => "Dark or light, the accent, and how things move.",
             Page::Session => "The dialog that asks for a password when an app needs more rights.",
             Page::About => "The version, and where the config and the state are kept.",
@@ -91,6 +97,7 @@ impl Page {
             Page::Bar => "bar",
             Page::Notifications => "notifications",
             Page::Osd => "osd",
+            Page::Clipboard => "clipboard",
             Page::Look => "look",
             Page::Session => "session",
             Page::About => "about",
@@ -749,6 +756,7 @@ impl Settings {
                 Page::Look => content.extend(self.look()),
                 Page::Session => content.extend(self.session_page()),
                 Page::Osd => content.extend(self.osd()),
+                Page::Clipboard => content.extend(self.clipboard()),
                 Page::Notifications => content.extend(self.notifications()),
                 Page::Bar => content.extend(self.bar_page()),
                 Page::About => content.push(self.about()),
@@ -798,13 +806,21 @@ impl Settings {
     /// Every setting on every page, as a search sees them.
     fn index_all(&self) {
         self.index.borrow_mut().clear();
-        for page in [Page::Bar, Page::Notifications, Page::Osd, Page::Look, Page::Session] {
+        for page in [
+            Page::Bar,
+            Page::Notifications,
+            Page::Osd,
+            Page::Clipboard,
+            Page::Look,
+            Page::Session,
+        ] {
             self.indexing.set(Some(page));
             let _ = match page {
                 Page::Bar => self.bar_page(),
                 Page::Notifications => self.notifications(),
                 Page::Osd => self.osd(),
                 Page::Session => self.session_page(),
+                Page::Clipboard => self.clipboard(),
                 _ => self.look(),
             };
         }
@@ -1668,6 +1684,10 @@ impl Settings {
             RULES,
             session_page::POLKIT,
             session_page::HELPER,
+            clipboard_page::ENABLED,
+            clipboard_page::SIZE,
+            clipboard_page::MAX_BYTES,
+            clipboard_page::KEEP,
         ];
         for key in keys {
             let name = key.join(".");
