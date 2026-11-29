@@ -102,6 +102,20 @@ const SET: &[(&str, &str)] = &[
         r#"<rect x="2.5" y="7" width="16.5" height="10" rx="2.5"/><path d="M21.5 10.5v3"/>"#,
     ),
     ("bolt", r#"<path d="M13.5 3L6 13h5.5l-1 8L18 11h-5.5z"/>"#),
+    // The power profiles: a leaf for what gives up the most, the scales for
+    // the middle, a gauge for what goes fastest.
+    (
+        "leaf",
+        r#"<path d="M11 20.5A7.5 7.5 0 0 1 9.8 5.9C15.5 5 17.5 4.2 19.5 2c1 2 1.5 4.5 1.5 8 0 6.5-4.5 10.5-10 10.5z"/><path d="M2.5 21.5c0-3 1.8-5.4 5-6.2 2.5-.7 5-2.3 6-3.8"/>"#,
+    ),
+    (
+        "scales",
+        r#"<path d="M12 3v18M7.5 21h9M3 7h2.5c2 0 4.5-1 6.5-2 2 1 4.5 2 6.5 2H21"/><path d="M16.5 16.5l2.5-7 2.5 7a4.5 4.5 0 0 1-5 0zM2.5 16.5l2.5-7 2.5 7a4.5 4.5 0 0 1-5 0z"/>"#,
+    ),
+    (
+        "gauge",
+        r#"<path d="M3.5 18.5a9.5 9.5 0 1 1 17 0"/><path d="M12 13l4-4"/>"#,
+    ),
     (
         "music",
         r#"<path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>"#,

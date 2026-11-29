@@ -26,6 +26,8 @@ const GAP: f32 = 8.0;
 const SEGMENT: f32 = 36.0;
 const LINE: f32 = 18.0;
 const ROW: f32 = 28.0;
+/// How large a profile's icon is.
+const GLYPH: f32 = 16.0;
 
 /// What the page keeps, as `bar.control.power`.
 #[derive(Default)]
@@ -141,6 +143,15 @@ pub fn answer(bar: &mut Bar, ui: &mut Ui<Bar>, words: &[String]) -> Result<Value
         ask(bar, ui, profile);
     }
     Ok(dump(bar))
+}
+
+/// The icon a profile goes by.
+pub fn glyph(profile: Profile) -> &'static str {
+    match profile {
+        Profile::Saver => "leaf",
+        Profile::Balanced => "scales",
+        Profile::Performance => "gauge",
+    }
 }
 
 /// A profile's name as shown.
@@ -338,13 +349,13 @@ fn view(bar: &Bar) -> El<Sent> {
                 .offered
                 .iter()
                 .map(|&profile| {
-                    // Its name in the middle of the segment, clear of both
-                    // its edges.
-                    let name = El::row(
-                        0.0,
-                        vec![El::spacer(), El::text(label(profile), Type::Label), El::spacer()],
-                    )
-                    .width(Size::Fill(1.0));
+                    // Its icon and name together in the middle of the
+                    // segment, clear of both its edges.
+                    let face = El::icon(glyph(profile))
+                        .width(Size::Fixed(GLYPH))
+                        .height(Size::Fixed(GLYPH));
+                    let mark = El::row(6.0, vec![face, El::text(label(profile), Type::Label)]);
+                    let name = El::row(0.0, vec![El::spacer(), mark, El::spacer()]).width(Size::Fill(1.0));
                     El::press(0.0, vec![name], Some(say(Msg::Profile(profile))))
                         .selected(profile == shown)
                         .pending(state.asked == Some(profile))
@@ -541,6 +552,18 @@ mod tests {
             rows(&battery),
             vec![("Charge", "86%".to_owned()), ("State", "Charging".to_owned())]
         );
+    }
+
+    #[test]
+    fn each_profile_goes_by_a_glyph_of_its_own() {
+        let glyphs: Vec<_> = Profile::ALL.iter().map(|one| glyph(*one)).collect();
+        assert_eq!(glyphs, ["leaf", "scales", "gauge"]);
+        for name in glyphs {
+            assert!(
+                yokoso_ui::icons::names().any(|known| known == name),
+                "no {name} among the icons"
+            );
+        }
     }
 
     #[test]
