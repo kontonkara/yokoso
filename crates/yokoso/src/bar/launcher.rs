@@ -1,11 +1,13 @@
 //! The launcher: in the middle of a screen, growing out of its search
 //! line. Its tabs are its modes, each also reached by a prefix typed:
 //! applications (with matching windows under them), windows; `>` runs what
-//! follows, `?` searches the web for it, a lone `/` lists the modes. Return
-//! or a click uses the row chosen and closes it. The arrows, pages, Tab,
-//! Ctrl+digit, Return and Escape are its own; the rest goes to the search.
+//! follows, `?` searches the web for it, a lone `/` lists the modes. After
+//! its own modes come those the config makes of scripts, each listing its
+//! rows by a command. Return or a click uses the row chosen and closes it.
+//! The arrows, pages, Tab, Ctrl+digit, Return and Escape are its own; the
+//! rest goes to the search.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use yokoso_ui::{
     Rect,
@@ -19,8 +21,9 @@ use yokoso_ui::{
 
 use crate::{
     apps::{self, App},
+    config::Custom,
     icon_theme::Lookup,
-    launch,
+    launch, modes,
     panel::Panel,
     search::{self, Hit, Launches, fit},
 };
@@ -40,7 +43,7 @@ const WINDOWS_UNDER: usize = 4;
 const SETTINGS_UNDER: usize = 3;
 
 /// What the launcher looks in: its tabs, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Apps,
     Windows,
@@ -48,9 +51,12 @@ pub enum Mode {
     Emoji,
     Files,
     Settings,
+    /// One made of scripts, by its place among those the config has.
+    Custom(usize),
 }
 
 impl Mode {
+    /// The launcher's own.
     pub const ALL: [Mode; 6] = [
         Mode::Apps,
         Mode::Windows,
@@ -60,30 +66,49 @@ impl Mode {
         Mode::Settings,
     ];
 
-    pub fn name(self) -> &'static str {
+    /// Its own, then those made of scripts, `custom`.
+    fn all(custom: &[Custom]) -> Vec<Mode> {
+        Mode::ALL
+            .into_iter()
+            .chain((0..custom.len()).map(Mode::Custom))
+            .collect()
+    }
+
+    /// One of `custom` is named as the config names it, its first letter a
+    /// capital as the others' are.
+    pub fn name(self, custom: &[Custom]) -> String {
         match self {
-            Mode::Apps => "Apps",
-            Mode::Windows => "Windows",
-            Mode::Calc => "Calc",
-            Mode::Emoji => "Emoji",
-            Mode::Files => "Files",
-            Mode::Settings => "Settings",
+            Mode::Apps => "Apps".into(),
+            Mode::Windows => "Windows".into(),
+            Mode::Calc => "Calc".into(),
+            Mode::Emoji => "Emoji".into(),
+            Mode::Files => "Files".into(),
+            Mode::Settings => "Settings".into(),
+            Mode::Custom(at) => {
+                let name = custom.get(at).map_or("", |mode| mode.name.as_str());
+                let mut letters = name.chars();
+                letters
+                    .next()
+                    .map(|first| first.to_uppercase().chain(letters).collect())
+                    .unwrap_or_default()
+            }
         }
     }
 
     /// What typed first goes to it: `/win `.
-    pub fn prefix(self) -> &'static str {
+    pub fn prefix(self, custom: &[Custom]) -> String {
         match self {
-            Mode::Apps => "/apps",
-            Mode::Windows => "/win",
-            Mode::Calc => "/calc",
-            Mode::Emoji => "/emoji",
-            Mode::Files => "/file",
-            Mode::Settings => "/set",
+            Mode::Apps => "/apps".into(),
+            Mode::Windows => "/win".into(),
+            Mode::Calc => "/calc".into(),
+            Mode::Emoji => "/emoji".into(),
+            Mode::Files => "/file".into(),
+            Mode::Settings => "/set".into(),
+            Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
 
-    fn icon(self) -> &'static str {
+    fn icon(self, custom: &[Custom]) -> &'static str {
         match self {
             Mode::Apps => "apps",
             Mode::Windows => "screen",
@@ -91,6 +116,10 @@ impl Mode {
             Mode::Emoji => "emoji",
             Mode::Files => "folder",
             Mode::Settings => "tune",
+            Mode::Custom(at) => custom
+                .get(at)
+                .and_then(|mode| modes::icon(&mode.icon))
+                .unwrap_or("play"),
         }
     }
 }
@@ -140,6 +169,8 @@ enum Row {
     Setting(usize),
     /// A line given to choose from, by its place.
     Line(usize),
+    /// A line the mode of scripts shown listed, by its place.
+    Listed(usize),
 }
 
 /// What a row shows at its start.
@@ -230,6 +261,15 @@ pub struct Launcher {
     pub dmenu: Option<Dmenu>,
     /// The shell's own settings, read once each time it opens.
     settings: Option<Vec<crate::settings::Setting>>,
+    /// The modes made of scripts, as the config has them.
+    pub custom: Vec<Custom>,
+    /// What the list of each said, by its place: asked once each time it
+    /// opens, none till it is there.
+    listed: HashMap<usize, Vec<modes::Line>>,
+    /// The list being made now: whose, and its number.
+    listing: Option<(usize, u64)>,
+    lister: modes::Lister,
+    ask_list: Option<modes::Ask>,
     stale: bool,
     /// The search takes the keys once it is laid out.
     focus_search: bool,
@@ -285,6 +325,8 @@ impl Launcher {
         self.dmenu = None;
         self.files_fresh = false;
         self.settings = None;
+        self.stop_listing();
+        self.listed.clear();
         self.view = size;
         self.windows = windows;
         self.launches = Launches::load();
@@ -301,6 +343,7 @@ impl Launcher {
 
     /// Opens to choose among a script's lines, on a screen `size` across.
     pub fn open_dmenu(&mut self, size: (f32, f32), dmenu: Dmenu) {
+        self.stop_listing();
         self.view = size;
         self.mode = None;
         self.query = String::new();
@@ -338,10 +381,18 @@ impl Launcher {
 
     /// Closes back into its search line.
     pub fn close(&mut self) {
+        self.stop_listing();
         if self.panel.open {
             let (button, to) = Self::rects(self.view.0, self.view.1);
             self.panel.toggle(button, to);
         }
+    }
+
+    /// No list is waited on any more: the one being made is stopped.
+    fn stop_listing(&mut self) {
+        self.lister.stop();
+        self.listing = None;
+        self.ask_list = None;
     }
 
     /// The tab of the mode it is in: applications where none is chosen.
@@ -358,13 +409,15 @@ impl Launcher {
             self.find();
             return;
         }
-        let mode = Mode::ALL.into_iter().find(|mode| {
-            text.strip_prefix(mode.prefix())
+        let mode = Mode::all(&self.custom).into_iter().find_map(|mode| {
+            let prefix = mode.prefix(&self.custom);
+            text.strip_prefix(prefix.as_str())
                 .is_some_and(|rest| rest.starts_with(' '))
+                .then_some((mode, prefix.len()))
         });
-        if let Some(mode) = mode {
+        if let Some((mode, prefix)) = mode {
             self.mode = Some(mode);
-            self.query = text[mode.prefix().len() + 1..].to_owned();
+            self.query = text[prefix + 1..].to_owned();
             // The search shows what is left: it is described anew.
             self.stale = true;
             // Its search is a new one, to type on in.
@@ -396,9 +449,9 @@ impl Launcher {
             return;
         }
         self.rows = match self.tab() {
-            Mode::Apps if query == "/" || (query.starts_with('/') && !query.contains(' ')) => Mode::ALL
+            Mode::Apps if query == "/" || (query.starts_with('/') && !query.contains(' ')) => Mode::all(&self.custom)
                 .into_iter()
-                .filter(|mode| mode.prefix().starts_with(&query))
+                .filter(|mode| mode.prefix(&self.custom).starts_with(&query))
                 .map(Row::Mode)
                 .collect(),
             Mode::Apps if query.starts_with('>') => vec![Row::Command(query[1..].trim().to_owned())],
@@ -445,8 +498,53 @@ impl Launcher {
                     .map(Row::File)
                     .collect()
             }
+            Mode::Custom(at) => self.listed_found(at, &query),
         };
         self.chosen = 0;
+    }
+
+    /// The rows of the mode of scripts `at` that `query` finds among what
+    /// its list said; the list asked for, once each time it opens.
+    fn listed_found(&mut self, at: usize, query: &str) -> Vec<Row> {
+        let Some(mode) = self.custom.get(at) else {
+            return Vec::new();
+        };
+        let asked = self.listed.contains_key(&at) || self.listing.is_some_and(|(whose, _)| whose == at);
+        if !asked {
+            let ask = self.lister.ask(&mode.name, &mode.list, "", Duration::ZERO, modes::KEPT);
+            self.listing = Some((at, ask.number()));
+            self.ask_list = Some(ask);
+        }
+        self.listed
+            .get(&at)
+            .map(|lines| modes::found(lines, query).into_iter().map(Row::Listed).collect())
+            .unwrap_or_default()
+    }
+
+    /// A list to make now, if one is asked for: once.
+    pub fn take_list(&mut self) -> Option<modes::Ask> {
+        self.ask_list.take()
+    }
+
+    /// A list made: its mode's rows from now on, if it is the one waited
+    /// on still.
+    pub fn listed(&mut self, listed: modes::Listed) {
+        let Some((at, _)) = self.listing.take_if(|(_, number)| *number == listed.number) else {
+            return;
+        };
+        self.listed.insert(at, listed.lines);
+        if self.tab() == Mode::Custom(at) {
+            self.find();
+            self.stale = true;
+        }
+    }
+
+    /// The line `at` of those the mode of scripts shown listed.
+    fn line(&self, at: usize) -> Option<&modes::Line> {
+        match self.tab() {
+            Mode::Custom(mode) => self.listed.get(&mode)?.get(at),
+            _ => None,
+        }
     }
 
     /// The sum `query` is, worked out here, or by `qalc` as it answered;
@@ -637,6 +735,10 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::Listed(at) => match self.line(at) {
+                Some(line) => Done::Copy(line.value.clone()),
+                None => Done::Close,
+            },
             Row::Line(at) => {
                 let answer = self.dmenu.as_ref().and_then(|dmenu| {
                     let line = dmenu.lines.get(at)?;
@@ -723,6 +825,11 @@ impl Launcher {
                     .unwrap_or_default();
                 (None, "chevron-right", line, None)
             }
+            Row::Listed(at) => {
+                let line = self.line(at).cloned().unwrap_or_default();
+                let sub = (!line.sub.is_empty()).then_some(line.sub);
+                (None, self.tab().icon(&self.custom), line.text, sub)
+            }
             Row::Setting(at) => {
                 let setting =
                     self.settings
@@ -780,9 +887,9 @@ impl Launcher {
             ),
             Row::Mode(mode) => (
                 None,
-                mode.icon(),
-                mode.name().into(),
-                Some(format!("{} ", mode.prefix())),
+                mode.icon(&self.custom),
+                mode.name(&self.custom),
+                Some(format!("{} ", mode.prefix(&self.custom))),
             ),
         };
         let face = match icon.and_then(|icon| self.icon(&icon)) {
@@ -820,36 +927,38 @@ impl Launcher {
                 .padding(Edges::xy(12.0, 0.0))
                 .width(Size::Fill(1.0))
         };
+        // A list of a mode's own still being made is not yet nothing.
+        let waiting = matches!(self.tab(), Mode::Custom(at) if self.listing.is_some_and(|(whose, _)| whose == at));
         let list = El::list(self.rows.len(), ROW, row)
             .choosing(Some(self.chosen), Msg::Pick, Msg::Pick)
-            .empty("Nothing found")
+            .empty(if waiting { "Looking…" } else { "Nothing found" })
             .width(Size::Fill(1.0))
             .height(Size::Fixed(ROWS as f32 * ROW))
             .key("hits");
         let prompt = self.dmenu.as_ref().map_or("Search", |dmenu| dmenu.prompt.as_str());
         let mut search = El::field(self.query.clone(), prompt, Some(Msg::Typed))
             .width(Size::Fill(1.0))
-            .key(("search", self.mode.map(Mode::name)));
+            .key(("search", self.mode));
         if self.dmenu.as_ref().is_some_and(|dmenu| dmenu.password) {
             search = search.password();
         }
         let tab = self.tab();
         let tabs = El::row(
             4.0,
-            Mode::ALL
+            Mode::all(&self.custom)
                 .into_iter()
                 .map(|mode| {
                     El::press(
                         6.0,
                         vec![
-                            El::icon(mode.icon()).ink(Ink::OnSurfaceVariant),
-                            El::text(mode.name(), Type::Label),
+                            El::icon(mode.icon(&self.custom)).ink(Ink::OnSurfaceVariant),
+                            El::text(mode.name(&self.custom), Type::Label),
                         ],
                         Some(Msg::Tab(mode)),
                     )
                     .selected(mode == tab)
                     .padding(Edges::xy(10.0, 6.0))
-                    .key(("tab", mode.name()))
+                    .key(("tab", mode))
                 })
                 .collect(),
         )
@@ -874,8 +983,9 @@ impl Launcher {
             && key.state != KeyState::Released
         {
             let last = self.rows.len().saturating_sub(1);
-            let tab = Mode::ALL.iter().position(|mode| *mode == self.tab()).unwrap_or(0);
-            let count = Mode::ALL.len();
+            let tabs = Mode::all(&self.custom);
+            let tab = tabs.iter().position(|mode| *mode == self.tab()).unwrap_or(0);
+            let count = tabs.len();
             let digit = match key.keysym {
                 Keysym::_1 => Some(0),
                 Keysym::_2 => Some(1),
@@ -890,7 +1000,7 @@ impl Launcher {
             };
             if key.mods.ctrl
                 && self.dmenu.is_none()
-                && let Some(mode) = digit.and_then(|at| Mode::ALL.get(at))
+                && let Some(mode) = digit.and_then(|at| tabs.get(at))
             {
                 self.turn(*mode);
                 return Done::Redraw;
@@ -908,7 +1018,7 @@ impl Launcher {
                     } else {
                         (tab + 1) % count
                     };
-                    self.turn(Mode::ALL[next]);
+                    self.turn(tabs[next]);
                     return Done::Redraw;
                 }
                 Keysym::Return | Keysym::KP_Enter => {
@@ -975,7 +1085,7 @@ impl Launcher {
 
     pub fn layout(&mut self, view: &View, text: &mut Text, theme: &Theme) {
         self.view = (view.width, view.height);
-        let search = ("search", self.mode.map(Mode::name));
+        let search = ("search", self.mode);
         if self.stale {
             let content = self.view();
             self.panel.set(content);
@@ -1006,7 +1116,7 @@ impl Launcher {
                 Row::Window(at) => format!("window:{}", self.windows[*at].id),
                 Row::Command(command) => format!("run:{command}"),
                 Row::Web(words) => format!("web:{words}"),
-                Row::Mode(mode) => format!("mode:{}", mode.name()),
+                Row::Mode(mode) => format!("mode:{}", mode.name(&self.custom)),
                 Row::Calc(_, result) => format!("calc:{result}"),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
                 Row::File(at) => format!("file:{}", self.files[*at].display()),
@@ -1018,15 +1128,17 @@ impl Launcher {
                     "setting:{}",
                     self.settings.as_ref().map_or("", |all| all[*at].key.as_str())
                 ),
+                Row::Listed(at) => format!("row:{}", self.line(*at).map_or("", |line| line.text.as_str())),
             })
             .collect();
         let shape = self.panel.shape();
         serde_json::json!({
             "open": self.panel.open,
             "query": self.query,
-            "mode": self.tab().name(),
+            "mode": self.tab().name(&self.custom),
             "chosen": self.chosen,
             "hits": rows,
+            "listing": self.listing.is_some(),
             "shape": [shape.x, shape.y, shape.w, shape.h],
         })
     }
@@ -1035,6 +1147,106 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn todo() -> Launcher {
+        Launcher {
+            custom: vec![
+                Custom {
+                    name: "todo".into(),
+                    list: "true".into(),
+                    ..Custom::default()
+                },
+                Custom {
+                    name: "window".into(),
+                    list: "true".into(),
+                    icon: "file".into(),
+                    ..Custom::default()
+                },
+            ],
+            ..Launcher::default()
+        }
+    }
+
+    fn lines(texts: &[&str]) -> Vec<modes::Line> {
+        texts
+            .iter()
+            .map(|text| modes::Line {
+                text: (*text).into(),
+                sub: String::new(),
+                value: format!("value of {text}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_words_of_its_own_modes_are_taken() {
+        for mode in Mode::ALL {
+            let word = mode.prefix(&[]);
+            assert!(modes::TAKEN.contains(&word.trim_start_matches('/')), "{word}");
+            let name = mode.name(&[]).to_lowercase();
+            assert!(modes::TAKEN.contains(&name.as_str()), "{name}");
+        }
+    }
+
+    #[test]
+    fn modes_of_scripts_come_after_its_own_each_by_its_prefix() {
+        let mut launcher = todo();
+        let all = Mode::all(&launcher.custom);
+        assert_eq!(all[..6], Mode::ALL);
+        assert_eq!(all[6..], [Mode::Custom(0), Mode::Custom(1)]);
+        assert_eq!(Mode::Custom(0).name(&launcher.custom), "Todo");
+        assert_eq!(Mode::Custom(0).prefix(&launcher.custom), "/todo");
+        assert_eq!(Mode::Custom(0).icon(&launcher.custom), "play");
+        assert_eq!(Mode::Custom(1).icon(&launcher.custom), "file");
+        // One whose name starts as one of its own does: told apart.
+        launcher.typed("/window left".into());
+        assert_eq!(
+            (launcher.mode, launcher.query.as_str()),
+            (Some(Mode::Custom(1)), "left")
+        );
+        launcher.typed("/todo ".into());
+        assert_eq!((launcher.mode, launcher.query.as_str()), (Some(Mode::Custom(0)), ""));
+    }
+
+    #[test]
+    fn a_mode_of_scripts_is_listed_once_and_what_is_typed_finds_among_its_lines() {
+        let mut launcher = todo();
+        launcher.typed("/todo ".into());
+        let ask = launcher.take_list().expect("its list is asked for");
+        assert!(launcher.rows.is_empty());
+        launcher.listed(modes::Listed {
+            number: ask.number(),
+            lines: lines(&["Buy milk", "Call home", "Buy bread"]),
+        });
+        assert_eq!(launcher.rows, [Row::Listed(0), Row::Listed(1), Row::Listed(2)]);
+        launcher.typed("buy".into());
+        assert_eq!(launcher.rows, [Row::Listed(0), Row::Listed(2)]);
+        assert!(launcher.take_list().is_none(), "asked again");
+        assert_eq!(launcher.use_row(1), Done::Copy("value of Buy bread".into()));
+    }
+
+    #[test]
+    fn a_list_no_longer_waited_on_is_not_taken() {
+        let mut launcher = todo();
+        launcher.typed("/todo ".into());
+        let first = launcher.take_list().unwrap().number();
+        // Another mode's asked for meanwhile: the first one's is old.
+        launcher.typed("/window ".into());
+        let second = launcher.take_list().unwrap().number();
+        launcher.listed(modes::Listed {
+            number: first,
+            lines: lines(&["Buy milk"]),
+        });
+        assert!(launcher.rows.is_empty());
+        launcher.listed(modes::Listed {
+            number: second,
+            lines: lines(&["Left"]),
+        });
+        assert_eq!(launcher.rows, [Row::Listed(0)]);
+        // Back in the first, it is asked for again.
+        launcher.turn(Mode::Custom(0));
+        assert!(launcher.take_list().is_some());
+    }
 
     #[test]
     fn words_go_into_an_address_as_it_takes_them() {

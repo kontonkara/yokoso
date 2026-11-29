@@ -54,6 +54,8 @@ pub enum Message {
     Qalc(String, Option<String>),
     /// The files under the launcher's folder, listed.
     Files(std::sync::Arc<Vec<std::path::PathBuf>>),
+    /// The lines a mode of the launcher made of scripts listed.
+    Listed(crate::modes::Listed),
     Power(upower::Power),
     Net(nm::Net),
     Airplane(bool),
@@ -1483,6 +1485,7 @@ impl Bar {
         self.launcher.terminal = self.config.launcher.terminal.clone();
         self.launcher.web = self.config.launcher.web.clone();
         self.launcher.files_root = self.config.launcher.files.clone();
+        self.launcher.custom = self.config.launcher.modes.clone();
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
         self.launcher_threads(ui);
@@ -1563,6 +1566,14 @@ impl Bar {
             let _ = std::thread::Builder::new().name("qalc".into()).spawn(move || {
                 let answer = crate::calc::qalc(&asked);
                 let _ = sender.send(Message::Qalc(asked, answer));
+            });
+        }
+        if let Some(ask) = self.launcher.take_list() {
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("list".into()).spawn(move || {
+                if let Some(listed) = ask.run() {
+                    let _ = sender.send(Message::Listed(listed));
+                }
             });
         }
     }
@@ -1965,6 +1976,7 @@ impl Shell for Bar {
             Message::Polkit(_) => "polkit",
             Message::Token(..) => "activation",
             Message::Logind(_) => "logind",
+            Message::Listed(_) => "launcher",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2074,6 +2086,13 @@ impl Shell for Bar {
             }
             Message::Qalc(asked, answer) => {
                 self.launcher.qalc_answered(asked, answer);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
+                }
+            }
+            Message::Listed(listed) => {
+                self.launcher.listed(listed);
+                self.launcher_threads(ui);
                 if let Some(output) = self.launcher_on {
                     ui.dirty(Place::Launcher(output));
                 }
