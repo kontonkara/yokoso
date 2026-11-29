@@ -166,6 +166,8 @@ pub enum Place {
     Dim(OutputId),
     /// The session menu, in the middle of a screen, over all of it.
     Session(OutputId),
+    /// The wallpaper blurred, for niri to show behind its overview.
+    Backdrop(OutputId),
 }
 
 /// Each bar's elements, and the description they were last built from.
@@ -240,6 +242,7 @@ pub struct Bar {
     shot: shot::Shot,
     /// The clipboard's history.
     clips: clipboard::Clips,
+    backdrop: crate::wallpaper::Wallpaper,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -331,6 +334,7 @@ impl Bar {
             session_on: None,
             shot: shot::Shot::default(),
             clips: clipboard::Clips::default(),
+            backdrop: crate::wallpaper::Wallpaper::blurred(),
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -387,6 +391,9 @@ impl Bar {
             .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.idle_start(ui);
         bar.shot_start(ui);
+        let sender = ui.sender();
+        bar.backdrop
+            .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.arm_clock(ui);
         bar.night_start(ui);
     }
@@ -441,13 +448,14 @@ impl Bar {
     fn wallpaper_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
         match words {
             [] => Ok(self.wallpaper.said()),
+            [backdrop] if backdrop == "backdrop" => Ok(self.backdrop.said()),
             [set, path] if set == "set" => {
                 let dir = crate::config::dir();
                 crate::wallpaper::set_path(&dir, path)?;
                 self.apply(ui, crate::config::load(&dir));
                 Ok(json!(null))
             }
-            _ => Err("wallpaper, or wallpaper set <path>".into()),
+            _ => Err("wallpaper, wallpaper backdrop, or wallpaper set <path>".into()),
         }
     }
 
@@ -461,7 +469,13 @@ impl Bar {
                     tracing::info!("config changed");
                     let placed = |config: &Config| {
                         let bar = &config.bar;
-                        (bar.position, bar.height, bar.margin, bar.screens.clone())
+                        (
+                            bar.position,
+                            bar.height,
+                            bar.margin,
+                            bar.screens.clone(),
+                            config.wallpaper.backdrop,
+                        )
                     };
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
@@ -500,6 +514,7 @@ impl Bar {
             | Place::Launcher(_)
             | Place::Auth(_)
             | Place::Dim(_)
+            | Place::Backdrop(_)
             | Place::Wallpaper(_)
             | Place::Session(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
@@ -521,6 +536,7 @@ impl Bar {
             | Place::Launcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
+            | Place::Backdrop(id)
             | Place::Wallpaper(id)
             | Place::Session(id) => self.screens.borrow().get(&id).map(|(name, w, _)| (name.clone(), *w)),
             Place::Window => {
@@ -881,6 +897,12 @@ impl Bar {
                 through: true,
             };
             all.push((Place::Osd(output), Spec::Layer(spec)));
+        }
+        if !self.window && self.config.wallpaper.backdrop {
+            // Made before the wallpaper: with no rule for it in niri's config
+            // it is beneath the wallpaper all the same.
+            let backdrop = self.backdrop.surfaces(outputs).into_iter();
+            all.extend(backdrop.map(|(output, spec)| (Place::Backdrop(output), Spec::Layer(spec))));
         }
         if !self.window {
             let wallpaper = self.wallpaper.surfaces(outputs).into_iter();
@@ -1257,6 +1279,7 @@ impl Bar {
             | Place::Launcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
+            | Place::Backdrop(id)
             | Place::Wallpaper(id)
             | Place::Session(id) => Some(id),
             Place::Window => None,
@@ -2124,6 +2147,11 @@ impl Shell for Bar {
                     self.changed_if(ui, seen);
                 }
             }
+            Message::Wallpaper(loaded) if loaded.blurred() => {
+                if let Some(output) = self.backdrop.loaded(*loaded, |picture| ui.image(picture)) {
+                    ui.dirty(Place::Backdrop(output));
+                }
+            }
             Message::Wallpaper(loaded) => {
                 if let Some(output) = self.wallpaper.loaded(*loaded, |picture| ui.image(picture)) {
                     ui.dirty(Place::Wallpaper(output));
@@ -2299,7 +2327,7 @@ impl Shell for Bar {
             self.auth_input(ui, key, input);
             return;
         }
-        if let Place::Wallpaper(_) = key {
+        if let Place::Wallpaper(_) | Place::Backdrop(_) = key {
             return;
         }
         if let Place::Launcher(_) = key {
@@ -2415,6 +2443,11 @@ impl Shell for Bar {
         if let Place::Dim(_) = key {
             return;
         }
+        if let Place::Backdrop(output) = key {
+            let background = self.theme.colors.surface;
+            self.backdrop.layout(output, view, &self.config.wallpaper, background);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.layout(view, text, &self.theme);
             return;
@@ -2521,6 +2554,10 @@ impl Shell for Bar {
             self.idle_render(frame);
             return;
         }
+        if let Place::Backdrop(output) = key {
+            self.backdrop.render(output, frame);
+            return;
+        }
         if let Place::Launcher(_) = key {
             self.launcher.render(frame, theme);
             return;
@@ -2573,6 +2610,7 @@ impl Shell for Bar {
     fn damage(&mut self, key: Place) -> Option<Vec<Rect>> {
         match key {
             Place::Wallpaper(output) => self.wallpaper.damage(output),
+            Place::Backdrop(output) => self.backdrop.damage(output),
             _ => None,
         }
     }

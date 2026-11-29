@@ -365,14 +365,16 @@ pub fn float_own(app_id: &'static str) {
 
 /// What yokoso needs of niri's config, in a file of its own for niri to
 /// take in with `include optional=true "~/.local/state/yokoso/niri.kdl"`:
-/// the settings window floats. Without it all works, the window tiled.
+/// the settings window floats, and the wallpaper's blurred copy goes behind
+/// the overview. Without it all works, the window tiled, the overview bare.
 /// Activation tokens need no line here: niri honors the ones asked for
 /// from the shell's layers by an input's serial as they are, with no
 /// `honor-xdg-activation-with-invalid-serial`.
 pub fn rules(settings_app_id: &str) -> String {
     format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\
-         window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n"
+         window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n\
+         layer-rule {{\n    match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n}}\n"
     )
 }
 
@@ -410,6 +412,7 @@ mod tests {
     fn the_rules_float_the_settings_window_by_its_app_id() {
         let rules = rules("yokoso-settings");
         assert!(rules.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
+        assert!(rules.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
         assert!(rules.starts_with("// "));
     }
 

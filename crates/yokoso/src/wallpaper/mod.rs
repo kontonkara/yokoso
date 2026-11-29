@@ -19,6 +19,7 @@ use yokoso_ui::{
     Color, Rect,
     app::{Anchor, Frame, KeyboardInteractivity, Layer, LayerSpec, Output, OutputId, View},
     image::Image,
+    picture::Picture,
 };
 
 pub use fit::Fit;
@@ -37,6 +38,9 @@ pub struct Config {
     pub color: String,
     /// Another picture or fit on a screen, by its connector or description.
     pub outputs: BTreeMap<String, Screen>,
+    /// A blurred copy of the picture beneath it, for niri to show behind its
+    /// overview: it takes the rule yokoso writes for niri's config to include.
+    pub backdrop: bool,
 }
 
 /// `[wallpaper.outputs."<connector or description>"]`: what is not set
@@ -108,6 +112,8 @@ pub struct Asked {
     /// Buffer pixels.
     pub size: (u32, u32),
     pub color: Color,
+    /// Made blurred, for the backdrop.
+    pub blur: bool,
 }
 
 /// What the loader made of what a screen asked.
@@ -115,6 +121,13 @@ pub struct Loaded {
     output: OutputId,
     asked: Asked,
     made: Result<fit::Made, String>,
+}
+
+impl Loaded {
+    /// For the backdrop.
+    pub fn blurred(&self) -> bool {
+        self.asked.blur
+    }
 }
 
 /// A picture as it shows on a screen.
@@ -149,6 +162,9 @@ struct Shows {
 
 #[derive(Default)]
 pub struct Wallpaper {
+    /// The backdrop's: the picture small and blurred, stretched over the
+    /// screen, and only while `backdrop` is set.
+    blurred: bool,
     jobs: Option<mpsc::Sender<(OutputId, Asked)>>,
     /// Each screen's connector and description, as the surfaces were last
     /// asked for.
@@ -159,6 +175,14 @@ pub struct Wallpaper {
 }
 
 impl Wallpaper {
+    /// The backdrop: a wallpaper blurred.
+    pub fn blurred() -> Self {
+        Self {
+            blurred: true,
+            ..Self::default()
+        }
+    }
+
     /// Starts the loader: what it makes goes to `send`, until that says no.
     pub fn start(&mut self, send: impl Fn(Loaded) -> bool + Send + 'static) {
         let (jobs, asked) = mpsc::channel();
@@ -189,7 +213,12 @@ impl Wallpaper {
                     margin: (0, 0, 0, 0),
                     exclusive_zone: -1,
                     keyboard: KeyboardInteractivity::None,
-                    namespace: "yokoso-wallpaper".into(),
+                    namespace: if self.blurred {
+                        "yokoso-backdrop"
+                    } else {
+                        "yokoso-wallpaper"
+                    }
+                    .into(),
                     through: true,
                 };
                 (output.id, spec)
@@ -214,7 +243,24 @@ impl Wallpaper {
             (view.height * view.scale).round() as u32,
         );
         let (path, fit) = config.on(&shows.name, &shows.described);
-        let asked = path.map(|path| Asked { path, fit, size, color });
+        let asked = match self.blurred {
+            // A quarter the size: blurred, it shows no less, at a sixteenth
+            // of the cost.
+            true => path.filter(|_| config.backdrop).map(|path| Asked {
+                path,
+                fit: Fit::Cover,
+                size: (size.0.div_ceil(4), size.1.div_ceil(4)),
+                color,
+                blur: true,
+            }),
+            false => path.map(|path| Asked {
+                path,
+                fit,
+                size,
+                color,
+                blur: false,
+            }),
+        };
         if asked == shows.asked {
             return;
         }
@@ -294,6 +340,10 @@ impl Wallpaper {
         };
         frame.fill(Rect::new(0.0, 0.0, view.width, view.height), 0.0, color);
         if let Some(Painted { image, at, .. }) = &shows.image {
+            if self.blurred {
+                frame.image(image, Rect::new(0.0, 0.0, view.width, view.height), 0.0);
+                return;
+            }
             let scale = view.scale.max(1e-3);
             let rect = Rect::new(
                 at.0 as f32 / scale,
@@ -353,12 +403,60 @@ fn load(asked: &mpsc::Receiver<(OutputId, Asked)>, send: impl Fn(Loaded) -> bool
             latest.push(next);
         }
         for (output, asked) in latest {
-            let made =
-                source(&mut read, &asked.path).and_then(|source| fit::make(source, asked.size, asked.fit, asked.color));
+            let made = source(&mut read, &asked.path)
+                .and_then(|source| fit::make(source, asked.size, asked.fit, asked.color))
+                .and_then(|made| match asked.blur {
+                    true => Ok(fit::Made {
+                        picture: blur(&made.picture).ok_or("a picture of no size")?,
+                        ..made
+                    }),
+                    false => Ok(made),
+                });
             if !send(Loaded { output, asked, made }) {
                 return;
             }
         }
+    }
+}
+
+/// `picture` blurred: three box blurs each way, near enough a gaussian, of a
+/// radius a twelfth of its shorter side.
+pub fn blur(picture: &Picture) -> Option<Picture> {
+    let (width, height) = (picture.width as usize, picture.height as usize);
+    let radius = (width.min(height) / 12).max(1);
+    let mut pixels = picture.pixels.to_vec();
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        for y in 0..height {
+            box_blur(&mut pixels, (y * width * 4, 4), width, radius, &mut line);
+        }
+        for x in 0..width {
+            box_blur(&mut pixels, (x * 4, width * 4), height, radius, &mut line);
+        }
+    }
+    Picture::from_rgba(picture.width, picture.height, pixels)
+}
+
+/// The `count` pixels from `start`, `step` bytes apart, each made the mean
+/// of those within `radius` of it, the edge one standing for those past it.
+fn box_blur(pixels: &mut [u8], (start, step): (usize, usize), count: usize, radius: usize, line: &mut Vec<[u32; 4]>) {
+    line.clear();
+    line.extend((0..count).map(|i| {
+        let at = start + i * step;
+        [0, 1, 2, 3].map(|c| u32::from(pixels[at + c]))
+    }));
+    let size = (2 * radius + 1) as u32;
+    let get = |i: isize| line[i.clamp(0, count as isize - 1) as usize];
+    let mut sum = [0u32; 4];
+    for i in -(radius as isize)..=radius as isize {
+        let px = get(i);
+        (0..4).for_each(|c| sum[c] += px[c]);
+    }
+    for i in 0..count {
+        let at = start + i * step;
+        (0..4).for_each(|c| pixels[at + c] = ((sum[c] + size / 2) / size) as u8);
+        let (gone, come) = (get(i as isize - radius as isize), get(i as isize + radius as isize + 1));
+        (0..4).for_each(|c| sum[c] = sum[c] + come[c] - gone[c]);
     }
 }
 
@@ -425,6 +523,7 @@ mod tests {
             fit: Fit::Cover,
             size: (4, 4),
             color: Color::WHITE,
+            blur: false,
         };
         jobs.send((output, ask("/nonexistent/zyxw.png"))).unwrap();
         drop(jobs);
@@ -432,5 +531,29 @@ mod tests {
         let loaded = made.recv().unwrap();
         assert_eq!(loaded.asked, ask("/nonexistent/zyxw.png"));
         assert!(loaded.made.is_err());
+    }
+
+    #[test]
+    fn the_backdrop_is_the_picture_blurred_its_edges_soft_its_size_the_same() {
+        // Black on the left, white on the right.
+        let pixels = (0..40 * 30)
+            .flat_map(|i| if i % 40 < 20 { [0, 0, 0, 255] } else { [255; 4] })
+            .collect();
+        let sharp = Picture::from_rgba(40, 30, pixels).unwrap();
+        let soft = blur(&sharp).unwrap();
+        assert_eq!((soft.width, soft.height), (40, 30));
+        let at = |x: usize, y: usize| soft.pixels[(y * 40 + x) * 4];
+        // Grey either side of the edge, still dark and light far from it, the
+        // same down a column, and opaque all over.
+        assert!(
+            (60..=195).contains(&at(19, 15)) && (60..=195).contains(&at(20, 15)),
+            "{} {}",
+            at(19, 15),
+            at(20, 15)
+        );
+        assert!(at(19, 15) < at(20, 15));
+        assert!(at(0, 15) < 40 && at(39, 15) > 215, "{} {}", at(0, 15), at(39, 15));
+        assert_eq!(at(19, 0), at(19, 29));
+        assert!(soft.pixels.chunks(4).all(|p| p[3] == 255));
     }
 }
