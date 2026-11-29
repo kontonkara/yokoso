@@ -106,6 +106,7 @@ pub enum Msg {
     TraySecondary(String),
     TrayMenu(String),
     TrayScroll(String, f32),
+    TrayDrawer,
     /// The clock: its calendar; a month on (more) or back; today.
     Calendar,
     CalendarStep(f32),
@@ -206,6 +207,7 @@ pub struct Bar {
     /// The microphone, for whether it is muted.
     mic: pw::Sound,
     tray: Vec<sni::Item>,
+    tray_drawer: bool,
     /// Where what the tray is asked goes.
     tray_asks: Option<async_channel::Sender<sni::Ask>>,
     media: Option<mpris::Playing>,
@@ -313,6 +315,7 @@ impl Bar {
             using: Vec::new(),
             mic: pw::Sound::default(),
             tray: Vec::new(),
+            tray_drawer: false,
             tray_asks: None,
             media: None,
             media_asks: None,
@@ -1324,6 +1327,10 @@ impl Bar {
                     ui.dirty(Place::Popup(open.output));
                 }
             }
+            Msg::TrayDrawer => {
+                self.tray_drawer = !self.tray_drawer;
+                self.changed(ui);
+            }
             Msg::TrayMenu(address) => {
                 if let Some(output) = output {
                     let showing = self.popup.as_ref().is_some_and(|open| {
@@ -1904,7 +1911,13 @@ impl Bar {
                 round,
                 self.opens(module),
             ),
-            Module::Tray => tray::view(&self.tray, self.theme.sizes.icon, self.open_part().as_deref()),
+            Module::Tray => tray::view(
+                &self.tray,
+                &self.config.bar.tray,
+                self.tray_drawer,
+                self.theme.sizes.icon,
+                self.open_part().as_deref(),
+            ),
             Module::Sound => Some(sound::view(&self.sound, &self.theme, round, self.opens(module))),
             Module::Network => Some(network::view(
                 &network::flying(&self.net, self.airplane),

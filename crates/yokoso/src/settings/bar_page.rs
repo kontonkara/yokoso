@@ -19,6 +19,8 @@ pub const DATE_FORMAT: Key = &["bar", "clock", "date_format"];
 pub const SOUND_STEP: Key = &["bar", "sound", "step"];
 pub const SOUND_MAX: Key = &["bar", "sound", "max"];
 pub const VPN: Key = &["bar", "network", "vpn"];
+pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
+pub const TRAY_PASSIVE: Key = &["bar", "tray", "passive"];
 /// What a click on a part runs, until it has a panel of its own.
 pub const ON_CLICK: [(Key, &str); 4] = [
     (&["bar", "battery", "on_click"], "Battery"),
@@ -308,6 +310,23 @@ impl Settings {
                         "Date as",
                         "As strftime has it: %a %-d %b.",
                         self.typed_field(DATE_FORMAT, None, "%a %-d %b", Size::Fixed(160.0)),
+                    ),
+                ],
+            ),
+            self.group(
+                "Tray",
+                vec![
+                    self.setting(
+                        TRAY_DRAWER,
+                        "Tray drawer",
+                        "Keep unpinned tray icons behind a toggle button.",
+                        toggle(TRAY_DRAWER, bar.tray.drawer),
+                    ),
+                    self.setting(
+                        TRAY_PASSIVE,
+                        "Show passive items",
+                        "Include tray icons whose status is Passive.",
+                        toggle(TRAY_PASSIVE, bar.tray.passive),
                     ),
                 ],
             ),

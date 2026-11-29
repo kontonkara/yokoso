@@ -57,6 +57,7 @@ pub struct Bar {
     /// How a panel opens: out of its part, or down from the bar's edge.
     pub panels: Panels,
     pub clock: Clock,
+    pub tray: Tray,
     pub battery: Part,
     pub network: Network,
     pub sound: Sound,
@@ -85,6 +86,7 @@ impl Default for Bar {
             hover_switch: true,
             panels: Panels::default(),
             clock: Clock::default(),
+            tray: Tray::default(),
             battery: Part::default(),
             network: Network::default(),
             sound: Sound::default(),
@@ -148,6 +150,20 @@ pub struct Clock {
     pub date: bool,
     #[serde(deserialize_with = "strftime")]
     pub date_format: String,
+}
+
+/// The system tray on the bar.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Tray {
+    /// Keep unpinned items behind a toggle button until opened.
+    pub drawer: bool,
+    /// Show items whose status is Passive as well.
+    pub passive: bool,
+    /// Item IDs kept out of the tray altogether.
+    pub hidden: Vec<String>,
+    /// Item IDs kept on the bar even when `drawer` is enabled.
+    pub pinned: Vec<String>,
 }
 
 /// A part that opens something elsewhere on a click, until it has a panel
