@@ -124,6 +124,7 @@ pub enum Msg {
     /// app folded or unfolded; one taken out; one's default action.
     History,
     Quiet,
+    QuietStep(f32),
     HistoryClear(Option<String>),
     /// The settings window, at a page.
     Settings(&'static str),
@@ -215,6 +216,9 @@ pub struct Bar {
     /// Notifications: what is kept of them, whether this is their server now,
     /// and where what is done with them goes back to their apps.
     notes: notes::Store,
+    /// When timed Do Not Disturb ends, if a timer is active.
+    quiet_until: Option<std::time::Instant>,
+    quiet_gen: u64,
     serving: bool,
     notes_asks: Option<async_channel::Sender<notify::Ask>>,
     /// The toasts, the screen they show on, replies being typed in them, and
@@ -320,6 +324,8 @@ impl Bar {
             media: None,
             media_asks: None,
             notes: notes::Store::open(notes::Store::path()),
+            quiet_until: None,
+            quiet_gen: 0,
             serving: false,
             notes_asks: None,
             toasts: toasts::Toasts::default(),
@@ -1044,6 +1050,40 @@ impl Bar {
             });
     }
 
+    /// Remaining time on timed Do Not Disturb, if any.
+    fn quiet_left(&self) -> Option<Duration> {
+        if !self.notes.quiet {
+            return None;
+        }
+        self.quiet_until?
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|d| !d.is_zero())
+    }
+
+    /// Sets Do Not Disturb for `minutes` (0 turns it off) and arms a timer
+    /// to end it when the time is up.
+    fn set_quiet_minutes(&mut self, ui: &mut Ui<Self>, minutes: u64) {
+        self.quiet_gen = self.quiet_gen.wrapping_add(1);
+        if minutes == 0 {
+            self.quiet_until = None;
+            self.notes.set_quiet(false);
+            return;
+        }
+        let span = Duration::from_secs(minutes * 60);
+        self.quiet_until = Some(std::time::Instant::now() + span);
+        self.notes.set_quiet(true);
+        let turn = self.quiet_gen;
+        let _ = ui.handle().insert_source(Timer::from_duration(span), move |_, _, app| {
+            if app.shell.quiet_gen == turn {
+                app.shell.quiet_until = None;
+                app.shell.notes.set_quiet(false);
+                app.shell.refresh_history(&mut app.ui);
+                app.shell.changed(&mut app.ui);
+            }
+            TimeoutAction::Drop
+        });
+    }
+
     /// Those waiting, as many as there is room for.
     fn fill_toasts(&mut self, ui: &mut Ui<Self>) {
         let most = self.config.notifications.visible;
@@ -1421,7 +1461,23 @@ impl Bar {
                 self.launcher_ask(ui, &[]);
             }
             Msg::Quiet => {
+                self.quiet_until = None;
+                self.quiet_gen = self.quiet_gen.wrapping_add(1);
                 self.notes.set_quiet(!self.notes.quiet);
+                self.refresh_history(ui);
+                self.changed(ui);
+            }
+            Msg::QuietStep(steps) => {
+                let delta: i64 = if *steps >= 0.0 { 30 } else { -30 };
+                let next = if let Some(left) = self.quiet_left() {
+                    let cur = left.as_secs().div_ceil(60) as i64;
+                    (cur + delta).clamp(0, 720) as u64
+                } else if delta > 0 {
+                    30
+                } else {
+                    0
+                };
+                self.set_quiet_minutes(ui, next);
                 self.refresh_history(ui);
                 self.changed(ui);
             }
@@ -1897,6 +1953,7 @@ impl Bar {
                 self.notes.unread,
                 self.notes.list.len(),
                 self.notes.quiet,
+                self.quiet_left(),
                 self.serving,
                 self.open_part().as_deref() == Some("notifications"),
                 &self.theme,
@@ -2539,7 +2596,13 @@ impl Shell for Bar {
                     }
                     popup::Shows::History { .. } => {
                         let rows = history::rows(&self.notes.list, &self.folded);
-                        history::view(&self.notes.list, &rows, self.notes.quiet, &self.theme)
+                        history::view(
+                            &self.notes.list,
+                            &rows,
+                            self.notes.quiet,
+                            self.quiet_left(),
+                            &self.theme,
+                        )
                     }
                     popup::Shows::Control { page, .. } => control::view(self, *page),
                 });
@@ -2828,15 +2891,25 @@ impl crate::ipc::Answer for Bar {
             }
             Some("notifications") => {
                 match words.get(1).map(String::as_str) {
-                    Some("quiet") => {
-                        let quiet = match words.get(2).map(String::as_str) {
-                            Some("on") => true,
-                            Some("off") => false,
-                            Some("toggle") | None => !self.notes.quiet,
-                            Some(other) => return Err(format!("on, off or toggle, not {other}")),
-                        };
-                        self.notes.set_quiet(quiet);
-                    }
+                    Some("quiet") => match words.get(2).map(String::as_str) {
+                        Some("on") => {
+                            self.quiet_until = None;
+                            self.quiet_gen = self.quiet_gen.wrapping_add(1);
+                            self.notes.set_quiet(true);
+                        }
+                        Some("off") => self.set_quiet_minutes(ui, 0),
+                        Some("toggle") | None => {
+                            self.quiet_until = None;
+                            self.quiet_gen = self.quiet_gen.wrapping_add(1);
+                            self.notes.set_quiet(!self.notes.quiet);
+                        }
+                        Some(word) => {
+                            let minutes = word
+                                .parse::<u64>()
+                                .map_err(|_| format!("on, off, toggle or minutes, not {word}"))?;
+                            self.set_quiet_minutes(ui, minutes.min(720));
+                        }
+                    },
                     // What a click on a button or a typed reply does, by hand.
                     Some("invoke") => {
                         let id = words

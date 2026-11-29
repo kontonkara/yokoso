@@ -4,7 +4,7 @@
 //! one height each: an app's row heads its notifications, newest first, and
 //! folds them away on a click; the apps in the order of their newest.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use yokoso_ui::{
     el::{Align, Edges, El, Ink, Size, Type},
@@ -60,9 +60,29 @@ pub fn size(rows: usize) -> (f32, f32) {
     (WIDTH, HEAD + shown * ROW + 2.0 * PAD)
 }
 
+/// Format remaining timed quiet duration as "30 min", "1 h", "1 h 30 min".
+pub fn span(left: Duration) -> String {
+    let mins = left.as_secs().div_ceil(60);
+    match (mins / 60, mins % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 /// The bell: crossed out while quiet, faint while another server shows
 /// notifications; the number of new ones beside it.
-pub fn bell(unread: usize, total: usize, quiet: bool, serving: bool, open: bool, theme: &Theme, pad: Edges) -> El<Msg> {
+#[allow(clippy::too_many_arguments)]
+pub fn bell(
+    unread: usize,
+    total: usize,
+    quiet: bool,
+    quiet_left: Option<Duration>,
+    serving: bool,
+    open: bool,
+    theme: &Theme,
+    pad: Edges,
+) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.38));
     let icon = El::icon(if quiet { "bell-off" } else { "bell" });
     let mut parts = vec![if serving { icon } else { icon.ink(faint) }];
@@ -82,7 +102,9 @@ pub fn bell(unread: usize, total: usize, quiet: bool, serving: bool, open: bool,
             1 => "1 notification".to_owned(),
             n => format!("{n} notifications"),
         };
-        if quiet {
+        if let Some(left) = quiet_left {
+            format!("{count} \u{b7} Do not disturb ({} left)", span(left))
+        } else if quiet {
             format!("{count} \u{b7} Do not disturb")
         } else {
             count
@@ -91,6 +113,7 @@ pub fn bell(unread: usize, total: usize, quiet: bool, serving: bool, open: bool,
     El::press(4.0, parts, Some(Msg::History))
         .on_middle(Msg::Quiet)
         .on_secondary(Msg::Quiet)
+        .on_scroll(Msg::QuietStep)
         .selected(open)
         .key("notifications")
         .padding(pad)
@@ -115,8 +138,12 @@ fn when(at: i64) -> String {
 
 /// The panel: its head with the quiet switch and a way to clear all, then
 /// the rows, or a word that there are none.
-pub fn view(list: &[Notification], rows: &[Row], quiet: bool, theme: &Theme) -> El<Msg> {
+pub fn view(list: &[Notification], rows: &[Row], quiet: bool, quiet_left: Option<Duration>, theme: &Theme) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.6));
+    let (dnd_text, dnd_ink) = match quiet_left {
+        Some(left) => (span(left), Ink::Primary),
+        None => ("Do not disturb".to_owned(), faint),
+    };
     let head = El::row(
         8.0,
         vec![
@@ -125,7 +152,16 @@ pub fn view(list: &[Notification], rows: &[Row], quiet: bool, theme: &Theme) -> 
                 .ellipsis()
                 .width(Size::Fill(1.0))
                 .key("title"),
-            El::text("Do not disturb", Type::Label).ink(faint).key("quiet-label"),
+            El::press(
+                0.0,
+                vec![El::text(dnd_text, Type::Label).ink(dnd_ink)],
+                Some(Msg::QuietStep(1.0)),
+            )
+            .on_secondary(Msg::QuietStep(-1.0))
+            .on_scroll(Msg::QuietStep)
+            .padding(Edges::xy(4.0, 2.0))
+            .tooltip("Click +30 min \u{b7} Right-click -30 min \u{b7} Scroll to adjust")
+            .key("quiet-label"),
             El::toggle(quiet, false, Some(Msg::Quiet)).key("quiet"),
             // Icons, the words above taking what room there is.
             El::press(
