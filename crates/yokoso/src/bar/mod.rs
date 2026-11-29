@@ -1779,12 +1779,24 @@ impl Bar {
     /// its place, if it is on another part with a panel.
     fn switch_to(&self, output: OutputId, x: f32, y: f32) -> Option<Msg> {
         let open = self.popup.as_ref().filter(|open| open.panel.open)?;
-        if !matches!(open.shows, popup::Shows::Calendar { .. })
-            && self
-                .part_on_screen(output, "clock")
-                .is_some_and(|rect| rect.contains(x, y))
-        {
-            return Some(Msg::Calendar);
+        let over = |key: &str| self.part_on_screen(output, key).is_some_and(|rect| rect.contains(x, y));
+        if over("clock") {
+            return (!matches!(open.shows, popup::Shows::Calendar { .. })).then_some(Msg::Calendar);
+        }
+        if over("notifications") {
+            return (!matches!(open.shows, popup::Shows::History { .. })).then_some(Msg::History);
+        }
+        let controls: [(&str, Option<&'static str>, bool); 4] = [
+            ("control", None, true),
+            ("network", Some("wifi"), self.config.bar.network.on_click.is_empty()),
+            ("sound", Some("sound"), self.config.bar.sound.on_click.is_empty()),
+            ("battery", Some("power"), self.config.bar.battery.on_click.is_empty()),
+        ];
+        for (part, page, own) in controls {
+            if own && over(part) {
+                let same = matches!(&open.shows, popup::Shows::Control { page: shown, .. } if *shown == page);
+                return (!same).then_some(Msg::Control(control::Msg::Open(page, part)));
+            }
         }
         let item = self.tray.iter().find(|item| {
             self.part_on_screen(output, &format!("tray:{}", item.address))

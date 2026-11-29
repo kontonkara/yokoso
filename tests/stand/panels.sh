@@ -62,14 +62,32 @@ click right
 sleep 0.6
 [ "$(popup 'shows.menu')" = '["Open","","Muted","More","Quit"]' ] || fail "the menu came as $(popup shows)"
 shot menu
-# The pointer on the clock: the calendar in its place; back on the item,
-# its menu again.
+# The pointer on the clock: the calendar in its place; on the control center,
+# its tiles; on the bell, the history; back on the item, its menu again.
 move "$x" "$y"
 sleep 0.4
 [ "$(popup 'shows.calendar')" != null ] || fail "the clock's panel did not take the menu's place: $(popup shows)"
+read -r cx cy <<EOT
+$(on_bar control)
+EOT
+move "$cx" "$cy"
+sleep 0.4
+[ "$(dump | jq -r .control.open)" = true ] || fail "the control center did not take the calendar's place: $(popup shows)"
+read -r nx ny <<EOT
+$(on_bar notifications)
+EOT
+move "$nx" "$ny"
+sleep 0.4
+[ "$(popup 'shows.history')" != null ] || fail "the history did not take the control center's place: $(popup shows)"
 move "$tx" "$ty"
 sleep 0.6
 [ "$(popup 'shows.menu[0]')" = '"Open"' ] || fail "the menu did not come back: $(popup shows)"
+move "$cx" "$cy"
+sleep 0.4
+[ "$(dump | jq -r .control.open)" = true ] || fail "the control center did not come back from the tray menu: $(popup shows)"
+move "$tx" "$ty"
+sleep 0.6
+[ "$(popup 'shows.menu[0]')" = '"Open"' ] || fail "the menu did not come back a second time: $(popup shows)"
 # More opens its rows; Escape goes back, then closes.
 read -r mx my <<EOT
 $(popup 'rows[2]' | centre)
