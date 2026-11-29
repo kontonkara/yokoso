@@ -125,6 +125,14 @@ in from niri's `config.kdl`; niri reads it again as it changes:
 include optional=true "~/.local/state/yokoso/niri.kdl"
 ```
 
+What yokoso starts, a tray item clicked and the app of a notification acted
+on are each given an activation token (`xdg_activation_v1`), so the window
+that shows for it takes the focus, an application already running brought to
+the front too. niri honors these tokens as they are: nothing in its config
+is needed for them. An app that ignores the token it is given and makes one
+of its own may still want niri's `honor-xdg-activation-with-invalid-serial`;
+that one is yours to set.
+
 With Home Manager, the flake's module installs it and writes `config.toml`:
 
 ```nix

@@ -366,6 +366,9 @@ pub fn float_own(app_id: &'static str) {
 /// What yokoso needs of niri's config, in a file of its own for niri to
 /// take in with `include optional=true "~/.local/state/yokoso/niri.kdl"`:
 /// the settings window floats. Without it all works, the window tiled.
+/// Activation tokens need no line here: niri honors the ones asked for
+/// from the shell's layers by an input's serial as they are, with no
+/// `honor-xdg-activation-with-invalid-serial`.
 pub fn rules(settings_app_id: &str) -> String {
     format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\

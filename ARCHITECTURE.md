@@ -95,6 +95,11 @@ When a surface draws:
   `axis_stop` hands over to kinetic scrolling. The two are never mixed.
 - The keymap comes from the compositor (xkbcommon), with compose (dead keys)
   and the compositor's repeat rate and delay.
+- What the shell starts, or sends another program to show, gets an
+  activation token (`xdg_activation_v1`), asked of the compositor by the
+  serial of the input that caused it. The answer is a message like any
+  other; with none in a tenth of a second, or no such protocol, what waited
+  goes on without.
 
 ## Elements
 
