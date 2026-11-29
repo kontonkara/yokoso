@@ -1118,12 +1118,13 @@ impl Launcher {
                 _ => "Nothing found",
             }
         };
+        let tab = self.tab();
         let list = El::list(self.rows.len(), ROW, row)
             .choosing(Some(self.chosen), Msg::Pick, Msg::Pick)
             .empty(empty)
             .width(Size::Fill(1.0))
             .height(Size::Fixed(rows_tall))
-            .key("hits");
+            .key(("hits", tab));
         let prompt = self.dmenu.as_ref().map_or("Search", |dmenu| dmenu.prompt.as_str());
         let mut search = El::field(self.query.clone(), prompt, Some(Msg::Typed))
             .width(Size::Fill(1.0))
@@ -1131,7 +1132,6 @@ impl Launcher {
         if self.dmenu.as_ref().is_some_and(|dmenu| dmenu.password) {
             search = search.password();
         }
-        let tab = self.tab();
         // With modes of scripts too, or more of its own than seven, all
         // named would not fit: the one chosen is named, the others show
         // their icons, named on a rest.
@@ -1150,7 +1150,8 @@ impl Launcher {
                     let press = El::press(6.0, face, Some(Msg::Tab(mode)))
                         .selected(mode == tab)
                         .padding(Edges::xy(7.0, 6.0))
-                        .key(("tab", mode));
+                        .key(("tab", mode))
+                        .glide();
                     if named { press } else { press.tooltip(name) }
                 })
                 .collect(),
@@ -1159,16 +1160,24 @@ impl Launcher {
         // A script's lines: no tabs, no other modes.
         let parts = if self.dmenu.is_some() {
             vec![search, list]
-        } else if let Some(said) = said {
-            let said = El::text(&said, Type::Small)
-                .ink(Ink::OnSurfaceVariant)
-                .ellipsis()
-                .width(Size::Fill(1.0))
-                .height(Size::Fixed(SAID))
-                .key("clips-said");
-            vec![search, tabs, said, list]
         } else {
-            vec![search, tabs, list]
+            let mut body_parts = Vec::new();
+            if let Some(said) = said {
+                body_parts.push(
+                    El::text(&said, Type::Small)
+                        .ink(Ink::OnSurfaceVariant)
+                        .ellipsis()
+                        .width(Size::Fill(1.0))
+                        .height(Size::Fixed(SAID))
+                        .key("clips-said"),
+                );
+            }
+            body_parts.push(list);
+            let body = El::column(PAD, body_parts)
+                .stagger()
+                .width(Size::Fill(1.0))
+                .key(("body", tab));
+            vec![search, tabs, body]
         };
         El::column(PAD, parts)
             .padding(Edges::all(PAD))
