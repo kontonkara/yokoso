@@ -184,6 +184,28 @@ const SET: &[(&str, &str)] = &[
         "eye",
         r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>"#,
     ),
+    // A padlock: the screen locked.
+    (
+        "lock",
+        r#"<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>"#,
+    ),
+    // A door left by an arrow: logging out.
+    (
+        "logout",
+        r#"<path d="M10 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H10M15 8l4 4-4 4M19 12H9.5"/>"#,
+    ),
+    // A crescent moon: suspended.
+    (
+        "sleep",
+        r#"<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>"#,
+    ),
+    // A snowflake: hibernating.
+    (
+        "hibernate",
+        r#"<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5"/>"#,
+    ),
+    // An arrow round and back: restarting.
+    ("restart", r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/>"#),
 ];
 
 /// The names of every icon there is.
