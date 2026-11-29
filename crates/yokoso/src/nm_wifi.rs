@@ -26,6 +26,9 @@ const AGENTS: &str = "org.freedesktop.NetworkManager.AgentManager";
 const AGENT_PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 /// What the shell calls itself as NetworkManager's secret agent.
 const AGENT_ID: &str = "yokoso.wifi";
+/// How long a password that its saved network would not take is kept for
+/// NetworkManager to ask for.
+const OFFER: Duration = Duration::from_secs(60);
 const WIFI: &str = "802-11-wireless";
 const WIFI_SECURITY: &str = "802-11-wireless-security";
 
@@ -506,6 +509,7 @@ struct Agent {
 
 #[zbus::interface(name = "org.freedesktop.NetworkManager.SecretAgent")]
 impl Agent {
+    #[allow(clippy::too_many_arguments)] // The agent's own method, as it is called.
     async fn get_secrets(
         &self,
         connection: Settings,
@@ -513,7 +517,20 @@ impl Agent {
         setting_name: String,
         _hints: Vec<String>,
         flags: u32,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] bus: &Connection,
     ) -> Result<Settings, AgentError> {
+        // Only NetworkManager itself asks: the bus says who sent it, and a
+        // password is never handed to another.
+        let owner = zbus::fdo::DBusProxy::new(bus)
+            .await?
+            .get_name_owner(zbus::names::BusName::try_from(NM)?)
+            .await
+            .map_err(|error| zbus::Error::FDO(Box::new(error)))?;
+        if header.sender().map(|sender| sender.as_str()) != Some(owner.as_str()) {
+            tracing::warn!("a password was asked for by someone else");
+            return Err(AgentError::NoSecrets("only NetworkManager is answered".into()));
+        }
         const INTERACTIVE: u32 = 0x1;
         const NEW: u32 = 0x2;
         let keys: String = connection
@@ -578,8 +595,8 @@ struct Service {
     saved: Option<Vec<Saved>>,
     trying: Option<Trying>,
     /// A password typed for a saved network that could not be saved into
-    /// it: given when NetworkManager asks.
-    offered: Option<(String, String)>,
+    /// it: given when NetworkManager asks, and kept no longer than that.
+    offered: Option<(String, String, std::time::Instant)>,
     /// NetworkManager waiting for a password.
     pending: Option<Wanted>,
 }
@@ -642,7 +659,10 @@ impl Service {
     fn agent(&mut self, from: FromAgent) {
         match from {
             FromAgent::Wanted(wanted) => {
-                if let Some((_, password)) = self.offered.take_if(|(ssid, _)| *ssid == wanted.ssid) {
+                let kept = self
+                    .offered
+                    .take_if(|(ssid, _, at)| *ssid == wanted.ssid && at.elapsed() < OFFER);
+                if let Some((_, password, _)) = kept {
                     let _ = wanted.reply.try_send(Some(password));
                     return;
                 }
@@ -724,7 +744,7 @@ impl Service {
             if let Some(password) = &password
                 && !self.rekey(&saved, password).await
             {
-                self.offered = Some((ssid.clone(), password.clone()));
+                self.offered = Some((ssid.clone(), password.clone(), std::time::Instant::now()));
             }
             root.call_method("ActivateConnection", &(path(&saved), path(&device), target))
                 .await
@@ -923,6 +943,8 @@ async fn run(
                     // Gone, this fails, and says nothing new.
                     let _ = agents.call_method("Register", &(AGENT_ID,)).await;
                     service.saved = None;
+                    // A password was kept for the NetworkManager that went.
+                    service.offered = None;
                 }
                 Wake::Ask(Ask::Watch(on)) => *watching = on,
                 Wake::Ask(ask) => service.act(ask).await,
