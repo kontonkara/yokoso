@@ -239,6 +239,15 @@ fn line<M>(
         shares_down(el, gap, inner, main_room, measure)
     };
     let mut at = if across { inner.x } else { inner.y };
+    // An icon on its own in a pressed box is its face: it sits in the
+    // middle of the box, which the pointer shows when it comes over it.
+    if matches!(el.kind, Kind::Press(_))
+        && let [icon] = &el.children[..]
+        && matches!(icon.kind, Kind::Icon { .. } | Kind::Icons { .. } | Kind::Picture(_))
+        && let Some(size) = sizes.first()
+    {
+        at += ((main_room - size) / 2.0).max(0.0);
+    }
     for (child, size) in el.children.iter().zip(sizes) {
         let cross = match cross_of(child) {
             Size::Fixed(fixed) => fixed,
@@ -282,6 +291,7 @@ mod tests {
                     _ => (w, 17.0),
                 }
             }
+            Kind::Icon { .. } => (20.0, 20.0),
             _ => (0.0, 0.0),
         }
     }
@@ -348,6 +358,20 @@ mod tests {
         assert_eq!(rects[1].y, 20.0);
         let row = E::row(0.0, vec![boxed(10.0, 10.0)]).align(Align::End);
         assert_eq!(layout(&row, Rect::new(0.0, 0.0, 100.0, 50.0), &mut measure)[1].y, 40.0);
+    }
+
+    #[test]
+    fn an_icon_on_its_own_sits_in_the_middle_of_its_pressed_box() {
+        let press = E::press(0.0, vec![El::icon("wifi")], Some(()))
+            .width(Size::Fixed(44.0))
+            .height(Size::Fixed(44.0));
+        let rects = layout(&press, Rect::new(0.0, 0.0, 44.0, 44.0), &mut measure);
+        assert_eq!(rects[1], Rect::new(12.0, 12.0, 20.0, 20.0));
+        // Words are not a face: they start at the box's edge.
+        let press = E::press(0.0, vec![El::text("hello", Type::Body)], Some(()))
+            .width(Size::Fixed(100.0))
+            .height(Size::Fixed(44.0));
+        assert_eq!(layout(&press, Rect::new(0.0, 0.0, 100.0, 44.0), &mut measure)[1].x, 0.0);
     }
 
     #[test]
