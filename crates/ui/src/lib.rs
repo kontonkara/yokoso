@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod gpu;
 pub mod icons;
 pub mod idle;
+pub mod image;
 pub mod input;
 pub mod lock;
 pub mod motion;

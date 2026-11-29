@@ -279,6 +279,27 @@ impl Frame<'_> {
         self.icons.paint_picture(self.painter, picture, rect);
     }
 
+    /// `image` filling `rect`, its corners rounded by `radius`: exact, a
+    /// pixel of it to a pixel of the buffer, where `rect` is its size there.
+    pub fn image(&mut self, image: &crate::image::Image, rect: Rect, radius: f32) {
+        let rect = self.snap(rect);
+        self.painter
+            .image(image, rect, [0.0, 0.0, 1.0, 1.0], radius * self.view.scale);
+    }
+
+    /// The same of only `part` of it, in its own pixels.
+    pub fn image_part(&mut self, image: &crate::image::Image, rect: Rect, part: Rect, radius: f32) {
+        let rect = self.snap(rect);
+        let (width, height) = (image.width.max(1) as f32, image.height.max(1) as f32);
+        let uv = [
+            part.x / width,
+            part.y / height,
+            part.right() / width,
+            part.bottom() / height,
+        ];
+        self.painter.image(image, rect, uv, radius * self.view.scale);
+    }
+
     /// What is painted from here on shows `alpha` of itself: a part fading
     /// in or out as one.
     pub fn alpha(&mut self, alpha: f32) {
@@ -491,6 +512,18 @@ impl<S: Shell> Ui<S> {
     /// The seats there are now.
     pub(crate) fn seats(&self) -> Vec<wl_seat::WlSeat> {
         self.seat.seats().collect()
+    }
+
+    /// `picture` as an image: a texture of its own, for what is too large
+    /// for the atlas. As long as copying its pixels takes; its reading and
+    /// scaling belong on a thread before this.
+    pub fn image(&mut self, picture: &crate::picture::Picture) -> Result<crate::image::Image, String> {
+        self.painter.images.add(&self.gpu.gl, picture)
+    }
+
+    /// How many images there are now.
+    pub fn images(&self) -> usize {
+        self.painter.images.live()
     }
 
     pub fn surface_info(&self) -> Vec<SurfaceInfo> {

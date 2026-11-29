@@ -1,13 +1,15 @@
 //! Everything on screen is a quad: a rounded rectangle, filled or as a ring,
-//! or its soft shadow, all by one distance field; or a glyph out of the
-//! atlas. A frame is one batch of them, drawn in as few calls as its clips
-//! allow. Everything here is in buffer pixels.
+//! or its soft shadow, all by one distance field; a glyph out of the atlas;
+//! or an image out of its own texture. A frame is one batch of them, drawn
+//! in as few calls as its clips and textures allow. Everything here is in
+//! buffer pixels.
 
 use glow::HasContext;
 
 use crate::{
     atlas::{Atlas, Uv},
     geometry::{Color, Rect},
+    image::{Image, Images},
 };
 
 const FILL: f32 = 0.0;
@@ -15,6 +17,7 @@ const RING: f32 = 1.0;
 const MASK: f32 = 2.0;
 const IMAGE: f32 = 3.0;
 const SHADOW: f32 = 4.0;
+const TEXTURE: f32 = 5.0;
 
 /// 16 floats a quad: its rect, its color, then radius, ring width or blur,
 /// kind and how far it reaches past its rect, then the atlas rect.
@@ -63,7 +66,11 @@ float rounded(vec2 p, vec2 b, float r) {
 void main() {
     float kind = form.z;
     float radius = min(form.x, min(extent.x, extent.y));
-    if (kind > 3.5) {
+    if (kind > 4.5) {
+        // A picture out of its own texture, its corners rounded.
+        float d = rounded(local, extent, radius);
+        color = texture(atlas, at) * tint.a * clamp(0.5 - d, 0.0, 1.0);
+    } else if (kind > 3.5) {
         // A shadow: the edge spread over the blur, roughly as a Gaussian is.
         float d = rounded(local, extent, radius);
         float cover = 1.0 - smoothstep(-form.y, form.y, d);
@@ -91,9 +98,13 @@ pub struct Painter {
     // Where in the batch each clip starts, and the rect it keeps what follows
     // in: None for none.
     clips: Vec<(usize, Option<Rect>)>,
+    // Where in the batch each texture starts: an image's own, or None for
+    // the atlas.
+    textures: Vec<(usize, Option<glow::Texture>)>,
     /// How much of what is pushed shows: everything fades together.
     alpha: f32,
     pub atlas: Atlas,
+    pub images: Images,
 }
 
 impl Painter {
@@ -134,8 +145,10 @@ impl Painter {
                 screen,
                 batch: Vec::new(),
                 clips: Vec::new(),
+                textures: Vec::new(),
                 alpha: 1.0,
                 atlas: Atlas::new(gl)?,
+                images: Images::new(gl),
             })
         }
     }
@@ -175,6 +188,30 @@ impl Painter {
         self.push(rect, color, [0.0, 0.0, kind, 0.0], uv);
     }
 
+    /// `image` in `rect`, the part of it `uv` names, its corners rounded by
+    /// `radius`. Exact where `rect` is as large as that part and lies on
+    /// whole pixels.
+    pub fn image(&mut self, image: &Image, rect: Rect, uv: Uv, radius: f32) {
+        if rect.is_empty() {
+            return;
+        }
+        self.texture(Some(image.texture));
+        self.push(rect, Color::WHITE, [radius, 0.0, TEXTURE, 0.0], uv);
+        self.texture(None);
+    }
+
+    /// What is pushed from here on is drawn out of `texture`, or out of the
+    /// atlas with None.
+    fn texture(&mut self, texture: Option<glow::Texture>) {
+        let at = self.batch.len() / FLOATS;
+        if self.textures.last().is_some_and(|(start, _)| *start == at) {
+            self.textures.pop();
+        }
+        if self.textures.last().and_then(|(_, texture)| *texture) != texture {
+            self.textures.push((at, texture));
+        }
+    }
+
     /// What is pushed from here on shows `alpha` of itself, until set again.
     pub fn set_alpha(&mut self, alpha: f32) {
         self.alpha = alpha.clamp(0.0, 1.0);
@@ -207,6 +244,7 @@ impl Painter {
             )
         };
         unsafe {
+            self.images.sweep(gl);
             self.atlas.upload(gl);
             gl.viewport(0, 0, width, height);
             gl.enable(glow::SCISSOR_TEST);
@@ -221,23 +259,15 @@ impl Painter {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.instances));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, floats_as_bytes(&self.batch), glow::STREAM_DRAW);
             gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
-            // A draw for each stretch of the batch under one clip, its
-            // attributes from where that stretch starts.
+            // A draw for each stretch of the batch under one clip and out
+            // of one texture, its attributes from where that stretch starts.
             let total = self.batch.len() / FLOATS;
-            let mut stretches = self.clips.clone();
-            if stretches.first().is_none_or(|(start, _)| *start > 0) {
-                stretches.insert(0, (0, None));
-            }
-            for (index, (start, clip)) in stretches.iter().enumerate() {
-                let end = stretches.get(index + 1).map_or(total, |(next, _)| *next);
-                if end <= *start {
-                    continue;
-                }
+            for (start, end, clip, texture) in stretches(&self.clips, &self.textures, total) {
                 let area = clip.map_or(damage, |clip| clip.intersect(&damage));
                 if area.is_empty() {
                     continue;
                 }
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture.unwrap_or(self.atlas.texture)));
                 scissor(area);
                 for location in 0..4u32 {
                     gl.vertex_attrib_pointer_f32(
@@ -255,6 +285,7 @@ impl Painter {
         }
         self.batch.clear();
         self.clips.clear();
+        self.textures.clear();
         self.alpha = 1.0;
     }
 }
@@ -262,4 +293,65 @@ impl Painter {
 fn floats_as_bytes(floats: &[f32]) -> &[u8] {
     // SAFETY: any f32 is four valid bytes, and u8 has no alignment to keep.
     unsafe { std::slice::from_raw_parts(floats.as_ptr().cast(), std::mem::size_of_val(floats)) }
+}
+
+/// A batch of `total` quads cut wherever a clip or a texture is set: each
+/// stretch from its first quad to past its last, with the clip and the
+/// texture last set at or before it.
+type Stretch = (usize, usize, Option<Rect>, Option<glow::Texture>);
+
+fn stretches(
+    clips: &[(usize, Option<Rect>)],
+    textures: &[(usize, Option<glow::Texture>)],
+    total: usize,
+) -> Vec<Stretch> {
+    let mut starts: Vec<usize> = std::iter::once(0)
+        .chain(clips.iter().map(|(start, _)| *start))
+        .chain(textures.iter().map(|(start, _)| *start))
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(index, start)| (*start, starts.get(index + 1).copied().unwrap_or(total)))
+        .filter(|(start, end)| end > start)
+        .map(|(start, end)| {
+            let clip = clips.iter().rev().find(|(set, _)| *set <= start);
+            let texture = textures.iter().rev().find(|(set, _)| *set <= start);
+            (
+                start,
+                end,
+                clip.and_then(|(_, clip)| *clip),
+                texture.and_then(|(_, texture)| *texture),
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_is_cut_where_a_clip_or_a_texture_is_set() {
+        let texture = Some(glow::NativeTexture(std::num::NonZeroU32::new(7).unwrap()));
+        let clip = Some(Rect::new(0.0, 0.0, 10.0, 10.0));
+        // Nothing set: one stretch, out of the atlas, unclipped.
+        assert_eq!(stretches(&[], &[], 5), [(0, 5, None, None)]);
+        assert_eq!(stretches(&[], &[], 0), []);
+        // An image as the third quad of five, under a clip from the second on.
+        let cut = stretches(&[(1, clip)], &[(2, texture), (3, None)], 5);
+        assert_eq!(
+            cut,
+            [
+                (0, 1, None, None),
+                (1, 2, clip, None),
+                (2, 3, clip, texture),
+                (3, 5, clip, None),
+            ]
+        );
+        // Set past the last quad: nothing more to draw there.
+        assert_eq!(stretches(&[(2, clip)], &[(2, texture)], 2), [(0, 2, None, None)]);
+    }
 }
