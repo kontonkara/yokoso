@@ -70,7 +70,7 @@ impl Default for Bar {
             height: 40.0,
             margin: 8.0,
             screens: Vec::new(),
-            left: vec![Module::Workspaces, Module::Media],
+            left: vec![Module::Launcher, Module::Workspaces, Module::Media],
             center: vec![Module::Clock],
             right: vec![
                 Module::Privacy,
@@ -79,6 +79,7 @@ impl Default for Bar {
                 Module::Network,
                 Module::Sound,
                 Module::Battery,
+                Module::Control,
                 Module::Notifications,
             ],
             hover_switch: true,
@@ -116,6 +117,8 @@ pub enum Edge {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Module {
+    /// The app and command launcher, from its button.
+    Launcher,
     Workspaces,
     Media,
     Clock,
@@ -127,6 +130,8 @@ pub enum Module {
     Battery,
     /// The power profile: a bolt in its colour, the next one on a click.
     Power,
+    /// The control center: quick sliders and tiles open from it.
+    Control,
     /// The bell: how many are new, quiet or not; the history opens from it.
     Notifications,
     /// A power button: the session menu opens from it.

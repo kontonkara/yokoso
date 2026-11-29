@@ -250,6 +250,20 @@ async fn inhibit() -> zbus::Result<zbus::OwnedFd> {
     reply.body().deserialize()
 }
 
+/// The bar's button for the control center.
+pub fn part(pad: Edges, open: bool) -> El<Sent> {
+    El::press(
+        0.0,
+        vec![El::icon("tune")],
+        Some(Sent::Control(Msg::Open(None, "control"))),
+    )
+    .selected(open)
+    .key("control")
+    .padding(pad)
+    .height(Size::Fill(1.0))
+    .tooltip("Control center")
+}
+
 /// What a click on a part of the bar opens here, where its config gives it
 /// no command of its own.
 pub fn opened_by(module: Module) -> Option<Sent> {
@@ -297,7 +311,8 @@ pub fn ask(bar: &mut Bar, ui: &mut Ui<Bar>, words: &[String]) -> Result<Value, S
     let part = match page {
         Some("wifi") => "network",
         Some("power") => "battery",
-        _ => "sound",
+        Some("sound") => "sound",
+        _ => "control",
     };
     open(bar, ui, output, page, part, toggle);
     Ok(json!(null))
@@ -341,7 +356,7 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
     // Out of the part asked, else another of those that open it, else the
     // bar's end.
     if bar.part_on_screen(output, &part).is_none() {
-        let other = ["sound", "network", "battery"]
+        let other = ["control", "sound", "network", "battery"]
             .into_iter()
             .find(|key| bar.part_on_screen(output, key).is_some());
         match (other, bar.bar_on_screen(output)) {
@@ -370,7 +385,7 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
 /// To `page`, or back to the tiles, where it is open.
 fn go(bar: &mut Bar, ui: &mut Ui<Bar>, page: Option<&'static str>) {
     if let Some((output, _)) = showing(bar) {
-        open(bar, ui, output, page, "sound", false);
+        open(bar, ui, output, page, "control", false);
     }
 }
 

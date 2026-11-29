@@ -128,6 +128,8 @@ pub enum Msg {
     Settings(&'static str),
     /// The session menu, from its part.
     Session,
+    /// The launcher, from its part.
+    Launcher,
     HistoryFold(String),
     HistoryRemove(u32),
     HistoryOpen(u32),
@@ -1407,6 +1409,10 @@ impl Bar {
                 open_settings(Some(page));
             }
             Msg::Session => self.session_ask(ui, None),
+            Msg::Launcher => {
+                self.close(ui);
+                self.launcher_ask(ui, &[]);
+            }
             Msg::Quiet => {
                 self.notes.set_quiet(!self.notes.quiet);
                 self.refresh_history(ui);
@@ -1855,8 +1861,17 @@ impl Bar {
                         .height(Size::Fill(1.0)),
                 )
             }
+            Module::Launcher => Some(
+                El::press(0.0, vec![El::icon("apps")], Some(Msg::Launcher))
+                    .selected(self.launcher.panel.open)
+                    .key("launcher")
+                    .padding(round)
+                    .height(Size::Fill(1.0))
+                    .tooltip("Launcher"),
+            ),
             Module::Layout => keyboard::view(&self.niri, pad),
             Module::Session => Some(session::part(round, self.session.panel.open)),
+            Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
             Module::Power => control::power::part(self, pad),
             Module::Notifications => Some(history::bell(
@@ -2000,7 +2015,8 @@ const BTN_RIGHT: u32 = 0x111;
 const SLACK: Duration = Duration::from_millis(5);
 
 /// The keys the bar's parts are laid out by, for `msg dump`.
-const PART_KEYS: [&str; 12] = [
+const PART_KEYS: [&str; 14] = [
+    "launcher",
     "workspaces",
     "media",
     "clock",
@@ -2011,6 +2027,7 @@ const PART_KEYS: [&str; 12] = [
     "sound",
     "battery",
     "power",
+    "control",
     "notifications",
     "session",
 ];
@@ -2965,6 +2982,8 @@ impl crate::ipc::Answer for Bar {
                         .iter()
                         .filter_map(|key| Some((key.to_string(), surface.tree.shown_of(*key).map(|r| json!([r.x, r.w]))?)))
                         .collect::<serde_json::Map<_, _>>()),
+                    "launcher": surface.tree.rect_of("launcher").map(|r| [r.x, r.y, r.w, r.h]),
+                    "control": surface.tree.rect_of("control").map(|r| [r.x, r.y, r.w, r.h]),
                     "clock": surface.tree.rect_of("clock").map(|r| [r.x, r.y, r.w, r.h]),
                     "layout": surface.tree.rect_of("layout").map(|r| [r.x, r.y, r.w, r.h]),
                     "battery": surface.tree.rect_of("battery").map(|r| [r.x, r.y, r.w, r.h]),
