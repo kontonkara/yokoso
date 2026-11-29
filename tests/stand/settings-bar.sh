@@ -82,7 +82,8 @@ press chip.clock 0.3
 wtype -k Up
 sleep 0.3
 [ "$(dump 'bar.right | .[-2]')" = clock ] || fail "up one, the end is $(dump bar.right)"
-pick module-add.2 0
+# The power profile's part, off the bar too, is offered first.
+pick module-add.2 1
 [ "$(dump 'bar.right | last')" = notifications ] || fail "added, the end is $(dump bar.right)"
 sleep 0.6
 [ "$(screen_bar notifications)" != null ] || fail "the shell's bar has no bell back"
