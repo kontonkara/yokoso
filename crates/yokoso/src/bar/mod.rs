@@ -6,6 +6,7 @@ mod activation;
 mod auth;
 mod battery;
 mod calendar;
+mod capture;
 pub mod clock;
 mod control;
 mod history;
@@ -44,7 +45,7 @@ use yokoso_ui::{
 
 use crate::{
     config::{Config, Edge, Module},
-    mpris, niri, nm, notes, notify, pw, rfkill, sni, upower,
+    mpris, niri, nm, notes, notify, pw, rfkill, shot, sni, upower,
 };
 
 /// What the bar's services send it.
@@ -78,6 +79,8 @@ pub enum Message {
     Logind(crate::logind::Said),
     /// What logind says it can do, for the session menu.
     SessionCan(crate::power_actions::Can),
+    /// A screenshot saved, or the recorder ended.
+    Shot(shot::Said),
 }
 
 /// What its parts send when used.
@@ -134,6 +137,8 @@ pub enum Msg {
     ToastReply(u32),
     /// The control center, and its pages.
     Control(control::Msg),
+    /// The recording stopped, by its part.
+    RecordStop,
 }
 
 /// Where a bar is: on a screen, or in a window of its own, to try it.
@@ -230,6 +235,8 @@ pub struct Bar {
     /// The session menu, and the screen it shows on while it does.
     session: session::Session,
     session_on: Option<OutputId>,
+    /// Screenshots asked for, and the recording going on.
+    shot: shot::Shot,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -319,6 +326,7 @@ impl Bar {
             logind: None,
             session: session::Session::default(),
             session_on: None,
+            shot: shot::Shot::default(),
             folded: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
@@ -373,6 +381,7 @@ impl Bar {
         bar.wallpaper
             .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.idle_start(ui);
+        bar.shot_start(ui);
         bar.arm_clock(ui);
         bar.night_start(ui);
     }
@@ -1052,6 +1061,10 @@ impl Bar {
     /// with a token for the window it shows, the toast gone, and the
     /// notification with it unless it stays.
     fn toast_action(&mut self, ui: &mut Ui<Self>, place: Place, id: u32, key: &str) {
+        // One of the shell's own, of a file saved: done here.
+        if let Some(path) = self.shot.act(id, key) {
+            ui.copy(path);
+        }
         let resident = self.toast_notes.get(&id).is_some_and(|n| n.resident);
         self.leave_toast(ui, id);
         let closes = !resident && self.notes.remove(id).is_some();
@@ -1397,6 +1410,7 @@ impl Bar {
                 self.changed(ui);
             }
             Msg::HistoryOpen(id) => {
+                self.shot.act(*id, "default");
                 let resident = self.notes.list.iter().any(|n| n.id == *id && n.resident);
                 let closes = !resident && self.notes.remove(*id).is_some();
                 let (id, key) = (*id, "default".to_owned());
@@ -1502,6 +1516,7 @@ impl Bar {
         self.launcher.web = self.config.launcher.web.clone();
         self.launcher.files_root = self.config.launcher.files.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
+        self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
         self.launcher_threads(ui);
@@ -1549,6 +1564,10 @@ impl Bar {
                     dmenu_answer(&reply, answer.as_deref());
                 }
                 self.launcher_close(ui);
+            }
+            launcher::Done::Shot(words) => {
+                self.launcher_close(ui);
+                self.shot_from_launcher(ui, words);
             }
             launcher::Done::Copy(text) => {
                 ui.copy(text);
@@ -1742,6 +1761,9 @@ impl Bar {
                 pw::change_volume(steps * sound.step, sound.max);
             }
             Msg::Mute => pw::toggle_mute(),
+            Msg::RecordStop => {
+                self.shot.stop();
+            }
             Msg::MicVolume(steps) => pw::change_mic(steps * self.config.bar.sound.step),
             Msg::MicMute => pw::toggle_mic(),
             Msg::PlayPause | Msg::NextTrack => {
@@ -1844,6 +1866,7 @@ impl Bar {
                 .collect()
         };
         let mut end = vec![El::spacer().width(Size::Fill(1.0))];
+        end.extend(capture::part(self.shot.recording.is_some(), &self.theme).map(|part| part.glide().roams()));
         end.extend(parts(&bar.right));
         El::row(
             0.0,
@@ -1996,6 +2019,7 @@ impl Shell for Bar {
             Message::Logind(_) => "logind",
             Message::Listed(_) => "launcher",
             Message::SessionCan(_) => "session",
+            Message::Shot(_) => "capture",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2004,6 +2028,7 @@ impl Shell for Bar {
             Message::Polkit(said) => self.polkit_said(ui, said),
             Message::Logind(said) => self.logind_said(ui, said),
             Message::Notes(said) => self.notified(ui, said),
+            Message::Shot(said) => self.shot_said(ui, said),
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
                 if before.is_some_and(|before| (before - level).abs() > 0.001) {
@@ -2617,6 +2642,7 @@ impl crate::ipc::Answer for Bar {
             Some("lock") => crate::lock::spawn().map(|()| json!(null)),
             Some("idle") => self.idle_ask(ui, &words[1..]),
             Some("session") => self.session_answer(ui, &words[1..]),
+            Some("shot") => self.shot_ask(ui, &words[1..]),
             Some("reload") => {
                 self.apply(ui, crate::config::load(&crate::config::dir()));
                 match &self.config_error {
@@ -2767,6 +2793,7 @@ impl crate::ipc::Answer for Bar {
                 "control": control::dump(self),
                 "idle": self.idle.dump(&self.config.idle),
                 "session": self.session.dump(),
+                "shot": self.shot_dump(),
                 "notifications": {
                     "serving": self.serving,
                     "quiet": self.notes.quiet,

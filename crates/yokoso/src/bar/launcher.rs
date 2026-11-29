@@ -51,19 +51,21 @@ pub enum Mode {
     Emoji,
     Files,
     Settings,
+    Capture,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// The launcher's own.
-    pub const ALL: [Mode; 6] = [
+    pub const ALL: [Mode; 7] = [
         Mode::Apps,
         Mode::Windows,
         Mode::Calc,
         Mode::Emoji,
         Mode::Files,
         Mode::Settings,
+        Mode::Capture,
     ];
 
     /// Its own, then those made of scripts, `custom`.
@@ -84,6 +86,7 @@ impl Mode {
             Mode::Emoji => "Emoji".into(),
             Mode::Files => "Files".into(),
             Mode::Settings => "Settings".into(),
+            Mode::Capture => "Capture".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -104,6 +107,7 @@ impl Mode {
             Mode::Emoji => "/emoji".into(),
             Mode::Files => "/file".into(),
             Mode::Settings => "/set".into(),
+            Mode::Capture => "/shot".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -116,6 +120,7 @@ impl Mode {
             Mode::Emoji => "emoji",
             Mode::Files => "folder",
             Mode::Settings => "tune",
+            Mode::Capture => "area",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -169,6 +174,8 @@ enum Row {
     Setting(usize),
     /// A line given to choose from, by its place.
     Line(usize),
+    /// A screenshot or the recording, by its place among what is offered.
+    Capture(usize),
     /// A line the mode of scripts shown listed, by its place.
     Listed(usize),
 }
@@ -231,6 +238,9 @@ pub enum Done {
     Type(String),
     /// The answer to a script's lines, or none, then closed.
     Answer(Option<String>),
+    /// Closed, then a screenshot or the recording, as `yokoso msg shot`
+    /// takes it.
+    Shot(Vec<String>),
 }
 
 #[derive(Default)]
@@ -283,6 +293,9 @@ pub struct Launcher {
     /// `%s` for the words, as the config has them.
     pub terminal: String,
     pub web: String,
+    /// What may be captured now: the recording going on or not, a recorder
+    /// there or not.
+    pub capture: crate::shot::Offer,
 }
 
 /// Seconds since the epoch.
@@ -486,6 +499,16 @@ impl Launcher {
             Mode::Calc => self.sum(&query).into_iter().collect(),
             Mode::Emoji => self.emoji_found(&query).into_iter().map(Row::Emoji).collect(),
             Mode::Settings => self.settings_found(&query).into_iter().map(Row::Setting).collect(),
+            Mode::Capture => {
+                let lowered = query.to_lowercase();
+                self.capture
+                    .rows()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| lowered.is_empty() || fit(&entry.name.to_lowercase(), &lowered) > 0)
+                    .map(|(at, _)| Row::Capture(at))
+                    .collect()
+            }
             Mode::Files => {
                 if !self.files_fresh && !self.files_listing {
                     self.ask_files = true;
@@ -764,6 +787,10 @@ impl Launcher {
                 Done::Redraw
             }
             Row::Calc(_, result) => Done::Copy(result),
+            Row::Capture(at) => match self.capture.rows().into_iter().nth(at) {
+                Some(entry) => Done::Shot(entry.ask),
+                None => Done::Close,
+            },
             Row::Listed(at) => {
                 let (Mode::Custom(mode), Some(line)) = (self.tab(), self.line(at)) else {
                     return Done::Close;
@@ -916,6 +943,10 @@ impl Launcher {
                 let sub = app.map_or_else(|| window.app_id.clone(), |app| app.name.clone());
                 (icon, "screen", window.title.clone(), Some(format!("{sub} · window")))
             }
+            Row::Capture(at) => match self.capture.rows().into_iter().nth(at) {
+                Some(entry) => (None, entry.icon, entry.name, Some(entry.about)),
+                None => (None, "area", String::new(), None),
+            },
             Row::Command(command) => (None, "tune", format!("Run {command}"), Some("A command".into())),
             Row::Web(words) => (None, "search", format!("Search the web for {words}"), None),
             Row::Calc(sum, result) => (
@@ -1160,6 +1191,13 @@ impl Launcher {
                 Row::Web(words) => format!("web:{words}"),
                 Row::Mode(mode) => format!("mode:{}", mode.name(&self.custom)),
                 Row::Calc(_, result) => format!("calc:{result}"),
+                Row::Capture(at) => format!(
+                    "shot:{}",
+                    self.capture
+                        .rows()
+                        .get(*at)
+                        .map_or_else(String::new, |entry| entry.ask.join(" "))
+                ),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
                 Row::File(at) => format!("file:{}", self.files[*at].display()),
                 Row::Line(at) => format!(

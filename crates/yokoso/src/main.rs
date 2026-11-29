@@ -38,6 +38,7 @@ mod pw;
 mod rfkill;
 mod search;
 mod settings;
+mod shot;
 mod sni;
 mod upower;
 mod wallpaper;
@@ -54,6 +55,8 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
        yokoso control [toggle|open|close] [page]   (the control center: shown, at wifi, bluetooth, sound, power or night, or put away)
+       yokoso shot area|screen|window [seconds]   (a screenshot by niri, saved in the folder set; after seconds)
+       yokoso shot record|stop|folder   (the screen recorded till stopped; the folder opened)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
        yokoso lock                     (locks the session until the password is given; one already locking is left to it)
@@ -100,7 +103,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
-        Some("launcher" | "control" | "session") => ipc::send("yokoso", &args),
+        Some("launcher" | "control" | "session" | "shot") => ipc::send("yokoso", &args),
         Some("dmenu") => match dmenu(&args[1..]) {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::from(1),
