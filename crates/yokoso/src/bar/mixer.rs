@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use yokoso_ui::{
-    el::{Align, El, Ink, Size, Type},
+    el::{Align, Edges, El, Ink, Size, Type},
     picture::Picture,
 };
 
@@ -26,6 +26,8 @@ const ICON: u32 = 24;
 const TITLE: f32 = 24.0;
 const ROW: f32 = 36.0;
 const GAP: f32 = 6.0;
+/// How far a row's icons and words are in from its edges.
+const PAD: f32 = 8.0;
 /// The tallest the page gets: past it, it scrolls.
 const TALLEST: f32 = 560.0;
 
@@ -171,7 +173,7 @@ fn title<M>(text: &str) -> El<M> {
 
 /// What a part says with nothing in it.
 fn none<M>(text: &str) -> El<M> {
-    row(0.0, ROW, vec![El::text(text, Type::Body).ink(Ink::OnSurfaceVariant)])
+    row(0.0, ROW, vec![El::text(text, Type::Body).ink(Ink::OnSurfaceVariant)]).padding(Edges::xy(PAD, 0.0))
 }
 
 /// A mute button and a slider for `id`, up to `limit` percent.
@@ -245,6 +247,7 @@ fn devices<M: 'static>(
             )
             .selected(device.default)
             .key(("sound:device", device.id))
+            .padding(Edges::xy(PAD, 0.0))
             .width(Size::Fill(1.0))
             .height(Size::Fixed(ROW)),
         );
@@ -280,11 +283,7 @@ fn stream<M: 'static>(
                 .ellipsis(),
         );
     }
-    rows.push(row(
-        10.0,
-        ROW,
-        vec![face, El::column(0.0, words).width(Size::Fill(1.0))],
-    ));
+    rows.push(row(10.0, ROW, vec![face, El::column(0.0, words).width(Size::Fill(1.0))]).padding(Edges::xy(PAD, 0.0)));
     rows.push(level(stream.id, stream.volume, stream.muted, glyphs, limit, to));
 }
 
