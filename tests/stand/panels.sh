@@ -89,6 +89,8 @@ move "$ox" "$oy"
 click
 sleep 0.8
 grep -qx 'event 1 clicked' "$out/tray.log" || fail "the item heard: $(cat "$out/tray.log")"
+# And an activation token just before it, for the window the row may show.
+grep -B1 -x 'event 1 clicked' "$out/tray.log" | grep -q '^token .' || fail "no token before the row: $(cat "$out/tray.log")"
 [ "$(popup)" = null ] || fail "the menu stayed after a choice"
 # Open again, and a click elsewhere closes it.
 move "$x" "$y"

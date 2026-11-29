@@ -1272,9 +1272,18 @@ impl Bar {
                 }) = &self.popup
                 {
                     let ask = sni::Ask::Pick(address.clone(), *id);
-                    self.ask_tray(ask);
+                    self.with_token(ui, place, activation::Waits::Tray(ask));
                 }
                 self.close(ui);
+            }
+            // A click on a tray item: it may show a window.
+            Msg::TrayActivate(address) => {
+                let ask = sni::Ask::Activate(address.clone());
+                self.with_token(ui, place, activation::Waits::Tray(ask));
+            }
+            Msg::TraySecondary(address) => {
+                let ask = sni::Ask::Secondary(address.clone());
+                self.with_token(ui, place, activation::Waits::Tray(ask));
             }
             Msg::History => {
                 if let Some(output) = output {
@@ -1664,8 +1673,6 @@ impl Bar {
                     let _ = asks.try_send(ask);
                 }
             }
-            Msg::TrayActivate(address) => self.ask_tray(sni::Ask::Activate(address.clone())),
-            Msg::TraySecondary(address) => self.ask_tray(sni::Ask::Secondary(address.clone())),
             Msg::TrayScroll(address, steps) => self.ask_tray(sni::Ask::Scroll(address.clone(), steps.round() as i32)),
             // Opening things of the bar its own goes through `act`.
             _ => {}

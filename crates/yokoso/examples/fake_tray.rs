@@ -45,6 +45,10 @@ impl Item {
         note(&self.log, &format!("scroll {delta} {orientation}"));
     }
 
+    fn provide_xdg_activation_token(&self, token: &str) {
+        note(&self.log, &format!("token {token}"));
+    }
+
     #[zbus(property)]
     fn id(&self) -> &str {
         "fake"

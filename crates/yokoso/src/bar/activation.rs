@@ -1,18 +1,22 @@
-//! What waits for an activation token: something the launcher starts. A
-//! token is asked for on the surface the input came to, and what waited
-//! goes on as it comes, or without one where the compositor gives none:
-//! the window that shows for it takes the focus, an application already
-//! running brought to the front as well as one just started.
+//! What waits for an activation token: something the launcher starts, a
+//! tray item's answer to a click. A token is asked for on the surface the
+//! input came to, and what waited goes on as it comes, or without one
+//! where the compositor gives none: the window that shows for it takes the
+//! focus, an application already running brought to the front as well as
+//! one just started.
 
 use yokoso_ui::app::Ui;
 
 use super::{Bar, Message, Place, launcher};
+use crate::sni;
 
 /// What goes on once the token is there.
 #[derive(Debug, PartialEq)]
 pub enum Waits {
     /// What the launcher starts: the token goes into its environment.
     Start(Box<launcher::Start>),
+    /// Something asked of a tray item: the token is given to it first.
+    Tray(sni::Ask),
 }
 
 impl Bar {
@@ -25,6 +29,12 @@ impl Bar {
     pub(super) fn go_on(&mut self, waits: Waits, token: Option<String>) {
         match waits {
             Waits::Start(start) => self.launcher.start(&start, token.as_deref()),
+            Waits::Tray(ask) => {
+                if let Some(token) = token {
+                    self.ask_tray(sni::Ask::Token(ask.address().to_owned(), token));
+                }
+                self.ask_tray(ask);
+            }
         }
     }
 }

@@ -80,6 +80,23 @@ pub enum Ask {
     Menu(String, i32),
     /// A row of its menu chosen.
     Pick(String, i32),
+    /// An activation token, for the window its next answer opens or
+    /// brings to the front: given just before what is asked of it.
+    Token(String, String),
+}
+
+impl Ask {
+    /// The item it is asked of.
+    pub fn address(&self) -> &str {
+        match self {
+            Ask::Activate(address)
+            | Ask::Secondary(address)
+            | Ask::Scroll(address, _)
+            | Ask::Menu(address, _)
+            | Ask::Pick(address, _)
+            | Ask::Token(address, _) => address,
+        }
+    }
 }
 
 /// "bus/path" into its two halves.
@@ -312,9 +329,7 @@ async fn layout(bus: &Connection, item: &Item, parent: i32) -> Vec<Entry> {
 }
 
 async fn ask(bus: &Connection, items: &HashMap<String, Item>, ask: Ask, send: &impl Fn(Said) -> bool) {
-    let address = match &ask {
-        Ask::Activate(a) | Ask::Secondary(a) | Ask::Scroll(a, _) | Ask::Menu(a, _) | Ask::Pick(a, _) => a.clone(),
-    };
+    let address = ask.address().to_owned();
     let Some(item) = items.get(&address) else { return };
     let (name, path) = split(&address);
     let done = match ask {
@@ -340,11 +355,18 @@ async fn ask(bus: &Connection, items: &HashMap<String, Item>, ask: Ask, send: &i
                 Err(error) => Err(error),
             }
         }
-        Ask::Activate(_) | Ask::Secondary(_) | Ask::Scroll(..) => {
+        Ask::Activate(_) | Ask::Secondary(_) | Ask::Scroll(..) | Ask::Token(..) => {
             match Proxy::new(bus, name.to_owned(), path.to_owned(), ITEM).await {
                 Ok(proxy) => match ask {
                     Ask::Scroll(_, delta) => proxy.call_method("Scroll", &(delta, "vertical")).await.map(|_| ()),
                     Ask::Secondary(_) => proxy.call_method("SecondaryActivate", &(0i32, 0i32)).await.map(|_| ()),
+                    // No answer waited for: an item that knows no tokens
+                    // says so to no one, and holds nothing back.
+                    Ask::Token(_, token) => {
+                        proxy
+                            .call_noreply("ProvideXdgActivationToken", &(token.as_str(),))
+                            .await
+                    }
                     _ => proxy.call_method("Activate", &(0i32, 0i32)).await.map(|_| ()),
                 },
                 Err(error) => Err(error),

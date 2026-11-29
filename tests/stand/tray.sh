@@ -1,6 +1,6 @@
 # The tray, on the stand's own bus: yokoso watches for items, a fake one
 # registers, and shows; a click activates it, the middle button its second
-# action, the wheel scrolls it.
+# action, each given an activation token first; the wheel scrolls it.
 dump() { "$binary" msg dump; }
 log=$out/tray.log
 "$fake_tray" "$log" >"$out/fake_tray.log" 2>&1 &
@@ -22,7 +22,9 @@ click
 click middle
 wlrctl pointer scroll -40 0
 sleep 0.5
-[ "$(grep -v registered "$log" | tr '\n' ' ')" = "activate secondary scroll 1 vertical " ] || fail "the item heard: $(cat "$log")"
+# Before each click, a token for the window it may show; none for the wheel.
+[ "$(grep -v registered "$log" | sed 's/^token ..*/token/' | tr '\n' ' ')" = "token activate token secondary scroll 1 vertical " ] ||
+	fail "the item heard: $(cat "$log")"
 # An item saying something new in its tooltip five times a second, as one
 # showing a sensor does: the bar draws nothing for it.
 FAKE_TRAY_TIPS=1 "$fake_tray" "$out/tips.log" >"$out/fake_tray_tips.log" 2>&1 &
