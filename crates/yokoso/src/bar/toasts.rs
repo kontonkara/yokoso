@@ -249,6 +249,16 @@ impl Toasts {
             .collect()
     }
 
+    /// Where the action `key` of the toast `id` is in the column: in its
+    /// place, for a test to press it. None where that toast or action is not
+    /// there now.
+    pub fn action_rect(&self, id: u32, key: &str) -> Option<Rect> {
+        let toast = self.list.iter().find(|toast| toast.id == id && !toast.leaving)?;
+        let at = toast.tree.rect_of(("action", id, key))?;
+        let rect = toast.rect();
+        Some(Rect::new(rect.x + at.x, rect.y + at.y, at.w, at.h))
+    }
+
     /// The toast at `x`, `y`, and where in it that is.
     pub fn at(&self, x: f32, y: f32) -> Option<(u32, f32, f32)> {
         self.list

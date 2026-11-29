@@ -57,8 +57,14 @@ impl Clipboard {
 }
 
 impl<S: Shell> Ui<S> {
-    /// Puts `text` on the clipboard, as a press or a key just now allows.
+    /// Puts `text` on the clipboard: as a key or a press just now allows
+    /// where it takes one, and through the compositor's data control where
+    /// it has one—a surface that takes no keyboard, a toast, can set the
+    /// clipboard no other way.
     pub fn copy(&mut self, text: String) {
+        if self.set_clipboard(crate::data_control::Clip::text(&text)) {
+            return;
+        }
         let serial = self.serial;
         let clipboard = &mut self.clipboard;
         let (Some(manager), Some(device)) = (&clipboard.manager, &clipboard.device) else {

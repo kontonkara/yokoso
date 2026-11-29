@@ -42,6 +42,27 @@ until_told '["Screenshot saved"]'
 [ "$(dump | jq -r '[.notifications.list[] | select(.app == "Capture")][0].body')" = "${asked##*/}" ] || fail "the notification does not name the file"
 sleep 0.5
 shot saved
+# Its button Copy path puts the file's path on the clipboard.
+left=$((1400 - 380))
+top=$((8 + 40))
+for _ in $(seq 30); do
+	rect=$(dump | jq -r '[.notifications.toast_actions[] | select(.key == "copy")][0].rect')
+	[ "${rect:-null}" != null ] && break
+	sleep 0.1
+done
+[ "${rect:-null}" != null ] ||
+	fail "the toast has no Copy path button: $(dump | jq -c '{toasts: .notifications.toasts, actions: .notifications.toast_actions, notes: [.notifications.list[] | {id, actions}]}')"
+read -r x y <<EOT
+$(printf '%s' "$rect" | jq -r "\"\(.[0] + $left + .[2] / 2 | floor) \(.[1] + $top + .[3] / 2 | floor)\"")
+EOT
+move "$x" "$y"
+click
+for _ in $(seq 30); do
+	[ "$(wl-paste --no-newline 2>/dev/null)" = "$asked" ] && break
+	sleep 0.1
+done
+[ "$(wl-paste --no-newline 2>/dev/null)" = "$asked" ] ||
+	fail "Copy path put $(wl-paste --no-newline 2>/dev/null | head -c 40) on the clipboard, not the path"
 "$binary" msg shot all >/dev/null 2>&1 && fail "a kind unknown was taken"
 
 # The launcher's capture mode: what may be taken, and after the delay set.

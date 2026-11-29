@@ -2853,6 +2853,21 @@ impl crate::ipc::Answer for Bar {
                     "toasts": self.toasts.list.iter().filter(|t| !t.leaving).map(|t| t.id).collect::<Vec<_>>(),
                     "waiting": self.toasts.waiting,
                     "toast_rects": self.toasts.rects().iter().map(|r| [r.x, r.y, r.w, r.h]).collect::<Vec<_>>(),
+                    // The toasts' buttons, where they are in their column,
+                    // for a test to press: one of the shell's own has them.
+                    "toast_actions": self.toasts.list.iter()
+                        .filter(|toast| !toast.leaving)
+                        .flat_map(|toast| {
+                            self.notes.list.iter()
+                                .filter(|note| note.id == toast.id)
+                                .flat_map(|note| note.actions.iter().map(|(key, _)| json!({
+                                    "id": note.id,
+                                    "key": key,
+                                    "rect": self.toasts.action_rect(note.id, key)
+                                        .map(|r| [r.x, r.y, r.w, r.h]),
+                                })))
+                        })
+                        .collect::<Vec<_>>(),
                     "list": self.notes.list.iter().map(|n| json!({
                         "id": n.id, "app": n.app, "summary": n.summary, "body": n.body,
                         "urgency": n.urgency, "actions": n.actions, "reply": n.reply,
