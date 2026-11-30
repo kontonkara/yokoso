@@ -20,13 +20,14 @@ use yokoso_ui::{
     input::Input,
     motion::Mode,
     picture::Picture,
-    text::Text,
+    text::{Paragraph, Style, Text},
     theme::Theme,
 };
 
 use crate::{
     face, files,
     greetd::{Ask, Failure, Request, Response},
+    upower::{Charge, Power},
 };
 
 /// Its socket for `yokoso msg --greeter`, and its window's app id.
@@ -45,6 +46,8 @@ pub enum Message {
     Greetd(Result<Response, String>),
     /// What logind lets be done: suspend, restart, power off.
     Power([bool; 3]),
+    /// Battery state from UPower for the top-right status strip.
+    Battery(Power),
     /// Blurred wallpaper backdrop, when configured and readable.
     Backdrop(Option<Picture>),
     /// Circular avatar for the currently selected user.
@@ -316,8 +319,14 @@ pub struct Greeter {
     curtain: f32,
     outro_from: Option<f64>,
     outro: f32,
-    /// Avatar of the active user, if readable from AccountsService.
+    /// Avatar of the active user, if readable from AccountsService or /etc/yokoso.
     avatar: Option<Picture>,
+    /// Top-right status strip: hostname and battery, matching the lock screen.
+    host: Option<String>,
+    battery: Power,
+    status_scale: f32,
+    host_line: Option<Paragraph>,
+    bat_line: Option<(String, Paragraph)>,
 }
 
 impl Greeter {
@@ -386,6 +395,11 @@ impl Greeter {
             outro_from: None,
             outro: 0.0,
             avatar: None,
+            host: face::hostname(),
+            battery: Power::Unknown,
+            status_scale: 0.0,
+            host_line: None,
+            bat_line: None,
         }
     }
 
@@ -405,8 +419,13 @@ impl Greeter {
         if let Err(error) = asked {
             tracing::warn!(%error, "no thread for logind");
         }
-        let wall = (!shell.wallpaper_path.is_empty()).then(|| files::root(&shell.wallpaper_path));
+        let sender = ui.sender();
+        crate::upower::listen(move |power| sender.send(Message::Battery(power)).is_ok());
         let user = shell.user.trim().to_owned();
+        let wall = (!shell.wallpaper_path.is_empty())
+            .then(|| files::root(&shell.wallpaper_path))
+            .or_else(|| face::user_backdrop(&user));
+        shell.backdrop_ready = wall.is_none();
         let bg = shell.theme.colors.surface;
         let sender = ui.sender();
         let _ = std::thread::Builder::new().name("greeter-art".into()).spawn(move || {
@@ -798,6 +817,14 @@ impl Shell for Greeter {
         match message {
             Message::Greetd(response) => self.answered(ui, response),
             Message::Power(power) => self.power = power,
+            Message::Battery(battery) => {
+                if self.battery == battery {
+                    return;
+                }
+                self.battery = battery;
+                ui.dirty_all();
+                return;
+            }
             Message::Backdrop(Some(pic)) => {
                 self.backdrop_ready = true;
                 match ui.image(&pic) {
@@ -900,6 +927,37 @@ impl Shell for Greeter {
         if let Some(key) = self.focus.take() {
             self.tree.focus_key(key);
         }
+        if self.status_scale != view.scale {
+            self.status_scale = view.scale;
+            self.host_line = None;
+            self.bat_line = None;
+        }
+        if self.host_line.is_none()
+            && let Some(host) = &self.host
+        {
+            let style = Style {
+                size: 13.0,
+                weight: 500.0,
+                ..Style::default()
+            };
+            self.host_line = Some(text.layout(host, &style, view.scale, None, true));
+        }
+        match self.battery {
+            Power::Battery(bat) => {
+                let pct = format!("{:.0}%", bat.percentage);
+                if self.bat_line.as_ref().is_none_or(|(old, _)| *old != pct) {
+                    let style = Style {
+                        size: 13.0,
+                        weight: 500.0,
+                        tabular: true,
+                        ..Style::default()
+                    };
+                    let paragraph = text.layout(&pct, &style, view.scale, None, true);
+                    self.bat_line = Some((pct, paragraph));
+                }
+            }
+            _ => self.bat_line = None,
+        }
     }
 
     fn render(&self, _: Place, frame: &mut Frame) {
@@ -918,6 +976,44 @@ impl Shell for Greeter {
         frame.alpha(1.0 - out_e);
         frame.set_offset(self.aside, -24.0 * out_e);
         self.tree.paint(frame, &self.theme);
+        // Top-right status: hostname, charging bolt, battery gauge, and percentage.
+        let top = 24.0;
+        let mut rx = view.width - 28.0;
+        let mut row_h = self.host_line.as_ref().map_or(16.0, Paragraph::height);
+        if let (Some((_, bat_line)), Power::Battery(bat)) = (&self.bat_line, self.battery) {
+            row_h = row_h.max(bat_line.height());
+            let plugged = matches!(bat.charge, Charge::Charging | Charge::Full | Charge::Holding);
+            let tint = if bat.percentage <= 15.0 && !plugged {
+                self.theme.colors.error
+            } else {
+                self.theme.colors.on_surface_variant
+            };
+            rx -= bat_line.width();
+            frame.text(bat_line, rx, top + (row_h - bat_line.height()) / 2.0, tint);
+            let gauge_w = 26.0;
+            let gauge_h = 13.0;
+            rx -= gauge_w + 6.0;
+            face::paint_battery(
+                frame,
+                Rect::new(rx, top + (row_h - gauge_h) / 2.0, gauge_w, gauge_h),
+                (bat.percentage / 100.0) as f32,
+                tint,
+            );
+            if plugged {
+                rx -= 14.0 + 4.0;
+                frame.icon("bolt", Rect::new(rx, top + (row_h - 14.0) / 2.0, 14.0, 14.0), tint);
+            }
+            rx -= 18.0;
+        }
+        if let Some(host) = &self.host_line {
+            rx -= host.width();
+            frame.text(
+                host,
+                rx,
+                top + (row_h - host.height()) / 2.0,
+                self.theme.colors.on_surface_variant,
+            );
+        }
         // Circular submit arrow inside the right end of the password pill,
         // matching the lock screen (hidden while the session popup covers it).
         let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use yokoso_ui::{Color, picture::Picture};
+use yokoso_ui::{Color, Rect, app::Frame, picture::Picture};
 
 use crate::wallpaper::{self, fit};
 
@@ -65,6 +65,7 @@ fn avatar_paths(user: &str, home: Option<&Path>) -> Vec<PathBuf> {
         }
     }
     if !user.is_empty() && !user.contains('/') {
+        paths.push(PathBuf::from(format!("/etc/yokoso/avatars/{user}")));
         paths.push(PathBuf::from(format!("/var/lib/AccountsService/icons/{user}")));
     }
     paths
@@ -101,6 +102,44 @@ pub fn avatar(user: &str, home: Option<&Path>) -> Option<Picture> {
         }
     }
     Picture::from_rgba(AVATAR_PX, AVATAR_PX, pixels)
+}
+
+/// Per-user background installed at `/etc/yokoso/backgrounds/<user>`, if present.
+pub fn user_backdrop(user: &str) -> Option<PathBuf> {
+    if user.is_empty() || user.contains('/') {
+        return None;
+    }
+    let path = PathBuf::from(format!("/etc/yokoso/backgrounds/{user}"));
+    path.is_file().then_some(path)
+}
+
+/// The machine's hostname from `/etc/hostname` or `/proc/sys/kernel/hostname`.
+pub fn hostname() -> Option<String> {
+    ["/proc/sys/kernel/hostname", "/etc/hostname"]
+        .into_iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// Draws a 26x13 battery gauge (outline, terminal nub, proportional fill).
+pub fn paint_battery(frame: &mut Frame, rect: Rect, level: f32, color: Color) {
+    let level = level.clamp(0.0, 1.0);
+    let nub_w = 2.0;
+    let body_w = (rect.w - nub_w - 1.0).max(4.0);
+    let body = Rect::new(rect.x, rect.y, body_w, rect.h);
+    let radius = 3.0;
+    let stroke = 1.5;
+    frame.ring(body, radius, stroke, color);
+    let nub_h = (rect.h * 0.42).round().max(4.0);
+    let nub = Rect::new(body.right() + 1.0, rect.y + (rect.h - nub_h) / 2.0, nub_w, nub_h);
+    frame.fill(nub, 1.0, color);
+    let inset = stroke + 1.5;
+    let max_w = (body_w - 2.0 * inset).max(0.0);
+    let fill_w = (max_w * level).max(2.0_f32.min(max_w));
+    let fill_h = (rect.h - 2.0 * inset).max(1.0);
+    let fill = Rect::new(body.x + inset, body.y + inset, fill_w, fill_h);
+    frame.fill(fill, 1.0, color);
 }
 
 /// Loads and blurs a wallpaper at `path` for a background of `size` pixels.

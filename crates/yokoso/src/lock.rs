@@ -261,8 +261,9 @@ pub struct Lock {
     laid: HashMap<Place, Laid>,
     /// The time and the date it says now.
     says: (String, String),
-    /// Who is locked out, and their avatar/initials.
+    /// Who is locked out, their host, and their avatar/initials.
     user: String,
+    host: Option<String>,
     initials: String,
     avatar: Option<Picture>,
     /// Blurred wallpaper behind the lock screen, when configured, and its fade-in.
@@ -315,6 +316,7 @@ impl Lock {
             views: HashMap::new(),
             laid: HashMap::new(),
             says: Default::default(),
+            host: face::hostname(),
             user,
             initials,
             avatar: None,
@@ -362,7 +364,10 @@ impl Lock {
         // Load avatar and blurred wallpaper off the main thread so locking is instant.
         let user = lock.user.clone();
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let wall = (!lock.config.wallpaper.path.is_empty()).then(|| files::root(&lock.config.wallpaper.path));
+        let wall = (!lock.config.wallpaper.path.is_empty())
+            .then(|| files::root(&lock.config.wallpaper.path))
+            .or_else(|| face::user_backdrop(&user));
+        lock.backdrop_ready = wall.is_none();
         let ground = lock.theme.colors.surface_container_lowest;
         let sender = ui.sender();
         let _ = std::thread::Builder::new().name("lock-art".into()).spawn(move || {
@@ -684,7 +689,7 @@ impl Shell for Lock {
             Power::Battery(battery) if self.config.lock.show_battery => Some(format!("{:.0}%", battery.percentage)),
             _ => None,
         };
-        let wanted: [(&'static str, Option<String>, f32, f32); 8] = [
+        let wanted: [(&'static str, Option<String>, f32, f32); 9] = [
             ("time", Some(self.says.0.clone()), 120.0, 300.0),
             ("date", Some(self.says.1.to_uppercase()), 15.0, 500.0),
             ("user", field.then(|| self.user.clone()), 20.0, 600.0),
@@ -692,7 +697,8 @@ impl Shell for Lock {
             ("empty", field.then(|| empty.to_owned()), 16.0, 400.0),
             ("status", self.status().filter(|_| field), 14.0, 400.0),
             ("layout", self.layout_name().filter(|_| field), 13.0, 600.0),
-            ("battery", pct, 14.0, 500.0),
+            ("battery", pct, 13.0, 500.0),
+            ("host", self.host.clone(), 13.0, 500.0),
         ];
         let laid = self.laid.entry(key).or_default();
         if laid.scale != view.scale {
@@ -710,7 +716,7 @@ impl Shell for Lock {
             let style = Style {
                 size,
                 weight,
-                tabular: name == "time",
+                tabular: matches!(name, "time" | "battery"),
                 ..Style::default()
             };
             let width = Some((view.width - 48.0).max(0.0));
@@ -784,27 +790,44 @@ impl Shell for Lock {
             frame.text(date, centered(date), cy_clock, colors.on_surface_variant.alpha(clock_a));
         }
 
-        // Top-right status: charging bolt (when charging), battery icon, and percentage.
-        if let Some(battery) = line("battery") {
-            let mut rx = view.width - 28.0 - battery.width();
-            let top = 24.0 + clock_lift;
-            let ink = colors.on_surface_variant.alpha(clock_a);
-            frame.text(battery, rx, top, ink);
-            let icon_s = 18.0;
-            let icon_y = top + (battery.height() - icon_s) / 2.0;
-            rx -= icon_s + 6.0;
-            frame.icon("battery", Rect::new(rx, icon_y, icon_s, icon_s), ink);
-            if matches!(
-                self.power,
-                Power::Battery(b) if matches!(b.charge, Charge::Charging)
-            ) {
-                rx -= 14.0 + 4.0;
-                frame.icon(
-                    "bolt",
-                    Rect::new(rx, top + (battery.height() - 14.0) / 2.0, 14.0, 14.0),
-                    ink,
-                );
+        // Top-right status: hostname, charging bolt, battery gauge, and percentage.
+        let top = 24.0 + clock_lift;
+        let mut rx = view.width - 28.0;
+        let mut row_h = line("host").map_or(16.0, Paragraph::height);
+        if let (Some(battery_line), Power::Battery(bat)) = (line("battery"), self.power) {
+            row_h = row_h.max(battery_line.height());
+            let plugged = matches!(bat.charge, Charge::Charging | Charge::Full | Charge::Holding);
+            let tint = if bat.percentage <= 15.0 && !plugged {
+                colors.error
+            } else {
+                colors.on_surface_variant
             }
+            .alpha(clock_a);
+            rx -= battery_line.width();
+            frame.text(battery_line, rx, top + (row_h - battery_line.height()) / 2.0, tint);
+            let gauge_w = 26.0;
+            let gauge_h = 13.0;
+            rx -= gauge_w + 6.0;
+            face::paint_battery(
+                frame,
+                Rect::new(rx, top + (row_h - gauge_h) / 2.0, gauge_w, gauge_h),
+                (bat.percentage / 100.0) as f32,
+                tint,
+            );
+            if plugged {
+                rx -= 14.0 + 4.0;
+                frame.icon("bolt", Rect::new(rx, top + (row_h - 14.0) / 2.0, 14.0, 14.0), tint);
+            }
+            rx -= 18.0;
+        }
+        if let Some(host) = line("host") {
+            rx -= host.width();
+            frame.text(
+                host,
+                rx,
+                top + (row_h - host.height()) / 2.0,
+                colors.on_surface_variant.alpha(clock_a),
+            );
         }
 
         if Some(key) == self.field_on() {
