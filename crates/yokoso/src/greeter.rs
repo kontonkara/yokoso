@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
-    calloop::timer::{TimeoutAction, Timer},
+    calloop::{
+        channel,
+        timer::{TimeoutAction, Timer},
+    },
     el::{Align, Edges, El, Ink, Size, Type, tree::Tree},
     image::Image,
     input::Input,
@@ -335,6 +338,15 @@ pub struct Greeter {
     /// Armed power button (index, monotonic timestamp) waiting for second click.
     armed: Option<(usize, f64)>,
     now: f64,
+    /// Idle screen cover: fades to black after inactivity, wakes on input.
+    last_activity: Option<f64>,
+    idle: bool,
+    idle_alpha: f32,
+    /// User-switch horizontal slide/fade and sender for reloading per-user art.
+    user_anim: Option<f64>,
+    user_shift: f32,
+    user_fade: f32,
+    sender: Option<channel::Sender<Message>>,
 }
 
 impl Greeter {
@@ -413,7 +425,35 @@ impl Greeter {
             submit_rect: Cell::new(None),
             armed: None,
             now: 0.0,
+            last_activity: None,
+            idle: false,
+            idle_alpha: 0.0,
+            user_anim: None,
+            user_shift: 0.0,
+            user_fade: 1.0,
+            sender: None,
         }
+    }
+
+    /// Loads the active user's avatar and per-user (or configured) blurred
+    /// backdrop off the main thread.
+    fn load_user_art(&self) {
+        let Some(sender) = self.sender.clone() else { return };
+        let user = self.user.trim().to_owned();
+        let wall = (!self.wallpaper_path.is_empty())
+            .then(|| files::root(&self.wallpaper_path))
+            .or_else(|| face::user_backdrop(&user));
+        let bg = self.theme.colors.surface;
+        let _ = std::thread::Builder::new().name("greeter-art".into()).spawn(move || {
+            if let Some(path) = wall {
+                let pic = face::backdrop(&path, (640, 360), bg);
+                let _ = sender.send(Message::Backdrop(pic));
+            }
+            if !user.is_empty() {
+                let av = face::avatar(&user, None);
+                let _ = sender.send(Message::Avatar(user, av));
+            }
+        });
     }
 
     /// Its threads started: greetd's, logind asked once, and the clock's
@@ -435,22 +475,10 @@ impl Greeter {
         let sender = ui.sender();
         crate::upower::listen(move |power| sender.send(Message::Battery(power)).is_ok());
         let user = shell.user.trim().to_owned();
-        let wall = (!shell.wallpaper_path.is_empty())
-            .then(|| files::root(&shell.wallpaper_path))
-            .or_else(|| face::user_backdrop(&user));
-        shell.backdrop_ready = wall.is_none();
-        let bg = shell.theme.colors.surface;
-        let sender = ui.sender();
-        let _ = std::thread::Builder::new().name("greeter-art".into()).spawn(move || {
-            if let Some(path) = wall {
-                let pic = face::backdrop(&path, (640, 360), bg);
-                let _ = sender.send(Message::Backdrop(pic));
-            }
-            if !user.is_empty() {
-                let av = face::avatar(&user, None);
-                let _ = sender.send(Message::Avatar(user, av));
-            }
-        });
+        let has_wall = !shell.wallpaper_path.is_empty() || face::user_backdrop(&user).is_some();
+        shell.backdrop_ready = !has_wall;
+        shell.sender = Some(ui.sender());
+        shell.load_user_art();
         let minute = || Duration::from_millis(60_000 - (now_ms() % 60_000) + 20);
         let _ = ui
             .handle()
@@ -630,6 +658,11 @@ impl Greeter {
                 self.editing_user = self.user.trim().is_empty();
                 self.reveal = false;
                 self.told.clear();
+                self.avatar = None;
+                if self.theme.motion.mode != Mode::Off {
+                    self.user_anim = Some(self.now);
+                }
+                self.load_user_art();
                 self.restart();
             }
             Msg::Pick(at) => {
@@ -638,6 +671,11 @@ impl Greeter {
                     self.editing_user = false;
                     self.reveal = false;
                     self.told.clear();
+                    self.avatar = None;
+                    if self.theme.motion.mode != Mode::Off {
+                        self.user_anim = Some(self.now);
+                    }
+                    self.load_user_art();
                     self.restart();
                 }
             }
@@ -840,6 +878,12 @@ const OUTRO_FOR: f64 = 0.28;
 const ART_WAIT: f64 = 0.25;
 /// Seconds a power button stays armed waiting for a confirming second click.
 const ARM_FOR: f64 = 4.0;
+/// Idle cover: seconds until fade to black, fade-in (asleep) and fade-out (wake).
+const IDLE_AFTER: f64 = 120.0;
+const IDLE_IN: f64 = 1.0;
+const IDLE_OUT: f64 = 0.15;
+/// User-switch horizontal slide/fade duration.
+const USER_SWITCH_FOR: f64 = 0.22;
 
 impl Shell for Greeter {
     type Key = Place;
@@ -873,6 +917,9 @@ impl Shell for Greeter {
                         self.backdrop = Some(image);
                         if self.curtain_from.is_none() {
                             self.backdrop_alpha = 1.0;
+                        } else if self.theme.motion.mode != Mode::Off {
+                            self.backdrop_from = None;
+                            self.backdrop_alpha = 0.0;
                         }
                     }
                     Err(error) => tracing::warn!(%error, "greeter backdrop not uploaded"),
@@ -892,6 +939,14 @@ impl Shell for Greeter {
     fn input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
         if self.started {
             return;
+        }
+        self.last_activity = Some(self.now);
+        if self.idle {
+            self.idle = false;
+            ui.dirty_all();
+            if matches!(input, Input::Press { .. } | Input::Key(_)) {
+                return;
+            }
         }
         let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);
         if !menu_open && let Input::Press { button: 0x110, x, y } = input {
@@ -924,13 +979,57 @@ impl Shell for Greeter {
     }
 
     fn wake(&self, _: Place) -> Option<Duration> {
-        self.tree.wake()
+        let tree_wake = self.tree.wake();
+        let idle_wake = if !self.started && !self.idle {
+            self.last_activity.map(|last| {
+                let left = (IDLE_AFTER - (self.now - last)).max(0.05);
+                Duration::from_secs_f64(left)
+            })
+        } else {
+            None
+        };
+        match (tree_wake, idle_wake) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     fn update(&mut self, _: Place, time: &FrameTime) -> bool {
         self.now = time.now;
+        let last = *self.last_activity.get_or_insert(time.now);
         let speed = f64::from(self.theme.motion.speed.max(0.1));
         let mut moving = false;
+        if !self.started && !self.idle && (time.now - last) >= IDLE_AFTER {
+            self.idle = true;
+        }
+        let target_idle = if self.idle { 1.0 } else { 0.0 };
+        if (self.idle_alpha - target_idle).abs() > 1e-4 {
+            if self.theme.motion.mode == Mode::Off {
+                self.idle_alpha = target_idle;
+            } else {
+                let dur = if self.idle { IDLE_IN } else { IDLE_OUT };
+                let step = (time.dt * speed / dur) as f32;
+                self.idle_alpha = if self.idle {
+                    (self.idle_alpha + step).min(1.0)
+                } else {
+                    (self.idle_alpha - step).max(0.0)
+                };
+                moving = true;
+            }
+        }
+        if let Some(from) = self.user_anim {
+            let at = ((time.now - from) * speed / USER_SWITCH_FOR).clamp(0.0, 1.0) as f32;
+            let eased = face::ease_out(at);
+            self.user_shift = 20.0 * (1.0 - eased);
+            self.user_fade = eased;
+            if at >= 1.0 {
+                self.user_anim = None;
+                self.user_shift = 0.0;
+                self.user_fade = 1.0;
+            } else {
+                moving = true;
+            }
+        }
         if let Some((_, since)) = self.armed {
             if time.now - since >= ARM_FOR {
                 self.armed = None;
@@ -1037,8 +1136,8 @@ impl Shell for Greeter {
         }
         let out_t = self.outro.clamp(0.0, 1.0);
         let out_e = out_t * out_t * (3.0 - 2.0 * out_t);
-        frame.alpha(1.0 - out_e);
-        frame.set_offset(self.aside, -24.0 * out_e);
+        frame.alpha((1.0 - out_e) * self.user_fade);
+        frame.set_offset(self.aside + self.user_shift, -24.0 * out_e);
         self.tree.paint(frame, &self.theme);
         // Top-right status: hostname, charging bolt, battery gauge, and percentage.
         let top = 24.0;
@@ -1157,7 +1256,7 @@ impl Shell for Greeter {
         }
         frame.set_offset(0.0, 0.0);
         frame.alpha(1.0);
-        let veil = self.curtain.max(out_e * out_e);
+        let veil = self.curtain.max(out_e * out_e).max(self.idle_alpha);
         if veil > 0.001 {
             frame.fill(full, 0.0, Color([0.0, 0.0, 0.0, veil]));
         }
