@@ -340,9 +340,11 @@ impl Greeter {
             .or_else(|| Some(greeter.user.clone()).filter(|user| !user.is_empty()))
             .or_else(|| users.first().cloned().filter(|_| users.len() == 1))
             .unwrap_or_default();
-        // Match the lock screen clock: 120px Light.
+        // Match the lock screen: 120px Light clock, 50px pill field, pill session menu.
         let mut theme = config.theme();
         theme.sizes.headline = 120.0;
+        theme.sizes.control = 42.0;
+        theme.sizes.radius_inner = 14.0;
         let off = theme.motion.mode == Mode::Off;
         let has_wall = !config.wallpaper.path.is_empty();
         let editing_user = user.is_empty();
@@ -691,14 +693,14 @@ impl Greeter {
                 .height(Size::Fixed(96.0))
         };
         let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
-        let mut lines = vec![avatar_row, user, answer];
+        let names = self.sessions.iter().map(|session| session.name.clone()).collect();
+        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session)).key("session");
+        let session_row = El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0));
+        let mut lines = vec![avatar_row, user, session_row, answer];
         lines.extend(self.told.iter().map(|(wrong, text)| {
             let text = El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant });
             El::row(0.0, vec![El::spacer(), text, El::spacer()]).width(Size::Fill(1.0))
         }));
-        let names = self.sessions.iter().map(|session| session.name.clone()).collect();
-        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session)).key("session");
-        lines.push(El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0)));
         let power = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
             .into_iter()
             .enumerate()
@@ -710,10 +712,13 @@ impl Greeter {
                 };
                 El::press(
                     0.0,
-                    vec![El::icon(icon).ink(ink)],
+                    vec![El::spacer(), El::icon(icon).ink(ink), El::spacer()],
                     self.power[at].then_some(Msg::Power(at)),
                 )
-                .padding(Edges::all(12.0))
+                .align(Align::Center)
+                .selected(true)
+                .width(Size::Fixed(44.0))
+                .height(Size::Fixed(44.0))
                 .key(("power", at))
                 .tooltip(name)
             })
@@ -899,6 +904,42 @@ impl Shell for Greeter {
         frame.alpha(1.0 - out_e);
         frame.set_offset(self.aside, -24.0 * out_e);
         self.tree.paint(frame, &self.theme);
+        // Circular submit arrow inside the right end of the password pill,
+        // matching the lock screen (hidden while the session popup covers it).
+        let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);
+        if !menu_open && let Some(field) = self.tree.rect_of("answer") {
+            let colors = &self.theme.colors;
+            let submit = (field.h - 14.0).clamp(28.0, 36.0);
+            let btn = Rect::new(
+                field.right() - 7.0 - submit,
+                field.y + (field.h - submit) / 2.0,
+                submit,
+                submit,
+            );
+            let active = !self.answer.is_empty() || self.asked.is_some();
+            let bg = if active {
+                colors.primary.alpha(0.88)
+            } else {
+                colors.on_surface.alpha(0.10)
+            };
+            let fg = if active {
+                colors.on_primary
+            } else {
+                colors.on_surface_variant
+            };
+            frame.fill(btn, submit / 2.0, bg);
+            let arrow = 18.0;
+            frame.icon(
+                "arrow-right",
+                Rect::new(
+                    btn.x + (btn.w - arrow) / 2.0,
+                    btn.y + (btn.h - arrow) / 2.0,
+                    arrow,
+                    arrow,
+                ),
+                fg,
+            );
+        }
         frame.set_offset(0.0, 0.0);
         frame.alpha(1.0);
         let veil = self.curtain.max(out_e * out_e);

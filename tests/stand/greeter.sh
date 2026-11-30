@@ -55,8 +55,8 @@ sleep 0.6
 [ "$(dump .shaking)" = false ] || fail "it shakes on"
 shot wrong
 
-# The session by the keyboard: Tab to its menu, opened, one down, taken.
-wtype -k Tab
+# The session by the keyboard: Shift+Tab to its menu above the field, opened, one down, taken.
+wtype -M shift -k Tab -m shift
 wtype -k Return
 sleep 0.3
 shot sessions
@@ -66,7 +66,7 @@ until_is .session zyxw-beta "the keyboard did not choose the session"
 
 # Back on the password, the right one: the chosen session's command goes to
 # greetd as its Exec says, and the greeter ends.
-wtype -M shift -k Tab -m shift
+wtype -k Tab
 wtype "zyxwpass"
 sleep 0.2
 [ "$(dump .typed)" = 8 ] || fail "typed $(dump .typed) characters, not 8"
