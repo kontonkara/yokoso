@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
     app::{Frame, FrameTime, Output, OutputId, Shell, Spec, Ui, View},
+    image::Image,
     input::{Input, Key, KeyState, Keysym},
     lock::LockEvent,
     motion::Mode,
@@ -33,10 +34,8 @@ pub const SOCKET: &str = "yokoso-lock";
 /// The most a password is long, in bytes: its buffer never grows, so no
 /// copy of it is left behind unwiped.
 const LONGEST: usize = 1024;
-/// The card, avatar, field and dots.
-const CARD_W: f32 = 360.0;
-const CARD_PAD: f32 = 24.0;
-const AVATAR: f32 = 76.0;
+/// The avatar, field and dots.
+const AVATAR: f32 = 84.0;
 const FIELD: (f32, f32) = (312.0, 48.0);
 const DOT: f32 = 10.0;
 const DOT_GAP: f32 = 8.0;
@@ -259,8 +258,8 @@ pub struct Lock {
     user: String,
     initials: String,
     avatar: Option<Picture>,
-    /// Blurred wallpaper behind the lock card, when configured.
-    backdrop: Option<Picture>,
+    /// Blurred wallpaper behind the lock screen, when configured.
+    backdrop: Option<Image>,
     /// Staggered entrance progress (0..=1) and start time.
     intro_from: Option<f64>,
     intro: f32,
@@ -484,12 +483,14 @@ impl Shell for Lock {
                     ui.dirty_all();
                 }
             }
-            Message::Backdrop(backdrop) => {
-                if backdrop.is_some() {
-                    self.backdrop = backdrop;
+            Message::Backdrop(Some(pic)) => match ui.image(&pic) {
+                Ok(image) => {
+                    self.backdrop = Some(image);
                     ui.dirty_all();
                 }
-            }
+                Err(error) => tracing::warn!(%error, "lock backdrop not uploaded"),
+            },
+            Message::Backdrop(None) => {}
         }
     }
 
@@ -650,7 +651,7 @@ impl Shell for Lock {
         let full = Rect::new(0.0, 0.0, view.width, view.height);
         frame.fill(full, 0.0, ground);
         if let Some(backdrop) = &self.backdrop {
-            frame.picture(backdrop, full);
+            frame.image(backdrop, full, 0.0);
             frame.fill(full, 0.0, ground.alpha(0.45));
         }
         let Some(laid) = self.laid.get(&key) else {
@@ -689,37 +690,23 @@ impl Shell for Lock {
             return;
         }
 
-        // Elevated centered card: avatar, username, password field, and status.
+        // Centered avatar, username, password field, and status directly over the backdrop.
         let status = line("status");
         let user_line = line("user");
         let user_h = user_line.map_or(24.0, |p| p.height());
         let status_h = status.map_or(0.0, |p| p.height() + 12.0);
-        let card_h = CARD_PAD + AVATAR + 12.0 + user_h + 18.0 + FIELD.1 + status_h + CARD_PAD;
-        let card_x = ((view.width - CARD_W) / 2.0).round();
-        let card_y = (view.height * 0.44)
+        let group_h = AVATAR + 12.0 + user_h + 18.0 + FIELD.1 + status_h;
+        let top_y = (view.height * 0.46)
             .round()
-            .min(view.height - card_h - 48.0)
-            .max(y + 28.0)
+            .min(view.height - group_h - 48.0)
+            .max(y + 32.0)
             + card_lift;
-        let card = Rect::new(card_x, card_y, CARD_W, card_h);
-        let card_bg = if self.backdrop.is_some() {
-            colors.surface_container.alpha(0.88 * card_a)
-        } else {
-            colors.surface_container.alpha(card_a)
-        };
-        frame.fill(card, 24.0, card_bg);
-        frame.ring(card, 24.0, 1.0, colors.outline_variant.alpha(0.65 * card_a));
 
         let refused = matches!(self.entry.state, State::Wrong | State::Error(_)) || self.broken.is_some();
         let checking = matches!(self.entry.state, State::Checking);
 
         // Circular avatar or initials badge.
-        let av = Rect::new(
-            card.x + ((card.w - AVATAR) / 2.0).round(),
-            card.y + CARD_PAD,
-            AVATAR,
-            AVATAR,
-        );
+        let av = Rect::new(((view.width - AVATAR) / 2.0).round(), top_y, AVATAR, AVATAR);
         if let Some(pic) = &self.avatar {
             frame.picture(pic, av);
         } else {
@@ -755,12 +742,12 @@ impl Shell for Lock {
         cy += 18.0;
 
         let field = Rect::new(
-            card.x + ((card.w - FIELD.0) / 2.0).round() + self.shake,
+            ((view.width - FIELD.0) / 2.0).round() + self.shake,
             cy,
             FIELD.0,
             FIELD.1,
         );
-        frame.fill(field, field.h / 2.0, colors.surface_container_high.alpha(card_a));
+        frame.fill(field, field.h / 2.0, colors.surface_container_high.alpha(0.84 * card_a));
         let edge = if refused {
             colors.error
         } else if checking {

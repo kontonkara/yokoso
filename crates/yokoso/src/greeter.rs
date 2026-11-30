@@ -16,6 +16,7 @@ use yokoso_ui::{
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
     calloop::timer::{TimeoutAction, Timer},
     el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    image::Image,
     input::Input,
     motion::Mode,
     picture::Picture,
@@ -301,7 +302,7 @@ pub struct Greeter {
     focus: Option<&'static str>,
     /// Configured wallpaper path and its blurred backdrop.
     wallpaper_path: String,
-    backdrop: Option<Picture>,
+    backdrop: Option<Image>,
     /// Avatar of the active user, if readable from AccountsService.
     avatar: Option<Picture>,
 }
@@ -663,9 +664,9 @@ impl Greeter {
                     .rolling()
                     .key("clock"),
                 El::text(now.format("%A, %-d %B").to_string(), Type::Title).ink(Ink::OnSurfaceVariant),
-                El::card(CardStyle::Elevated, None, sizes.gap, lines)
-                    .padding(Edges::all(sizes.pad * 1.5))
-                    .width(Size::Fixed(400.0))
+                El::column(sizes.gap, lines)
+                    .padding(Edges::xy(0.0, sizes.pad))
+                    .width(Size::Fixed(360.0))
                     .key("card"),
                 El::spacer(),
                 El::row(sizes.gap, power).key("powers"),
@@ -706,11 +707,11 @@ impl Shell for Greeter {
         match message {
             Message::Greetd(response) => self.answered(ui, response),
             Message::Power(power) => self.power = power,
-            Message::Backdrop(backdrop) => {
-                if backdrop.is_some() {
-                    self.backdrop = backdrop;
-                }
-            }
+            Message::Backdrop(Some(pic)) => match ui.image(&pic) {
+                Ok(image) => self.backdrop = Some(image),
+                Err(error) => tracing::warn!(%error, "greeter backdrop not uploaded"),
+            },
+            Message::Backdrop(None) => {}
             Message::Avatar(user, avatar) => {
                 if user == self.user.trim() {
                     self.avatar = avatar;
@@ -779,7 +780,7 @@ impl Shell for Greeter {
         let full = Rect::new(0.0, 0.0, view.width, view.height);
         frame.fill(full, 0.0, self.theme.colors.surface);
         if let Some(backdrop) = &self.backdrop {
-            frame.picture(backdrop, full);
+            frame.image(backdrop, full, 0.0);
             frame.fill(full, 0.0, self.theme.colors.surface.alpha(0.45));
         }
         frame.set_offset(self.aside, 0.0);
