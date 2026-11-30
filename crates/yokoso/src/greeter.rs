@@ -332,6 +332,9 @@ pub struct Greeter {
     reveal: bool,
     eye_rect: Cell<Option<Rect>>,
     submit_rect: Cell<Option<Rect>>,
+    /// Armed power button (index, monotonic timestamp) waiting for second click.
+    armed: Option<(usize, f64)>,
+    now: f64,
 }
 
 impl Greeter {
@@ -408,6 +411,8 @@ impl Greeter {
             reveal: false,
             eye_rect: Cell::new(None),
             submit_rect: Cell::new(None),
+            armed: None,
+            now: 0.0,
         }
     }
 
@@ -649,13 +654,18 @@ impl Greeter {
             Msg::Session(at) => self.session = Some(at).filter(|at| *at < self.sessions.len()),
             Msg::Power(at) => {
                 if self.power.get(at) == Some(&true) {
-                    let done = std::thread::Builder::new().name("logind".into()).spawn(move || {
-                        if let Err(error) = power::act(at) {
-                            tracing::warn!(%error, "logind refused");
+                    if self.armed.is_some_and(|(who, _)| who == at) {
+                        self.armed = None;
+                        let done = std::thread::Builder::new().name("logind".into()).spawn(move || {
+                            if let Err(error) = power::act(at) {
+                                tracing::warn!(%error, "logind refused");
+                            }
+                        });
+                        if let Err(error) = done {
+                            tracing::warn!(%error, "no thread for logind");
                         }
-                    });
-                    if let Err(error) = done {
-                        tracing::warn!(%error, "no thread for logind");
+                    } else {
+                        self.armed = Some((at, self.now));
                     }
                 }
             }
@@ -766,6 +776,20 @@ impl Greeter {
                 .tooltip(name)
             })
             .collect();
+        let armed_note = match self.armed.map(|(at, _)| at) {
+            Some(0) => "Press again to suspend",
+            Some(1) => "Press again to restart",
+            Some(2) => "Press again to power off",
+            _ => "",
+        };
+        let power_box = El::column(
+            6.0,
+            vec![
+                El::text(armed_note, Type::Small).ink(Ink::Primary),
+                El::row(sizes.gap, power).key("powers"),
+            ],
+        )
+        .align(Align::Center);
         El::column(
             sizes.gap,
             vec![
@@ -788,7 +812,7 @@ impl Greeter {
                     .width(Size::Fixed(340.0))
                     .key("card"),
                 El::spacer(),
-                El::row(sizes.gap, power).key("powers"),
+                power_box,
             ],
         )
         .stagger()
@@ -814,6 +838,8 @@ const CURTAIN_FOR: f64 = 0.40;
 const BACKDROP_FOR: f64 = 0.30;
 const OUTRO_FOR: f64 = 0.28;
 const ART_WAIT: f64 = 0.25;
+/// Seconds a power button stays armed waiting for a confirming second click.
+const ARM_FOR: f64 = 4.0;
 
 impl Shell for Greeter {
     type Key = Place;
@@ -902,8 +928,17 @@ impl Shell for Greeter {
     }
 
     fn update(&mut self, _: Place, time: &FrameTime) -> bool {
+        self.now = time.now;
         let speed = f64::from(self.theme.motion.speed.max(0.1));
         let mut moving = false;
+        if let Some((_, since)) = self.armed {
+            if time.now - since >= ARM_FOR {
+                self.armed = None;
+                self.stale = true;
+            } else {
+                moving = true;
+            }
+        }
         if self.curtain > 0.0 {
             let started_at = *self.started_at.get_or_insert(time.now);
             if self.backdrop_ready || (time.now - started_at) >= ART_WAIT {
@@ -1107,6 +1142,18 @@ impl Shell for Greeter {
         } else {
             self.submit_rect.set(None);
             self.eye_rect.set(None);
+        }
+        if let Some((at, since)) = self.armed
+            && let Some(rect) = self.tree.rect_of(("power", at))
+        {
+            let left = (1.0 - ((self.now - since) / ARM_FOR) as f32).clamp(0.0, 1.0);
+            let ring = rect.grow(3.0);
+            frame.ring(
+                ring,
+                ring.h / 2.0,
+                2.0,
+                self.theme.colors.primary.alpha(0.35 + 0.65 * left),
+            );
         }
         frame.set_offset(0.0, 0.0);
         frame.alpha(1.0);
