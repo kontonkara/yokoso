@@ -145,13 +145,13 @@ impl Bar {
         match words.first().map(String::as_str) {
             None => {}
             Some("awake") => {
-                self.idle.awake = match words.get(1).map(String::as_str) {
+                let awake = match words.get(1).map(String::as_str) {
                     Some("on") => true,
                     Some("off") => false,
                     Some("toggle") | None => !self.idle.awake,
                     Some(other) => return Err(format!("on, off or toggle, not {other}")),
                 };
-                self.idle_count(ui);
+                super::control::set_awake(self, ui, awake);
             }
             Some(other) => return Err(format!("awake [on|off|toggle], not {other}")),
         }

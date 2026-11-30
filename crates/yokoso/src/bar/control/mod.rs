@@ -169,7 +169,7 @@ pub fn heard(bar: &mut Bar, ui: &mut Ui<Bar>, heard: Heard) {
     match heard {
         Heard::Awake(held) => {
             bar.control.awake_asked = false;
-            bar.control.awake = held;
+            bar.control.awake = if bar.idle.awake { held } else { None };
         }
         Heard::Wifi(heard) => wifi::heard(bar, ui, heard),
         Heard::Bluetooth(heard) => bluetooth::heard(bar, ui, heard),
@@ -209,20 +209,8 @@ pub fn act(bar: &mut Bar, ui: &mut Ui<Bar>, output: Option<OutputId>, msg: &Msg)
             });
         }
         Msg::Awake => {
-            if bar.control.awake.take().is_none() && !bar.control.awake_asked {
-                bar.control.awake_asked = true;
-                let sender = ui.sender();
-                let spawned = std::thread::Builder::new().name("awake".into()).spawn(move || {
-                    let held = zbus::block_on(inhibit());
-                    if let Err(error) = &held {
-                        tracing::warn!(%error, "logind did not keep the session awake");
-                    }
-                    let _ = sender.send(Message::Control(Heard::Awake(held.ok())));
-                });
-                if spawned.is_err() {
-                    bar.control.awake_asked = false;
-                }
-            }
+            set_awake(bar, ui, !bar.idle.awake);
+            return;
         }
         Msg::Wifi(msg) => wifi::update(bar, ui, msg),
         Msg::Bluetooth(msg) => bluetooth::update(bar, ui, msg),
@@ -230,6 +218,32 @@ pub fn act(bar: &mut Bar, ui: &mut Ui<Bar>, output: Option<OutputId>, msg: &Msg)
         Msg::Power(msg) => power::update(bar, ui, msg),
         Msg::Night(msg) => night::update(bar, ui, msg),
         Msg::Probe(msg) => probe::update(bar, ui, msg),
+    }
+    refresh(bar, ui);
+}
+
+/// Turns Keep Awake on or off: updates `bar.idle.awake` and the compositor's
+/// idle timers immediately, and holds or drops a logind `idle` inhibitor.
+pub fn set_awake(bar: &mut Bar, ui: &mut Ui<Bar>, awake: bool) {
+    bar.idle.awake = awake;
+    bar.idle_count(ui);
+    if awake {
+        if bar.control.awake.is_none() && !bar.control.awake_asked {
+            bar.control.awake_asked = true;
+            let sender = ui.sender();
+            let spawned = std::thread::Builder::new().name("awake".into()).spawn(move || {
+                let held = zbus::block_on(inhibit());
+                if let Err(error) = &held {
+                    tracing::warn!(%error, "logind did not keep the session awake");
+                }
+                let _ = sender.send(Message::Control(Heard::Awake(held.ok())));
+            });
+            if spawned.is_err() {
+                bar.control.awake_asked = false;
+            }
+        }
+    } else {
+        bar.control.awake = None;
     }
     refresh(bar, ui);
 }
@@ -538,9 +552,9 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             icon: "eye",
             title: "Keep awake",
             tile: Tile {
-                on: bar.control.awake(),
-                pending: bar.control.awake_asked,
-                line: on_off(bar.control.awake()),
+                on: bar.idle.awake,
+                pending: false,
+                line: on_off(bar.idle.awake),
                 press: Some(Sent::Control(Msg::Awake)),
             },
             page: None,
