@@ -12,6 +12,7 @@ pub const SUSPEND: Key = &["idle", "suspend"];
 pub const FADE: Key = &["idle", "dim_fade"];
 pub const OPACITY: Key = &["idle", "dim_opacity"];
 pub const BEFORE_SLEEP: Key = &["idle", "lock_before_sleep"];
+pub const PLAYING_HOLDS: Key = &["idle", "playing_holds"];
 pub const CLOCK: Key = &["lock", "clock_format"];
 pub const DATE: Key = &["lock", "date_format"];
 pub const BATTERY: Key = &["lock", "show_battery"];
@@ -104,6 +105,12 @@ impl Settings {
                         "Locked before sleep",
                         "The session locks before the machine sleeps.",
                         toggle(BEFORE_SLEEP, idle.lock_before_sleep),
+                    ),
+                    self.setting(
+                        PLAYING_HOLDS,
+                        "Keep awake while media plays",
+                        "Hold back dimming, locking and sleep while a player is playing.",
+                        toggle(PLAYING_HOLDS, idle.playing_holds),
                     ),
                 ],
             ),

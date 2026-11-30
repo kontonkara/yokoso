@@ -287,6 +287,7 @@ const HISTORY: Key = &["notifications", "history"];
 const QUIET_FROM: Key = &["notifications", "quiet_from"];
 const QUIET_UNTIL: Key = &["notifications", "quiet_until"];
 const QUIET_SHARING: Key = &["notifications", "quiet_sharing"];
+const LOW_BATTERY: Key = &["notifications", "low_battery"];
 const RULES: Key = &["notifications", "rules"];
 
 /// What a rule does, by the config's word and a name.
@@ -1488,12 +1489,27 @@ impl Settings {
                 "Quiet",
                 self.quiet_hours()
                     .into_iter()
-                    .chain([self.setting(
-                        QUIET_SHARING,
-                        "Quiet while sharing",
-                        "While the screen is shared or recorded.",
-                        toggle(QUIET_SHARING, n.quiet_sharing),
-                    )])
+                    .chain([
+                        self.setting(
+                            QUIET_SHARING,
+                            "Quiet while sharing",
+                            "While the screen is shared or recorded.",
+                            toggle(QUIET_SHARING, n.quiet_sharing),
+                        ),
+                        self.setting(
+                            LOW_BATTERY,
+                            "Low battery warning",
+                            "Percent at which to warn (0 disables; 5% is critical).",
+                            El::slider(
+                                f32::from(n.low_battery),
+                                0.0,
+                                40.0,
+                                5.0,
+                                Some(|v: f32| Msg::Set(LOW_BATTERY, toml::Value::Integer(v.round() as i64))),
+                            )
+                            .width(Size::Fixed(180.0)),
+                        ),
+                    ])
                     .collect(),
             ),
             self.group(

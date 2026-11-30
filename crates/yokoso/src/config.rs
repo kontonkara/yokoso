@@ -748,6 +748,8 @@ pub struct Notifications {
     pub quiet_until: String,
     /// Quiet while the screen is shared.
     pub quiet_sharing: bool,
+    /// Battery percentage at which to warn (0 disables); 5% is critical.
+    pub low_battery: u8,
     pub rules: Vec<Rule>,
 }
 
@@ -763,6 +765,7 @@ impl Default for Notifications {
             quiet_from: String::new(),
             quiet_until: String::new(),
             quiet_sharing: false,
+            low_battery: 20,
             rules: Vec::new(),
         }
     }
@@ -1179,6 +1182,8 @@ pub struct Idle {
     pub lock_command: Vec<String>,
     /// The session locks before the machine sleeps.
     pub lock_before_sleep: bool,
+    /// Hold back idle steps while a media player is playing.
+    pub playing_holds: bool,
 }
 
 impl Default for Idle {
@@ -1192,6 +1197,7 @@ impl Default for Idle {
             dim_opacity: 0.7,
             lock_command: vec!["yokoso".into(), "lock".into()],
             lock_before_sleep: true,
+            playing_holds: true,
         }
     }
 }

@@ -199,6 +199,8 @@ pub struct Bar {
     date: Option<String>,
     niri: niri::State,
     power: upower::Power,
+    /// Low-battery warning stage sent so far: 0 none, 1 low, 2 critical.
+    battery_warned: u8,
     net: nm::Net,
     /// Every radio blocked: airplane mode, as the system has it.
     airplane: bool,
@@ -313,6 +315,7 @@ impl Bar {
             date,
             niri: niri::State::default(),
             power: upower::Power::default(),
+            battery_warned: 0,
             net: nm::Net::default(),
             airplane: false,
             sound: pw::Sound::default(),
@@ -1048,6 +1051,58 @@ impl Bar {
                 }
                 TimeoutAction::Drop
             });
+    }
+
+    /// Warns when the battery drops below the configured threshold (and
+    /// critically at 5%), and withdraws the toast once plugged in.
+    fn check_low_battery(&mut self, ui: &mut Ui<Self>) {
+        const LOW_ID: u32 = u32::MAX - 10;
+        let warn = self.config.notifications.low_battery;
+        match &self.power {
+            upower::Power::Battery(bat)
+                if warn > 0 && matches!(bat.charge, upower::Charge::Discharging | upower::Charge::Empty) =>
+            {
+                let (stage, urgency, summary, body) = if bat.percentage <= 5.0 && self.battery_warned < 2 {
+                    (
+                        2,
+                        notify::Urgency::Critical,
+                        "Battery critically low",
+                        format!("{:.0}% remaining \u{b7} plug in now", bat.percentage),
+                    )
+                } else if bat.percentage <= f64::from(warn) && self.battery_warned < 1 {
+                    (
+                        1,
+                        notify::Urgency::Normal,
+                        "Battery low",
+                        format!("{:.0}% remaining", bat.percentage),
+                    )
+                } else {
+                    return;
+                };
+                self.battery_warned = stage;
+                let note = notify::Notification {
+                    id: LOW_ID,
+                    app: "Battery".into(),
+                    summary: summary.into(),
+                    body,
+                    urgency,
+                    timeout: if stage == 2 {
+                        notify::Timeout::Never
+                    } else {
+                        notify::Timeout::Ours
+                    },
+                    at: chrono::Utc::now().timestamp(),
+                    ..notify::Notification::default()
+                };
+                self.notified(ui, notify::Said::Notify(Box::new(note)));
+            }
+            _ => {
+                if self.battery_warned > 0 {
+                    self.battery_warned = 0;
+                    self.leave_toast(ui, LOW_ID);
+                }
+            }
+        }
     }
 
     /// Remaining time on timed Do Not Disturb, if any.
@@ -2255,6 +2310,7 @@ impl Shell for Bar {
                 if power != self.power {
                     let seen = battery::looks(&power) != battery::looks(&self.power);
                     self.power = power;
+                    self.check_low_battery(ui);
                     self.changed_if(ui, seen);
                 }
             }

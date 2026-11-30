@@ -59,6 +59,9 @@ impl Bar {
 
     /// `step` is due: done once, until input is back.
     fn idle_due(&mut self, ui: &mut Ui<Self>, step: Step) {
+        if self.config.idle.playing_holds && self.media.as_ref().is_some_and(|player| player.playing) {
+            return;
+        }
         let idling = self.idle.idle();
         if !self.idle.due(step) {
             return;
