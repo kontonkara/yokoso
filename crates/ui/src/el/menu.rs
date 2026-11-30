@@ -56,7 +56,8 @@ pub fn measure<M>(menu: &MenuEl<M>, text: &mut Text, theme: &Theme, scale: f32, 
 pub fn popup<M>(menu: &MenuEl<M>, rect: Rect, bounds: Rect, theme: &Theme) -> Rect {
     let height = menu.items.len() as f32 * item_height(theme) + 2.0 * EDGE;
     let width = rect.w.max(200.0);
-    let x = rect.x.min((bounds.right() - width - 4.0).max(bounds.x));
+    let centered = rect.x + (rect.w - width) / 2.0;
+    let x = centered.clamp(bounds.x + 4.0, (bounds.right() - width - 4.0).max(bounds.x + 4.0));
     let below = rect.bottom() + 4.0 + height <= bounds.bottom();
     let y = if below {
         rect.bottom() + 4.0
@@ -145,6 +146,7 @@ pub fn paint_popup<M>(
     frame.fill(shown, radius, colors.surface_container_high.alpha(open));
     let outer = frame.clip_within(shown);
     let height = item_height(theme);
+    let item_radius = (theme.sizes.radius_inner * 2.0).min((radius - EDGE).max(4.0));
     for (at, paragraph) in paragraphs.iter().skip(1).enumerate() {
         let item = Rect::new(
             whole.x + EDGE,
@@ -153,18 +155,10 @@ pub fn paint_popup<M>(
             height,
         );
         if menu.selected == Some(at) {
-            frame.fill(
-                item,
-                theme.sizes.radius_inner * 2.0,
-                colors.secondary_container.alpha(open),
-            );
+            frame.fill(item, item_radius, colors.secondary_container.alpha(open));
         }
         if state.hover_row == Some(at) {
-            frame.fill(
-                item,
-                theme.sizes.radius_inner * 2.0,
-                colors.on_surface.alpha(state::HOVER * 1.5 * open),
-            );
+            frame.fill(item, item_radius, colors.on_surface.alpha(state::HOVER * 1.5 * open));
         }
         let y = item.y + (item.h - paragraph.height()) / 2.0;
         frame.text(paragraph, item.x + PAD, y, colors.on_surface.alpha(open));

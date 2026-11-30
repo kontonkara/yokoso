@@ -340,11 +340,16 @@ impl Greeter {
             .or_else(|| Some(greeter.user.clone()).filter(|user| !user.is_empty()))
             .or_else(|| users.first().cloned().filter(|_| users.len() == 1))
             .unwrap_or_default();
-        // Match the lock screen: 120px Light clock, 50px pill field, pill session menu.
+        // Match the lock screen: 120px Light clock, 50px pill field, pill session menu,
+        // and translucent frosted fills over the blurred wallpaper.
         let mut theme = config.theme();
         theme.sizes.headline = 120.0;
         theme.sizes.control = 42.0;
         theme.sizes.radius_inner = 14.0;
+        theme.colors.surface_container_highest = theme.colors.surface_container_highest.alpha(0.55);
+        theme.colors.surface_container_high = theme.colors.surface_container_high.alpha(0.88);
+        theme.colors.secondary_container = theme.colors.on_surface.alpha(0.10);
+        theme.colors.outline = theme.colors.on_surface.alpha(0.16);
         let off = theme.motion.mode == Mode::Off;
         let has_wall = !config.wallpaper.path.is_empty();
         let editing_user = user.is_empty();
@@ -741,8 +746,8 @@ impl Greeter {
                     .ink(Ink::OnSurfaceVariant),
                 El::column(sizes.gap, lines)
                     .padding(Edges {
-                        top: 44.0,
-                        bottom: 16.0,
+                        top: 24.0,
+                        bottom: 12.0,
                         left: 0.0,
                         right: 0.0,
                     })
@@ -754,7 +759,7 @@ impl Greeter {
         )
         .stagger()
         .align(Align::Center)
-        .padding(Edges::all(sizes.pad * 2.0))
+        .padding(Edges::all(24.0))
         .fill()
     }
 }
