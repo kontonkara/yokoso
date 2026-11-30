@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
     app::{Frame, FrameTime, Output, OutputId, Shell, Spec, Ui, View},
+    calloop::timer::{TimeoutAction, Timer},
     image::Image,
     input::{Input, Key, KeyState, Keysym},
     lock::LockEvent,
@@ -41,10 +42,12 @@ const SUBMIT: f32 = 36.0;
 const DOT: f32 = 9.0;
 const DOT_GAP: f32 = 8.0;
 /// Staggered entrance (4 * 70ms + 450ms), curtain fade-in, backdrop fade-in,
-/// dot pop, and wrong-password shake.
+/// unlock outro, max wait for backdrop before revealing, dot pop, and shake.
 const INTRO_FOR: f64 = 0.73;
 const CURTAIN_FOR: f64 = 0.40;
 const BACKDROP_FOR: f64 = 0.30;
+const OUTRO_FOR: f64 = 0.28;
+const ART_WAIT: f64 = 0.25;
 const DOT_POP: f64 = 0.16;
 const SHAKE: f32 = 14.0;
 const SHAKE_FOR: f64 = 0.45;
@@ -264,12 +267,18 @@ pub struct Lock {
     avatar: Option<Picture>,
     /// Blurred wallpaper behind the lock screen, when configured, and its fade-in.
     backdrop: Option<Image>,
+    backdrop_ready: bool,
     backdrop_from: Option<f64>,
     backdrop_alpha: f32,
     /// Staggered entrance progress (0..=1), start time, and black curtain fade-in.
+    locked_at: Option<f64>,
     intro_from: Option<f64>,
     intro: f32,
     curtain: f32,
+    /// Unlock outro progress (0..=1): elements rise and fade before `ui.unlock()`.
+    unlocking: bool,
+    outro_from: Option<f64>,
+    outro: f32,
     /// When each currently typed dot appeared, for pop-in scale.
     dot_times: Vec<f64>,
     now: f64,
@@ -290,6 +299,7 @@ impl Lock {
         let off = theme.motion.mode == Mode::Off;
         let intro = if off { 1.0 } else { 0.0 };
         let curtain = if off { 0.0 } else { 1.0 };
+        let has_wall = !config.wallpaper.path.is_empty();
         Self {
             config,
             theme,
@@ -309,11 +319,16 @@ impl Lock {
             initials,
             avatar: None,
             backdrop: None,
+            backdrop_ready: !has_wall,
             backdrop_from: None,
             backdrop_alpha: if off { 1.0 } else { 0.0 },
+            locked_at: None,
             intro_from: None,
             intro,
             curtain,
+            unlocking: false,
+            outro_from: None,
+            outro: 0.0,
             dot_times: Vec::new(),
             now: 0.0,
             shake_due: false,
@@ -351,12 +366,13 @@ impl Lock {
         let ground = lock.theme.colors.surface_container_lowest;
         let sender = ui.sender();
         let _ = std::thread::Builder::new().name("lock-art".into()).spawn(move || {
-            let av = face::avatar(&user, home.as_deref());
-            let _ = sender.send(Message::Avatar(av));
             if let Some(path) = wall {
-                let bg = face::backdrop(&path, (1280, 720), ground);
+                // Heavily blurred, so 640x360 is visually identical and 4x faster.
+                let bg = face::backdrop(&path, (640, 360), ground);
                 let _ = sender.send(Message::Backdrop(bg));
             }
+            let av = face::avatar(&user, home.as_deref());
+            let _ = sender.send(Message::Avatar(av));
         });
         Ok(())
     }
@@ -466,7 +482,19 @@ impl Shell for Lock {
             Message::Pam(outcome) => {
                 if self.entry.answered(outcome) {
                     tracing::info!("unlocked");
-                    ui.unlock();
+                    if self.theme.motion.mode == Mode::Off {
+                        ui.unlock();
+                        return;
+                    }
+                    self.unlocking = true;
+                    self.outro_from = None;
+                    self.outro = 0.0;
+                    let delay = Duration::from_secs_f64(OUTRO_FOR / f64::from(self.theme.motion.speed.max(0.1)));
+                    let _ = ui.handle().insert_source(Timer::from_duration(delay), |_, _, app| {
+                        app.ui.unlock();
+                        TimeoutAction::Drop
+                    });
+                    ui.dirty_all();
                     return;
                 }
                 if matches!(self.entry.state, State::Wrong | State::Error(_)) {
@@ -495,14 +523,26 @@ impl Shell for Lock {
                     ui.dirty_all();
                 }
             }
-            Message::Backdrop(Some(pic)) => match ui.image(&pic) {
-                Ok(image) => {
-                    self.backdrop = Some(image);
-                    ui.dirty_all();
+            Message::Backdrop(Some(pic)) => {
+                self.backdrop_ready = true;
+                match ui.image(&pic) {
+                    Ok(image) => {
+                        self.backdrop = Some(image);
+                        // If the backdrop arrived before the curtain started
+                        // lifting, show it at full opacity so there is no
+                        // black -> solid -> wallpaper double-fade.
+                        if self.intro_from.is_none() {
+                            self.backdrop_alpha = 1.0;
+                        }
+                        ui.dirty_all();
+                    }
+                    Err(error) => tracing::warn!(%error, "lock backdrop not uploaded"),
                 }
-                Err(error) => tracing::warn!(%error, "lock backdrop not uploaded"),
-            },
-            Message::Backdrop(None) => {}
+            }
+            Message::Backdrop(None) => {
+                self.backdrop_ready = true;
+                ui.dirty_all();
+            }
         }
     }
 
@@ -543,6 +583,9 @@ impl Shell for Lock {
                 }
             }
             Input::Key(pressed) => {
+                if self.unlocking {
+                    return;
+                }
                 let before = (self.entry.len(), self.entry.state.clone(), self.entry.caps_lock);
                 if let Some(password) = self.entry.key(pressed) {
                     let sent = self.passwords.as_ref().is_some_and(|to| to.send(password).is_ok());
@@ -573,16 +616,27 @@ impl Shell for Lock {
         self.says = (said, date.unwrap_or_default());
         let speed = f64::from(self.theme.motion.speed.max(0.1));
         let mut moving = false;
-        // Start entrance animations only once the compositor has actually shown
-        // the lock surface, so the opening frames are never spent off-screen.
+        // Hold the black curtain briefly until the blurred backdrop is ready
+        // (capped at ART_WAIT), so the wallpaper never flickers in mid-fade.
         if self.locked && (self.intro < 1.0 || self.curtain > 0.0) {
-            let from = *self.intro_from.get_or_insert(time.now);
-            let elapsed = (time.now - from) * speed;
-            let at = (elapsed / INTRO_FOR).clamp(0.0, 1.0);
-            self.intro = at as f32;
-            let ct = (elapsed / CURTAIN_FOR).clamp(0.0, 1.0) as f32;
-            self.curtain = (1.0 - ct) * (1.0 - ct);
-            moving |= at < 1.0 || ct < 1.0;
+            let locked_at = *self.locked_at.get_or_insert(time.now);
+            if self.backdrop_ready || (time.now - locked_at) >= ART_WAIT {
+                let from = *self.intro_from.get_or_insert(time.now);
+                let elapsed = (time.now - from) * speed;
+                let at = (elapsed / INTRO_FOR).clamp(0.0, 1.0);
+                self.intro = at as f32;
+                let ct = (elapsed / CURTAIN_FOR).clamp(0.0, 1.0) as f32;
+                self.curtain = (1.0 - ct) * (1.0 - ct);
+                moving |= at < 1.0 || ct < 1.0;
+            } else {
+                moving = true;
+            }
+        }
+        if self.unlocking && self.outro < 1.0 {
+            let from = *self.outro_from.get_or_insert(time.now);
+            let at = ((time.now - from) * speed / OUTRO_FOR).clamp(0.0, 1.0);
+            self.outro = at as f32;
+            moving |= at < 1.0;
         }
         if self.backdrop.is_some() && self.backdrop_alpha < 1.0 {
             let from = *self.backdrop_from.get_or_insert(time.now);
@@ -693,12 +747,21 @@ impl Shell for Lock {
         let centered = |paragraph: &Paragraph| ((view.width - paragraph.width()) / 2.0).round();
 
         // Staggered entrance matching yokoso-qml: 70ms step, 450ms cubic ease-out, 16px lift.
+        // On unlock (`outro`), every part rises 24px and fades out smoothly.
         let step = (0.07 / INTRO_FOR) as f32;
         let span = (0.45 / INTRO_FOR) as f32;
-        let (clock_a, clock_lift) = face::part(self.intro, 0.0, span, 16.0);
-        let (av_a, av_lift) = face::part(self.intro, step, span, 16.0);
-        let (user_a, user_lift) = face::part(self.intro, 2.0 * step, span, 16.0);
-        let (field_a, field_lift) = face::part(self.intro, 3.0 * step, span, 16.0);
+        let out_t = self.outro.clamp(0.0, 1.0);
+        let out_e = out_t * out_t * (3.0 - 2.0 * out_t);
+        let out_fade = 1.0 - out_e;
+        let out_lift = -24.0 * out_e;
+        let part = |delay: f32| {
+            let (a, lift) = face::part(self.intro, delay, span, 16.0);
+            (a * out_fade, lift + out_lift)
+        };
+        let (clock_a, clock_lift) = part(0.0);
+        let (av_a, av_lift) = part(step);
+        let (user_a, user_lift) = part(2.0 * step);
+        let (field_a, field_lift) = part(3.0 * step);
 
         let status = line("status");
         let user_line = line("user");
@@ -901,9 +964,10 @@ impl Shell for Lock {
             }
         }
 
-        // Smooth fade-in from black when the lock screen appears.
-        if self.curtain > 0.001 {
-            frame.fill(full, 0.0, Color([0.0, 0.0, 0.0, self.curtain]));
+        // Smooth fade-in from black when locking, and soft fade-out on unlock.
+        let veil = self.curtain.max(out_e * out_e);
+        if veil > 0.001 {
+            frame.fill(full, 0.0, Color([0.0, 0.0, 0.0, veil]));
         }
     }
 
