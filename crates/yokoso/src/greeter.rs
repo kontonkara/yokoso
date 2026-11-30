@@ -12,10 +12,10 @@ use std::{
 
 use serde_json::{Value, json};
 use yokoso_ui::{
-    Rect,
+    Color, Rect,
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
     calloop::timer::{TimeoutAction, Timer},
-    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    el::{Align, Edges, El, Ink, Size, Type, tree::Tree},
     image::Image,
     input::Input,
     motion::Mode,
@@ -54,6 +54,8 @@ pub enum Message {
 /// What its elements tell it.
 #[derive(Clone, Debug)]
 pub enum Msg {
+    /// Click on the displayed username to edit or switch users.
+    EditUser,
     User(String),
     /// Return on the user: the login starts over for who is typed.
     Begin,
@@ -300,9 +302,20 @@ pub struct Greeter {
     started: bool,
     /// The element the keys go to after the next layout.
     focus: Option<&'static str>,
+    /// Whether the user field is open for typing/switching.
+    editing_user: bool,
     /// Configured wallpaper path and its blurred backdrop.
     wallpaper_path: String,
     backdrop: Option<Image>,
+    backdrop_ready: bool,
+    backdrop_from: Option<f64>,
+    backdrop_alpha: f32,
+    /// Entrance curtain fade-in and login outro.
+    started_at: Option<f64>,
+    curtain_from: Option<f64>,
+    curtain: f32,
+    outro_from: Option<f64>,
+    outro: f32,
     /// Avatar of the active user, if readable from AccountsService.
     avatar: Option<Picture>,
 }
@@ -327,16 +340,19 @@ impl Greeter {
             .or_else(|| Some(greeter.user.clone()).filter(|user| !user.is_empty()))
             .or_else(|| users.first().cloned().filter(|_| users.len() == 1))
             .unwrap_or_default();
-        // The clock is its headline, and larger than one elsewhere.
+        // Match the lock screen clock: 120px Light.
         let mut theme = config.theme();
-        theme.sizes.headline = 72.0;
+        theme.sizes.headline = 120.0;
+        let off = theme.motion.mode == Mode::Off;
+        let has_wall = !config.wallpaper.path.is_empty();
+        let editing_user = user.is_empty();
         Self {
             theme,
             tree: Tree::default(),
             stale: true,
             show_users: greeter.show_users,
             users,
-            focus: Some(if user.is_empty() { "user" } else { "answer" }),
+            focus: Some(if editing_user { "user" } else { "answer" }),
             user,
             sessions,
             session,
@@ -351,8 +367,17 @@ impl Greeter {
             aside: 0.0,
             refused: 0,
             started: false,
+            editing_user,
             wallpaper_path: config.wallpaper.path.clone(),
             backdrop: None,
+            backdrop_ready: !has_wall,
+            backdrop_from: None,
+            backdrop_alpha: if off { 1.0 } else { 0.0 },
+            started_at: None,
+            curtain_from: None,
+            curtain: if off { 0.0 } else { 1.0 },
+            outro_from: None,
+            outro: 0.0,
             avatar: None,
         }
     }
@@ -378,13 +403,13 @@ impl Greeter {
         let bg = shell.theme.colors.surface;
         let sender = ui.sender();
         let _ = std::thread::Builder::new().name("greeter-art".into()).spawn(move || {
+            if let Some(path) = wall {
+                let pic = face::backdrop(&path, (640, 360), bg);
+                let _ = sender.send(Message::Backdrop(pic));
+            }
             if !user.is_empty() {
                 let av = face::avatar(&user, None);
                 let _ = sender.send(Message::Avatar(user, av));
-            }
-            if let Some(path) = wall {
-                let pic = face::backdrop(&path, (1280, 720), bg);
-                let _ = sender.send(Message::Backdrop(pic));
             }
         });
         let minute = || Duration::from_millis(60_000 - (now_ms() % 60_000) + 20);
@@ -465,7 +490,18 @@ impl Greeter {
             (Some(Asked::Start), Response::Success) => {
                 self.remember();
                 self.started = true;
-                ui.quit();
+                if self.theme.motion.mode == Mode::Off {
+                    ui.quit();
+                    return;
+                }
+                self.outro_from = None;
+                self.outro = 0.0;
+                let delay = Duration::from_secs_f64(OUTRO_FOR / f64::from(self.theme.motion.speed.max(0.1)));
+                let _ = ui.handle().insert_source(Timer::from_duration(delay), |_, _, app| {
+                    app.ui.quit();
+                    TimeoutAction::Drop
+                });
+                ui.dirty_all();
             }
             (_, Response::Success) => match self.session.and_then(|at| self.sessions.get(at)) {
                 Some(session) => {
@@ -546,14 +582,20 @@ impl Greeter {
     /// What the elements said, done.
     fn apply(&mut self, message: Msg) {
         match message {
+            Msg::EditUser => {
+                self.editing_user = true;
+                self.focus = Some("user");
+            }
             Msg::User(text) => self.user = text,
             Msg::Begin => {
+                self.editing_user = self.user.trim().is_empty();
                 self.told.clear();
                 self.restart();
             }
             Msg::Pick(at) => {
                 if let Some(user) = self.users.get(at) {
                     self.user = user.clone();
+                    self.editing_user = false;
                     self.told.clear();
                     self.restart();
                 }
@@ -587,21 +629,32 @@ impl Greeter {
     fn view(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let now = chrono::Local::now();
-        let user = El::field(&self.user, "User", Some(Msg::User))
-            .on_submit(Msg::Begin)
-            .width(Size::Fill(1.0))
-            .key("user");
-        let user = if self.show_users && self.users.len() > 1 {
-            let chosen = self.users.iter().position(|user| *user == self.user.trim());
-            El::row(
-                sizes.gap,
-                vec![
-                    user,
-                    El::menu(self.users.clone(), chosen, "Users", Some(Msg::Pick)).key("users"),
-                ],
-            )
+        let user = if self.editing_user || self.user.trim().is_empty() {
+            let field = El::field(&self.user, "User", Some(Msg::User))
+                .on_submit(Msg::Begin)
+                .width(Size::Fill(1.0))
+                .key("user");
+            if self.show_users && self.users.len() > 1 {
+                let chosen = self.users.iter().position(|user| *user == self.user.trim());
+                El::row(
+                    sizes.gap,
+                    vec![
+                        field,
+                        El::menu(self.users.clone(), chosen, "Users", Some(Msg::Pick)).key("users"),
+                    ],
+                )
+            } else {
+                field
+            }
         } else {
-            user
+            let mut face = vec![El::text(self.user.trim(), Type::Title).weight(600.0)];
+            if self.show_users && self.users.len() > 1 {
+                face.push(El::icon("chevron-down").ink(Ink::OnSurfaceVariant));
+            }
+            let button = El::press(4.0, face, Some(Msg::EditUser))
+                .padding(Edges::xy(10.0, 4.0))
+                .key("user");
+            El::row(0.0, vec![El::spacer(), button, El::spacer()]).width(Size::Fill(1.0))
         };
         // What greetd asks is the field's own words; between questions it waits.
         let (ask, secret) = match &self.question {
@@ -616,8 +669,8 @@ impl Greeter {
         let answer = if secret { answer.password() } else { answer };
         let avatar = if let Some(pic) = &self.avatar {
             El::picture(pic.clone())
-                .width(Size::Fixed(72.0))
-                .height(Size::Fixed(72.0))
+                .width(Size::Fixed(96.0))
+                .height(Size::Fixed(96.0))
         } else {
             let badge = El::row(
                 0.0,
@@ -630,28 +683,39 @@ impl Greeter {
                 ],
             )
             .align(Align::Center)
-            .width(Size::Fixed(72.0))
-            .height(Size::Fixed(72.0));
-            El::card(CardStyle::Filled, None, 0.0, vec![badge])
-                .width(Size::Fixed(72.0))
-                .height(Size::Fixed(72.0))
+            .width(Size::Fixed(96.0))
+            .height(Size::Fixed(96.0));
+            El::press(0.0, vec![badge], None)
+                .selected(true)
+                .width(Size::Fixed(96.0))
+                .height(Size::Fixed(96.0))
         };
         let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
         let mut lines = vec![avatar_row, user, answer];
         lines.extend(self.told.iter().map(|(wrong, text)| {
-            El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant })
+            let text = El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant });
+            El::row(0.0, vec![El::spacer(), text, El::spacer()]).width(Size::Fill(1.0))
         }));
         let names = self.sessions.iter().map(|session| session.name.clone()).collect();
-        lines.push(
-            El::menu(names, self.session, "No session", Some(Msg::Session))
-                .width(Size::Fill(1.0))
-                .key("session"),
-        );
-        let power = ["Suspend", "Restart", "Power off"]
+        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session)).key("session");
+        lines.push(El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0)));
+        let power = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
             .into_iter()
             .enumerate()
-            .map(|(at, name)| {
-                El::button(name, ButtonStyle::Text, self.power[at].then_some(Msg::Power(at))).key(("power", at))
+            .map(|(at, (icon, name))| {
+                let ink = if self.power[at] {
+                    Ink::OnSurface
+                } else {
+                    Ink::OnSurfaceVariant
+                };
+                El::press(
+                    0.0,
+                    vec![El::icon(icon).ink(ink)],
+                    self.power[at].then_some(Msg::Power(at)),
+                )
+                .padding(Edges::all(12.0))
+                .key(("power", at))
+                .tooltip(name)
             })
             .collect();
         El::column(
@@ -659,14 +723,16 @@ impl Greeter {
             vec![
                 El::spacer(),
                 El::text(now.format("%H:%M").to_string(), Type::Headline)
-                    .weight(600.0)
+                    .weight(300.0)
                     .tabular()
                     .rolling()
                     .key("clock"),
-                El::text(now.format("%A, %-d %B").to_string(), Type::Title).ink(Ink::OnSurfaceVariant),
+                El::text(now.format("%A, %-d %B").to_string().to_uppercase(), Type::Label)
+                    .weight(500.0)
+                    .ink(Ink::OnSurfaceVariant),
                 El::column(sizes.gap, lines)
-                    .padding(Edges::xy(0.0, sizes.pad))
-                    .width(Size::Fixed(360.0))
+                    .padding(Edges::xy(0.0, sizes.pad * 1.5))
+                    .width(Size::Fixed(340.0))
                     .key("card"),
                 El::spacer(),
                 El::row(sizes.gap, power).key("powers"),
@@ -689,6 +755,12 @@ fn now_ms() -> u64 {
 /// How long a wrong answer shakes it, seconds, and how far, logical pixels.
 const SHAKE: f64 = 0.45;
 const SHAKE_FAR: f32 = 14.0;
+/// Entrance curtain fade-in, late backdrop fade-in, login outro, and max
+/// backdrop wait before lifting the curtain (matching `lock.rs`).
+const CURTAIN_FOR: f64 = 0.40;
+const BACKDROP_FOR: f64 = 0.30;
+const OUTRO_FOR: f64 = 0.28;
+const ART_WAIT: f64 = 0.25;
 
 impl Shell for Greeter {
     type Key = Place;
@@ -707,11 +779,19 @@ impl Shell for Greeter {
         match message {
             Message::Greetd(response) => self.answered(ui, response),
             Message::Power(power) => self.power = power,
-            Message::Backdrop(Some(pic)) => match ui.image(&pic) {
-                Ok(image) => self.backdrop = Some(image),
-                Err(error) => tracing::warn!(%error, "greeter backdrop not uploaded"),
-            },
-            Message::Backdrop(None) => {}
+            Message::Backdrop(Some(pic)) => {
+                self.backdrop_ready = true;
+                match ui.image(&pic) {
+                    Ok(image) => {
+                        self.backdrop = Some(image);
+                        if self.curtain_from.is_none() {
+                            self.backdrop_alpha = 1.0;
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "greeter backdrop not uploaded"),
+                }
+            }
+            Message::Backdrop(None) => self.backdrop_ready = true,
             Message::Avatar(user, avatar) => {
                 if user == self.user.trim() {
                     self.avatar = avatar;
@@ -723,6 +803,9 @@ impl Shell for Greeter {
     }
 
     fn input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
+        if self.started {
+            return;
+        }
         let response = self.tree.input(input);
         for message in response.messages {
             self.apply(message);
@@ -744,6 +827,31 @@ impl Shell for Greeter {
     }
 
     fn update(&mut self, _: Place, time: &FrameTime) -> bool {
+        let speed = f64::from(self.theme.motion.speed.max(0.1));
+        let mut moving = false;
+        if self.curtain > 0.0 {
+            let started_at = *self.started_at.get_or_insert(time.now);
+            if self.backdrop_ready || (time.now - started_at) >= ART_WAIT {
+                let from = *self.curtain_from.get_or_insert(time.now);
+                let ct = ((time.now - from) * speed / CURTAIN_FOR).clamp(0.0, 1.0) as f32;
+                self.curtain = (1.0 - ct) * (1.0 - ct);
+                moving |= ct < 1.0;
+            } else {
+                moving = true;
+            }
+        }
+        if self.backdrop.is_some() && self.backdrop_alpha < 1.0 {
+            let from = *self.backdrop_from.get_or_insert(time.now);
+            let at = ((time.now - from) * speed / BACKDROP_FOR).clamp(0.0, 1.0);
+            self.backdrop_alpha = face::ease_out(at as f32);
+            moving |= at < 1.0;
+        }
+        if self.started && self.outro < 1.0 {
+            let from = *self.outro_from.get_or_insert(time.now);
+            let at = ((time.now - from) * speed / OUTRO_FOR).clamp(0.0, 1.0);
+            self.outro = at as f32;
+            moving |= at < 1.0;
+        }
         let shaking = match self.shake {
             Some(from) => {
                 let from = from.unwrap_or(time.now);
@@ -759,7 +867,7 @@ impl Shell for Greeter {
             }
             None => false,
         };
-        self.tree.update(time.dt as f32, time.now, &self.theme) | shaking
+        self.tree.update(time.dt as f32, time.now, &self.theme) | shaking | moving
     }
 
     fn layout(&mut self, _: Place, view: &View, text: &mut Text) {
@@ -778,14 +886,25 @@ impl Shell for Greeter {
     fn render(&self, _: Place, frame: &mut Frame) {
         let view = frame.view();
         let full = Rect::new(0.0, 0.0, view.width, view.height);
-        frame.fill(full, 0.0, self.theme.colors.surface);
+        let ground = self.theme.colors.surface_container_lowest;
+        frame.fill(full, 0.0, ground);
         if let Some(backdrop) = &self.backdrop {
+            frame.alpha(self.backdrop_alpha);
             frame.image(backdrop, full, 0.0);
-            frame.fill(full, 0.0, self.theme.colors.surface.alpha(0.45));
+            frame.alpha(1.0);
+            frame.fill(full, 0.0, ground.alpha(0.45 * self.backdrop_alpha));
         }
-        frame.set_offset(self.aside, 0.0);
+        let out_t = self.outro.clamp(0.0, 1.0);
+        let out_e = out_t * out_t * (3.0 - 2.0 * out_t);
+        frame.alpha(1.0 - out_e);
+        frame.set_offset(self.aside, -24.0 * out_e);
         self.tree.paint(frame, &self.theme);
         frame.set_offset(0.0, 0.0);
+        frame.alpha(1.0);
+        let veil = self.curtain.max(out_e * out_e);
+        if veil > 0.001 {
+            frame.fill(full, 0.0, Color([0.0, 0.0, 0.0, veil]));
+        }
     }
 
     // The compositor closing it changes nothing: only a login ends it.
