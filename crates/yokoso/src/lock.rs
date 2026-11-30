@@ -146,6 +146,22 @@ impl Entry {
         self.typed = String::with_capacity(LONGEST + 8);
     }
 
+    /// Takes what is typed for PAM, if idle/wrong and non-empty.
+    pub fn submit(&mut self) -> Option<Secret> {
+        if self.state != State::Checking && !self.typed.is_empty() {
+            self.state = State::Checking;
+            let password = Secret::take(&mut self.typed);
+            self.typed = String::with_capacity(LONGEST + 8);
+            return Some(password);
+        }
+        None
+    }
+
+    /// The typed password when explicitly revealed by the user.
+    fn revealed(&self) -> &str {
+        &self.typed
+    }
+
     /// A key: what it does to what is typed. Return gives the password to
     /// check, and leaves the field empty.
     pub fn key(&mut self, key: &Key) -> Option<Secret> {
@@ -287,6 +303,10 @@ pub struct Lock {
     shake_due: bool,
     shake_from: Option<f64>,
     shake: f32,
+    /// Password reveal toggle and clickable field controls.
+    reveal: bool,
+    eye_rect: Cell<Option<Rect>>,
+    submit_rect: Cell<Option<Rect>>,
 }
 
 impl Lock {
@@ -336,6 +356,9 @@ impl Lock {
             shake_due: false,
             shake_from: None,
             shake: 0.0,
+            reveal: false,
+            eye_rect: Cell::new(None),
+            submit_rect: Cell::new(None),
         }
     }
 
@@ -587,12 +610,30 @@ impl Shell for Lock {
                     ui.dirty_all();
                 }
             }
+            Input::Press { button: 0x110, x, y } if Some(key) == self.field_on() && !self.unlocking => {
+                if self.eye_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                    self.reveal = !self.reveal;
+                    ui.dirty_all();
+                } else if self.submit_rect.get().is_some_and(|r| r.contains(*x, *y))
+                    && let Some(password) = self.entry.submit()
+                {
+                    self.reveal = false;
+                    self.dot_times.clear();
+                    let sent = self.passwords.as_ref().is_some_and(|to| to.send(password).is_ok());
+                    if !sent {
+                        self.entry
+                            .answered(Outcome::Error("The password cannot be checked".into()));
+                    }
+                    ui.dirty_all();
+                }
+            }
             Input::Key(pressed) => {
                 if self.unlocking {
                     return;
                 }
                 let before = (self.entry.len(), self.entry.state.clone(), self.entry.caps_lock);
                 if let Some(password) = self.entry.key(pressed) {
+                    self.reveal = false;
                     let sent = self.passwords.as_ref().is_some_and(|to| to.send(password).is_ok());
                     if !sent {
                         // No thread to ask: a no, as any failure is.
@@ -601,6 +642,9 @@ impl Shell for Lock {
                     }
                 }
                 let len = self.entry.len();
+                if len == 0 {
+                    self.reveal = false;
+                }
                 if len > self.dot_times.len() {
                     let now = self.now;
                     self.dot_times.resize(len, now);
@@ -689,12 +733,14 @@ impl Shell for Lock {
             Power::Battery(battery) if self.config.lock.show_battery => Some(format!("{:.0}%", battery.percentage)),
             _ => None,
         };
-        let wanted: [(&'static str, Option<String>, f32, f32); 9] = [
+        let revealed = (field && self.reveal && self.entry.len() > 0).then(|| self.entry.revealed().to_owned());
+        let wanted: [(&'static str, Option<String>, f32, f32); 10] = [
             ("time", Some(self.says.0.clone()), 120.0, 300.0),
             ("date", Some(self.says.1.to_uppercase()), 15.0, 500.0),
             ("user", field.then(|| self.user.clone()), 20.0, 600.0),
             ("initials", field.then(|| self.initials.clone()), 32.0, 600.0),
             ("empty", field.then(|| empty.to_owned()), 16.0, 400.0),
+            ("revealed", revealed, 16.0, 400.0),
             ("status", self.status().filter(|_| field), 14.0, 400.0),
             ("layout", self.layout_name().filter(|_| field), 13.0, 600.0),
             ("battery", pct, 13.0, 500.0),
@@ -901,6 +947,7 @@ impl Shell for Lock {
                 SUBMIT,
                 SUBMIT,
             );
+            self.submit_rect.set(Some(btn));
             let active = typed > 0 || checking;
             let btn_bg = if active {
                 colors.primary.alpha(0.88 * field_a)
@@ -925,9 +972,32 @@ impl Shell for Lock {
                 btn_fg,
             );
 
+            // Eye toggle to reveal/hide the typed password, just left of submit.
+            let eye_box = 28.0;
+            let eye = Rect::new(
+                btn.x - 4.0 - eye_box,
+                field.y + (field.h - eye_box) / 2.0,
+                eye_box,
+                eye_box,
+            );
+            self.eye_rect.set(Some(eye));
+            let eye_s = 18.0;
+            frame.icon(
+                if self.reveal { "eye-off" } else { "eye" },
+                Rect::new(
+                    eye.x + (eye.w - eye_s) / 2.0,
+                    eye.y + (eye.h - eye_s) / 2.0,
+                    eye_s,
+                    eye_s,
+                ),
+                colors
+                    .on_surface_variant
+                    .alpha((if self.reveal { 0.95 } else { 0.65 }) * field_a),
+            );
+
             let layout = line("layout");
             let right_edge = if let Some(layout) = layout {
-                let lx = btn.x - 10.0 - layout.width();
+                let lx = eye.x - 8.0 - layout.width();
                 frame.text(
                     layout,
                     lx,
@@ -936,7 +1006,7 @@ impl Shell for Lock {
                 );
                 lx - 10.0
             } else {
-                btn.x - 10.0
+                eye.x - 8.0
             };
             let left_x = field.x + 22.0;
             let room = (right_edge - left_x).max(0.0);
@@ -950,6 +1020,22 @@ impl Shell for Lock {
                         colors.on_surface_variant.alpha(0.75 * field_a),
                     );
                 }
+            } else if self.reveal
+                && let Some(shown) = line("revealed")
+            {
+                let clip = frame.clip_within(Rect::new(left_x, field.y, room, field.h));
+                let tx = if shown.width() > room {
+                    left_x + room - shown.width()
+                } else {
+                    left_x
+                };
+                frame.text(
+                    shown,
+                    tx,
+                    field.y + (field.h - shown.height()) / 2.0,
+                    colors.on_surface.alpha(field_a),
+                );
+                frame.clip(clip);
             } else {
                 // Left-aligned dots; newly typed dots pop in, checking pulses in a wave.
                 let fit = ((room + DOT_GAP) / (DOT + DOT_GAP)).floor().max(1.0) as usize;

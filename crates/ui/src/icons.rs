@@ -193,10 +193,15 @@ const SET: &[(&str, &str)] = &[
         "padlock",
         r#"<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>"#,
     ),
-    // An eye, open: the session kept awake.
+    // An eye, open: the session kept awake, or a password revealed.
     (
         "eye",
         r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>"#,
+    ),
+    // An eye crossed out: a password hidden.
+    (
+        "eye-off",
+        r#"<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM4 4l16 16"/><circle cx="12" cy="12" r="3"/>"#,
     ),
     // A padlock: the screen locked.
     (

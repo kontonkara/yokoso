@@ -5,6 +5,7 @@
 //! the right one starts the session and the greeter is gone.
 
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
@@ -327,6 +328,10 @@ pub struct Greeter {
     status_scale: f32,
     host_line: Option<Paragraph>,
     bat_line: Option<(String, Paragraph)>,
+    /// Password reveal toggle and clickable field controls.
+    reveal: bool,
+    eye_rect: Cell<Option<Rect>>,
+    submit_rect: Cell<Option<Rect>>,
 }
 
 impl Greeter {
@@ -400,6 +405,9 @@ impl Greeter {
             status_scale: 0.0,
             host_line: None,
             bat_line: None,
+            reveal: false,
+            eye_rect: Cell::new(None),
+            submit_rect: Cell::new(None),
         }
     }
 
@@ -615,6 +623,7 @@ impl Greeter {
             Msg::User(text) => self.user = text,
             Msg::Begin => {
                 self.editing_user = self.user.trim().is_empty();
+                self.reveal = false;
                 self.told.clear();
                 self.restart();
             }
@@ -622,6 +631,7 @@ impl Greeter {
                 if let Some(user) = self.users.get(at) {
                     self.user = user.clone();
                     self.editing_user = false;
+                    self.reveal = false;
                     self.told.clear();
                     self.restart();
                 }
@@ -629,6 +639,7 @@ impl Greeter {
             Msg::Answer(text) => self.answer = text,
             Msg::Send => {
                 if self.question.is_some() && self.asked.is_none() {
+                    self.reveal = false;
                     self.told.clear();
                     let response = Some(std::mem::take(&mut self.answer));
                     self.question = None;
@@ -692,7 +703,11 @@ impl Greeter {
             .on_submit(Msg::Send)
             .width(Size::Fill(1.0))
             .key("answer");
-        let answer = if secret { answer.password() } else { answer };
+        let answer = if secret && !self.reveal {
+            answer.password()
+        } else {
+            answer
+        };
         let avatar = if let Some(pic) = &self.avatar {
             El::picture(pic.clone())
                 .width(Size::Fixed(96.0))
@@ -851,6 +866,20 @@ impl Shell for Greeter {
     fn input(&mut self, ui: &mut Ui<Self>, key: Place, input: &Input) {
         if self.started {
             return;
+        }
+        let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);
+        if !menu_open && let Input::Press { button: 0x110, x, y } = input {
+            if self.eye_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                self.reveal = !self.reveal;
+                self.stale = true;
+                ui.dirty(key);
+                return;
+            }
+            if self.submit_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                self.apply(Msg::Send);
+                ui.dirty(key);
+                return;
+            }
         }
         let response = self.tree.input(input);
         for message in response.messages {
@@ -1014,8 +1043,9 @@ impl Shell for Greeter {
                 self.theme.colors.on_surface_variant,
             );
         }
-        // Circular submit arrow inside the right end of the password pill,
-        // matching the lock screen (hidden while the session popup covers it).
+        // Circular submit arrow and eye toggle inside the right end of the
+        // password pill, matching the lock screen (hidden while the session
+        // popup covers it).
         let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);
         if !menu_open && let Some(field) = self.tree.rect_of("answer") {
             let colors = &self.theme.colors;
@@ -1026,6 +1056,7 @@ impl Shell for Greeter {
                 submit,
                 submit,
             );
+            self.submit_rect.set(Some(btn));
             let active = !self.answer.is_empty() || self.asked.is_some();
             let bg = if active {
                 colors.primary.alpha(0.88)
@@ -1049,6 +1080,33 @@ impl Shell for Greeter {
                 ),
                 fg,
             );
+            let secret = self.question.as_ref().is_none_or(|(ask, _)| *ask == Ask::Secret);
+            if secret {
+                let eye_box = 28.0;
+                let eye = Rect::new(
+                    btn.x - 4.0 - eye_box,
+                    field.y + (field.h - eye_box) / 2.0,
+                    eye_box,
+                    eye_box,
+                );
+                self.eye_rect.set(Some(eye));
+                let eye_s = 18.0;
+                frame.icon(
+                    if self.reveal { "eye-off" } else { "eye" },
+                    Rect::new(
+                        eye.x + (eye.w - eye_s) / 2.0,
+                        eye.y + (eye.h - eye_s) / 2.0,
+                        eye_s,
+                        eye_s,
+                    ),
+                    colors.on_surface_variant.alpha(if self.reveal { 0.95 } else { 0.65 }),
+                );
+            } else {
+                self.eye_rect.set(None);
+            }
+        } else {
+            self.submit_rect.set(None);
+            self.eye_rect.set(None);
         }
         frame.set_offset(0.0, 0.0);
         frame.alpha(1.0);
