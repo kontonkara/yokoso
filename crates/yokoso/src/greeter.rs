@@ -689,12 +689,15 @@ impl Greeter {
             .height(Size::Fixed(96.0));
             El::press(0.0, vec![badge], None)
                 .selected(true)
+                .pill()
                 .width(Size::Fixed(96.0))
                 .height(Size::Fixed(96.0))
         };
         let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
         let names = self.sessions.iter().map(|session| session.name.clone()).collect();
-        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session)).key("session");
+        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session))
+            .height(Size::Fixed(32.0))
+            .key("session");
         let session_row = El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0));
         let mut lines = vec![avatar_row, user, session_row, answer];
         lines.extend(self.told.iter().map(|(wrong, text)| {
@@ -717,6 +720,7 @@ impl Greeter {
                 )
                 .align(Align::Center)
                 .selected(true)
+                .pill()
                 .width(Size::Fixed(44.0))
                 .height(Size::Fixed(44.0))
                 .key(("power", at))
@@ -736,7 +740,12 @@ impl Greeter {
                     .weight(500.0)
                     .ink(Ink::OnSurfaceVariant),
                 El::column(sizes.gap, lines)
-                    .padding(Edges::xy(0.0, sizes.pad * 1.5))
+                    .padding(Edges {
+                        top: 44.0,
+                        bottom: 16.0,
+                        left: 0.0,
+                        right: 0.0,
+                    })
                     .width(Size::Fixed(340.0))
                     .key("card"),
                 El::spacer(),

@@ -749,7 +749,8 @@ fn paint_press<M>(
 ) {
     let colors = &theme.colors;
     let press_value = state.press.value.clamp(0.0, 1.2);
-    let radius = (rect.h / 2.0).min(theme.sizes.radius) * (1.0 - 0.25 * press_value);
+    let max_radius = if press.pill { rect.h / 2.0 } else { theme.sizes.radius };
+    let radius = (rect.h / 2.0).min(max_radius) * (1.0 - 0.25 * press_value);
     let selected = state.value.value.clamp(0.0, 1.0);
     if selected > 0.0 {
         frame.fill(rect, radius, colors.secondary_container.alpha(selected));

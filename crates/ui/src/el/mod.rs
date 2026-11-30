@@ -256,6 +256,8 @@ pub struct PressEl<M> {
     pub on_scroll: Option<std::rc::Rc<dyn Fn(f32) -> M>>,
     /// Shown as chosen: the button of the panel open now.
     pub selected: bool,
+    /// Full pill (or circle when square) regardless of `theme.sizes.radius`.
+    pub pill: bool,
     /// Waiting on the system: it pulses meanwhile.
     pub pending: bool,
     /// It can be taken by the pointer to a drop zone of its group: `item`
@@ -724,6 +726,7 @@ impl<M> El<M> {
             on_secondary: None,
             on_scroll: None,
             selected: false,
+            pill: false,
             pending: false,
             drag: None,
             on_arrows: None,
@@ -803,6 +806,14 @@ impl<M> El<M> {
     pub fn selected(mut self, selected: bool) -> Self {
         if let Kind::Press(press) = &mut self.kind {
             press.selected = selected;
+        }
+        self
+    }
+
+    /// For a pressed group: full pill (or circle when square).
+    pub fn pill(mut self) -> Self {
+        if let Kind::Press(press) = &mut self.kind {
+            press.pill = true;
         }
         self
     }
