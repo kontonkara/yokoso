@@ -8,6 +8,7 @@ use std::{collections::HashSet, time::Duration};
 
 use yokoso_ui::{
     el::{Align, Edges, El, Ink, Size, Type},
+    picture::Picture,
     theme::Theme,
 };
 
@@ -212,18 +213,27 @@ pub fn view(
         let made: Vec<RowView> = rows
             .iter()
             .map(|row| match row {
-                Row::App { app, count, folded } => RowView::App {
-                    app: app.clone(),
-                    count: *count,
-                    folded: *folded,
-                    muted: quiet_apps.contains(app),
-                },
+                Row::App { app, count, folded } => {
+                    let icon = list
+                        .iter()
+                        .rev()
+                        .find(|note| note.app == *app && note.icon.is_some())
+                        .and_then(|note| note.icon.clone());
+                    RowView::App {
+                        app: app.clone(),
+                        icon,
+                        count: *count,
+                        folded: *folded,
+                        muted: quiet_apps.contains(app),
+                    }
+                }
                 Row::Note(n) => {
                     let note = &list[*n];
                     RowView::Note {
                         id: note.id,
                         summary: note.summary.clone(),
                         body: note.body.replace('\n', " "),
+                        image: note.image.clone(),
                         when: when(note.at),
                         opens: note.default_action,
                     }
@@ -255,6 +265,7 @@ pub fn view(
 enum RowView {
     App {
         app: String,
+        icon: Option<Picture>,
         count: usize,
         folded: bool,
         muted: bool,
@@ -263,6 +274,7 @@ enum RowView {
         id: u32,
         summary: String,
         body: String,
+        image: Option<Picture>,
         when: String,
         opens: bool,
     },
@@ -289,11 +301,21 @@ impl RowView {
         match self {
             Self::App {
                 app,
+                icon,
                 count,
                 folded,
                 muted,
             } => {
                 let name = if app.is_empty() { "Unnamed" } else { app.as_str() };
+                let badge = match icon {
+                    Some(pic) => El::picture(pic.clone())
+                        .width(Size::Fixed(18.0))
+                        .height(Size::Fixed(18.0)),
+                    None => El::icon("bell")
+                        .ink(faint)
+                        .width(Size::Fixed(18.0))
+                        .height(Size::Fixed(18.0)),
+                };
                 let mute = El::press(
                     0.0,
                     vec![El::icon(if *muted { "bell-off" } else { "bell" }).ink(if *muted {
@@ -310,6 +332,7 @@ impl RowView {
                     8.0,
                     vec![
                         El::icon(if *folded { "chevron-right" } else { "chevron-down" }).ink(faint),
+                        badge,
                         El::text(name, Type::Body).weight(600.0).ellipsis(),
                         El::text(count.to_string(), Type::Label).ink(faint).tabular(),
                         El::spacer().width(Size::Fill(1.0)),
@@ -328,6 +351,7 @@ impl RowView {
                 id,
                 summary,
                 body,
+                image,
                 when,
                 opens,
             } => {
@@ -335,24 +359,27 @@ impl RowView {
                 if !body.is_empty() {
                     words.push(El::text(body.clone(), Type::Label).ink(faint).ellipsis());
                 }
-                El::press(
-                    8.0,
-                    vec![
-                        El::column(2.0, words).width(Size::Fill(1.0)),
-                        El::text(when.clone(), Type::Small).ink(faint),
-                        close(Msg::HistoryRemove(*id), format!("remove {id}")),
-                    ],
-                    opens.then_some(Msg::HistoryOpen(*id)),
-                )
-                .on_secondary(Msg::HistoryRemove(*id))
-                .align(Align::Center)
-                .key(("note", *id))
-                .padding(Edges {
-                    left: 24.0,
-                    ..Edges::default()
-                })
-                .width(Size::Fill(1.0))
-                .height(Size::Fixed(ROW))
+                let mut row = Vec::new();
+                if let Some(pic) = image {
+                    row.push(
+                        El::picture(pic.clone())
+                            .width(Size::Fixed(28.0))
+                            .height(Size::Fixed(28.0)),
+                    );
+                }
+                row.push(El::column(2.0, words).width(Size::Fill(1.0)));
+                row.push(El::text(when.clone(), Type::Small).ink(faint));
+                row.push(close(Msg::HistoryRemove(*id), format!("remove {id}")));
+                El::press(8.0, row, opens.then_some(Msg::HistoryOpen(*id)))
+                    .on_secondary(Msg::HistoryRemove(*id))
+                    .align(Align::Center)
+                    .key(("note", *id))
+                    .padding(Edges {
+                        left: 24.0,
+                        ..Edges::default()
+                    })
+                    .width(Size::Fill(1.0))
+                    .height(Size::Fixed(ROW))
             }
         }
     }

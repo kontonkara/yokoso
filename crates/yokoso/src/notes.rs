@@ -102,21 +102,26 @@ impl Store {
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        let mut icons = crate::icon_theme::Lookup::desktop();
         let list = file
             .kept
             .into_iter()
             .enumerate()
-            .map(|(n, kept)| Notification {
-                // Ids of their own, below any the server gives.
-                id: u32::MAX - n as u32,
-                app: kept.app,
-                desktop: kept.desktop,
-                summary: kept.summary,
-                body: kept.body,
-                icon_name: kept.icon,
-                urgency: kept.urgency,
-                at: kept.at,
-                ..Notification::default()
+            .map(|(n, kept)| {
+                let (icon_name, icon) = crate::notify::resolve_icon(&kept.icon, &kept.desktop, &kept.app, &mut icons);
+                Notification {
+                    // Ids of their own, below any the server gives.
+                    id: u32::MAX - n as u32,
+                    app: kept.app,
+                    desktop: kept.desktop,
+                    summary: kept.summary,
+                    body: kept.body,
+                    icon,
+                    icon_name,
+                    urgency: kept.urgency,
+                    at: kept.at,
+                    ..Notification::default()
+                }
             })
             .collect();
         Self {

@@ -184,9 +184,79 @@ fn hint<T: TryFrom<Variant<'static>>>(hints: &HashMap<String, OwnedVariant>, key
 
 /// A picture named by a path, a file URL or an icon name.
 fn picture(name: &str, icons: &mut Lookup) -> Option<Picture> {
+    if name.is_empty() {
+        return None;
+    }
     let name = name.strip_prefix("file://").unwrap_or(name);
     let path = icons.find(name, PICTURE_PIXELS, None)?;
     Picture::load(&path, PICTURE_PIXELS)
+}
+
+/// The `Icon=` field of `<id>.desktop` in the XDG applications directories.
+fn desktop_icon(id: &str) -> Option<String> {
+    let id = id.trim().strip_suffix(".desktop").unwrap_or(id.trim());
+    if id.is_empty() || id.contains('/') {
+        return None;
+    }
+    let file = format!("{id}.desktop");
+    for dir in crate::apps::dirs() {
+        let Ok(text) = std::fs::read_to_string(dir.join(&file)) else {
+            continue;
+        };
+        let mut in_entry = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_entry = line == "[Desktop Entry]";
+            } else if in_entry
+                && let Some((key, value)) = line.split_once('=')
+                && key.trim() == "Icon"
+            {
+                let icon = value.trim();
+                if !icon.is_empty() {
+                    return Some(icon.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Resolves a notification's app icon by trying `app_icon`, `desktop` (both
+/// directly and via its `.desktop` file's `Icon=` key), and `app` (lowercased
+/// and hyphenated). Returns `(resolved_icon_name, picture)`.
+pub fn resolve_icon(app_icon: &str, desktop: &str, app: &str, icons: &mut Lookup) -> (String, Option<Picture>) {
+    let mut tried = Vec::new();
+    let mut push = |candidate: String| {
+        if !candidate.is_empty() && !tried.contains(&candidate) {
+            tried.push(candidate);
+        }
+    };
+    push(app_icon.trim().to_owned());
+    push(desktop.trim().to_owned());
+    if let Some(from_desktop) = desktop_icon(desktop) {
+        push(from_desktop);
+    }
+    let lower = app.trim().to_lowercase();
+    if !lower.is_empty() {
+        let slug = lower.replace(' ', "-");
+        push(lower);
+        if let Some(from_app) = desktop_icon(&slug) {
+            push(from_app);
+        }
+        push(slug);
+    }
+    for name in &tried {
+        if let Some(pic) = picture(name, icons) {
+            return (name.clone(), Some(pic));
+        }
+    }
+    let fallback = if !app_icon.is_empty() {
+        app_icon.to_owned()
+    } else {
+        desktop.to_owned()
+    };
+    (fallback, None)
 }
 
 /// A notification from what `Notify` was given; `id` is the one it gets.
@@ -212,12 +282,7 @@ fn notification(
     let image = hint::<ImageData>(hints, &["image-data", "image_data", "icon_data"])
         .and_then(|data| image(&data))
         .or_else(|| hint::<String>(hints, &["image-path", "image_path"]).and_then(|name| picture(&name, icons)));
-    let icon_name = if app_icon.is_empty() {
-        desktop.clone()
-    } else {
-        app_icon.to_owned()
-    };
-    let icon = picture(&icon_name, icons);
+    let (icon_name, icon) = resolve_icon(app_icon, &desktop, app, icons);
     let mut pairs = Vec::new();
     let mut default_action = false;
     let mut reply = None;
