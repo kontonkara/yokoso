@@ -21,7 +21,7 @@ use yokoso_ui::{
     },
     el::{Align, Edges, El, Ink, Size, Type, tree::Tree},
     image::Image,
-    input::Input,
+    input::{Input, KeyState, Keysym},
     motion::Mode,
     picture::Picture,
     text::{Paragraph, Style, Text},
@@ -347,6 +347,8 @@ pub struct Greeter {
     user_shift: f32,
     user_fade: f32,
     sender: Option<channel::Sender<Message>>,
+    /// Currently chosen output index when cycling screens with F4.
+    screen_idx: usize,
 }
 
 impl Greeter {
@@ -432,6 +434,7 @@ impl Greeter {
             user_shift: 0.0,
             user_fade: 1.0,
             sender: None,
+            screen_idx: 0,
         }
     }
 
@@ -947,6 +950,17 @@ impl Shell for Greeter {
             if matches!(input, Input::Press { .. } | Input::Key(_)) {
                 return;
             }
+        }
+        if let Input::Key(pressed) = input
+            && pressed.state == KeyState::Pressed
+            && pressed.keysym == Keysym::F4
+        {
+            let outputs = ui.outputs();
+            if outputs.len() > 1 {
+                self.screen_idx = (self.screen_idx + 1) % outputs.len();
+                ui.fullscreen_on(Place::Screen, outputs[self.screen_idx].id);
+            }
+            return;
         }
         let menu_open = self.tree.state_of("session").is_some_and(|s| s.value.value > 0.01);
         if !menu_open && let Input::Press { button: 0x110, x, y } = input {

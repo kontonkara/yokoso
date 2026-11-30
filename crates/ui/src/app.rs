@@ -579,6 +579,17 @@ impl<S: Shell> Ui<S> {
         }
     }
 
+    /// Moves the fullscreen window `key` onto `output`, when known.
+    pub fn fullscreen_on(&mut self, key: S::Key, output: OutputId) {
+        if !self.full.contains(&key) {
+            self.full.push(key);
+        }
+        let wl = self.outputs.iter().find(|(out, _)| out.id == output).map(|(_, wl)| wl);
+        if let Some(Role::Window(window)) = self.surfaces.iter().find(|s| s.key == key).map(|s| &s.role) {
+            window.set_fullscreen(wl);
+        }
+    }
+
     /// `key`'s surface, while it has one.
     pub(crate) fn wl_surface(&self, key: S::Key) -> Option<wl_surface::WlSurface> {
         self.surfaces.iter().find(|s| s.key == key).map(|s| s.wl().clone())
