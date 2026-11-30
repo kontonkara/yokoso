@@ -63,6 +63,7 @@ pub fn settle<M>(kind: &Kind<M>, state: &mut State) -> bool {
         Kind::Toggle { on, .. } => Some(if *on { 1.0 } else { 0.0 }),
         Kind::Slider(slider) => Some(slider.fraction(slider.value)),
         Kind::Tile(tile) => Some(if tile.on { 1.0 } else { 0.0 }),
+        Kind::Press(press) => Some(if press.selected { 1.0 } else { 0.0 }),
         _ => None,
     };
     if let Some(target) = target {
@@ -749,8 +750,9 @@ fn paint_press<M>(
     let colors = &theme.colors;
     let press_value = state.press.value.clamp(0.0, 1.2);
     let radius = (rect.h / 2.0).min(theme.sizes.radius) * (1.0 - 0.25 * press_value);
-    if press.selected {
-        frame.fill(rect, radius, colors.secondary_container);
+    let selected = state.value.value.clamp(0.0, 1.0);
+    if selected > 0.0 {
+        frame.fill(rect, radius, colors.secondary_container.alpha(selected));
     }
     // Only what a click does something to lights up under the pointer: a
     // group that hears the wheel alone stays as it is.

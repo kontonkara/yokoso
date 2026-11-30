@@ -553,10 +553,11 @@ impl<M: Clone> Tree<M> {
         let off = theme.motion.mode == crate::motion::Mode::Off;
         let feel = theme.motion.feel(Part::Micro);
         let content = theme.motion.feel(Part::Content);
-        // Icons pop on a bouncy spring, but for reduced and off motion.
-        // Digits roll in and settle, never past their place.
-        let mut roll = feel;
-        roll.params.damping = roll.params.damping.max(1.0);
+        // Digits roll and gliding elements slide in and settle, never past
+        // their place. Icons pop on a bouncy spring, but for reduced and off
+        // motion.
+        let mut settled = feel;
+        settled.params.damping = settled.params.damping.max(1.0);
         let mut pop = feel;
         pop.params = crate::motion::Preset::Bouncy.params();
         if theme.motion.mode == crate::motion::Mode::Reduced {
@@ -574,7 +575,7 @@ impl<M: Clone> Tree<M> {
                 }
             }
             moving |= state.appear.step(dt, &content);
-            moving |= state.roll.step(dt, &roll);
+            moving |= state.roll.step(dt, &settled);
             for end in &mut state.ends {
                 moving |= end.step(dt, &feel);
             }
@@ -588,7 +589,7 @@ impl<M: Clone> Tree<M> {
             }
             moving |= state.pop.step(dt, &pop);
             for spring in &mut state.place {
-                moving |= spring.step(dt, &feel);
+                moving |= spring.step(dt, &settled);
             }
         }
         self.show_due_tip(now);
@@ -1372,6 +1373,9 @@ impl<M: Clone> Tree<M> {
         // coming in or fading away less, and less and more again while a
         // press waits on the system, its icon and words pulsing.
         let mut passed: Vec<f32> = Vec::with_capacity(self.nodes.len());
+        // A gliding element whose size is still moving clips its children to
+        // its animated bounds so newly revealed text does not spill outside.
+        let mut glide_clips: Vec<Option<Rect>> = Vec::with_capacity(self.nodes.len());
         for (((el, id, _), node), &rect) in all.iter().zip(&self.nodes).zip(&shown) {
             let Some(state) = self.states.get(id) else { continue };
             let focused = state.focus.value > 0.0;
@@ -1387,6 +1391,12 @@ impl<M: Clone> Tree<M> {
                 _ => 1.0,
             };
             passed.push(here * pulse);
+            let from_glide = node.parent.and_then(|parent| glide_clips[parent]);
+            let own_glide = (el.glide && (state.place[2].is_moving() || state.place[3].is_moving())).then_some(rect);
+            glide_clips.push(match (from_glide, own_glide) {
+                (Some(a), Some(b)) => Some(a.intersect(&b)),
+                (a, b) => a.or(b),
+            });
             if here < 1.0 || came < 1.0 {
                 frame.alpha(base_alpha * here);
                 frame.set_offset(base_offset.0, base_offset.1 + (1.0 - came) * 14.0);
@@ -1394,10 +1404,10 @@ impl<M: Clone> Tree<M> {
                 frame.alpha(base_alpha);
                 frame.set_offset(base_offset.0, base_offset.1);
             }
-            let want = match (outer, node.clip) {
-                (Some(outer), Some(own)) => Some(outer.intersect(&own)),
-                (outer, own) => outer.or(own),
-            };
+            let want = [outer, node.clip, from_glide]
+                .into_iter()
+                .flatten()
+                .reduce(|a, b| a.intersect(&b));
             if want != clip {
                 clip = want;
                 frame.clip(clip);

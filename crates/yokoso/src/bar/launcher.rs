@@ -1156,8 +1156,8 @@ impl Launcher {
                         .selected(mode == tab)
                         .padding(Edges::xy(7.0, 6.0))
                         .key(("tab", mode))
-                        .tooltip(name)
                         .glide()
+                        .tooltip(name)
                 })
                 .collect(),
         )
