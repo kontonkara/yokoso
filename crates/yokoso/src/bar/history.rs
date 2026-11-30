@@ -138,7 +138,14 @@ fn when(at: i64) -> String {
 
 /// The panel: its head with the quiet switch and a way to clear all, then
 /// the rows, or a word that there are none.
-pub fn view(list: &[Notification], rows: &[Row], quiet: bool, quiet_left: Option<Duration>, theme: &Theme) -> El<Msg> {
+pub fn view(
+    list: &[Notification],
+    rows: &[Row],
+    quiet: bool,
+    quiet_left: Option<Duration>,
+    quiet_apps: &HashSet<String>,
+    theme: &Theme,
+) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.6));
     let (dnd_text, dnd_ink) = match quiet_left {
         Some(left) => (span(left), Ink::Primary),
@@ -209,6 +216,7 @@ pub fn view(list: &[Notification], rows: &[Row], quiet: bool, quiet_left: Option
                     app: app.clone(),
                     count: *count,
                     folded: *folded,
+                    muted: quiet_apps.contains(app),
                 },
                 Row::Note(n) => {
                     let note = &list[*n];
@@ -249,6 +257,7 @@ enum RowView {
         app: String,
         count: usize,
         folded: bool,
+        muted: bool,
     },
     Note {
         id: u32,
@@ -278,8 +287,25 @@ impl RowView {
                 .padding(Edges::all(4.0))
         };
         match self {
-            Self::App { app, count, folded } => {
+            Self::App {
+                app,
+                count,
+                folded,
+                muted,
+            } => {
                 let name = if app.is_empty() { "Unnamed" } else { app.as_str() };
+                let mute = El::press(
+                    0.0,
+                    vec![El::icon(if *muted { "bell-off" } else { "bell" }).ink(if *muted {
+                        Ink::Primary
+                    } else {
+                        faint
+                    })],
+                    Some(Msg::HistoryQuiet(app.clone())),
+                )
+                .key(format!("quiet {app}"))
+                .padding(Edges::all(4.0))
+                .tooltip(if *muted { "Unmute app" } else { "Mute app" });
                 El::press(
                     8.0,
                     vec![
@@ -287,6 +313,7 @@ impl RowView {
                         El::text(name, Type::Body).weight(600.0).ellipsis(),
                         El::text(count.to_string(), Type::Label).ink(faint).tabular(),
                         El::spacer().width(Size::Fill(1.0)),
+                        mute,
                         close(Msg::HistoryClear(Some(app.clone())), format!("clear {app}")),
                     ],
                     Some(Msg::HistoryFold(app.clone())),

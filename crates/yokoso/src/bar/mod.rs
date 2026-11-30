@@ -133,6 +133,7 @@ pub enum Msg {
     /// The launcher, from its part.
     Launcher,
     HistoryFold(String),
+    HistoryQuiet(String),
     HistoryRemove(u32),
     HistoryOpen(u32),
     ToastOpen(u32),
@@ -263,6 +264,8 @@ pub struct Bar {
     brightness: Option<f32>,
     /// The apps folded away in the history.
     folded: std::collections::HashSet<String>,
+    /// Apps whose non-critical toasts are muted for this session.
+    quiet_apps: std::collections::HashSet<String>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -350,6 +353,7 @@ impl Bar {
             clips: clipboard::Clips::default(),
             backdrop: crate::wallpaper::Wallpaper::blurred(),
             folded: std::collections::HashSet::new(),
+            quiet_apps: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -825,6 +829,7 @@ impl Bar {
                 let notification = *notification;
                 let now = clock::now().format("%H:%M").to_string();
                 let quiet = self.notes.quiet
+                    || self.quiet_apps.contains(&notification.app)
                     || notes::within(&now, &settings.quiet_from, &settings.quiet_until)
                     || (settings.quiet_sharing && self.niri.casts > 0);
                 let (fate, command) = notes::fate(&notification, &settings.rules, quiet);
@@ -1549,6 +1554,12 @@ impl Bar {
             Msg::HistoryFold(app) => {
                 if !self.folded.remove(app) {
                     self.folded.insert(app.clone());
+                }
+                self.refresh_history(ui);
+            }
+            Msg::HistoryQuiet(app) => {
+                if !self.quiet_apps.remove(app) {
+                    self.quiet_apps.insert(app.clone());
                 }
                 self.refresh_history(ui);
             }
@@ -2657,6 +2668,7 @@ impl Shell for Bar {
                             &rows,
                             self.notes.quiet,
                             self.quiet_left(),
+                            &self.quiet_apps,
                             &self.theme,
                         )
                     }
