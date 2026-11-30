@@ -196,6 +196,8 @@ enum Row {
 pub enum ClipDo {
     /// The entry of this id copied again, then closed.
     Use(u64),
+    /// The entry of this id pinned or unpinned.
+    Pin(u64),
     /// The entry of this id forgotten.
     Drop(u64),
     /// All of it forgotten.
@@ -961,10 +963,13 @@ impl Launcher {
                 let history = self.clips.borrow();
                 let entry = history.list.iter().find(|entry| entry.id == id);
                 let (name, sub) = entry.map_or_else(Default::default, |entry| {
-                    (
-                        crate::clip::line(&entry.text),
-                        crate::clip::about(&entry.text, entry.at, now()),
-                    )
+                    let about = crate::clip::about(&entry.text, entry.at, now());
+                    let sub = if entry.pinned {
+                        format!("Pinned \u{b7} {about}")
+                    } else {
+                        about
+                    };
+                    (crate::clip::line(&entry.text), sub)
                 });
                 (None, "clipboard", name, Some(sub))
             }
@@ -1230,6 +1235,12 @@ impl Launcher {
                     };
                     self.turn(tabs[next]);
                     return Done::Redraw;
+                }
+                Keysym::p | Keysym::P if key.mods.ctrl && matches!(self.rows.get(self.chosen), Some(Row::Clip(_))) => {
+                    let Some(Row::Clip(id)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return Done::Clip(ClipDo::Pin(*id));
                 }
                 Keysym::Return | Keysym::KP_Enter
                     if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Clip(_))) =>

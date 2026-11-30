@@ -182,6 +182,10 @@ impl Bar {
                 self.clipboard_put(ui, id);
                 self.launcher_close(ui);
             }
+            ClipDo::Pin(id) => {
+                self.clips.history.borrow_mut().pin(id);
+                self.clipboard_changed(ui);
+            }
             ClipDo::Drop(id) => {
                 self.clips.history.borrow_mut().remove(id);
                 self.clipboard_changed(ui);

@@ -23,6 +23,9 @@ pub struct Entry {
     pub text: String,
     /// When, in seconds since the epoch.
     pub at: u64,
+    /// Pinned entries stay at the top and survive `clear` and size limits.
+    #[serde(default)]
+    pub pinned: bool,
     /// Its name while the shell runs: rows and commands go by it.
     #[serde(skip)]
     pub id: u64,
@@ -101,21 +104,56 @@ impl History {
         if secret || self.paused || bounds.size == 0 || !self.fits(&text, bounds) {
             return false;
         }
-        // The same thing copied again changes nothing but its time.
+        // The same thing copied again changes nothing if already first in its section.
         if self.list.first().is_some_and(|first| first.text == text) {
             return false;
         }
+        let was_pinned = self.list.iter().find(|e| e.text == text).is_some_and(|e| e.pinned);
         self.list.retain(|entry| entry.text != text);
+        let at = if was_pinned {
+            0
+        } else {
+            self.list.iter().take_while(|e| e.pinned).count()
+        };
         self.list.insert(
-            0,
+            at,
             Entry {
                 text,
                 at: now,
+                pinned: was_pinned,
                 id: self.next,
             },
         );
         self.next += 1;
-        self.list.truncate(bounds.size);
+        self.trim(bounds.size);
+        self.unsaved = true;
+        true
+    }
+
+    /// Trims unpinned entries past `size` while keeping pinned ones.
+    fn trim(&mut self, size: usize) {
+        while self.list.len() > size {
+            if let Some(last) = self.list.iter().rposition(|e| !e.pinned) {
+                self.list.remove(last);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Toggles pin on `id`, moving pinned entries to the top.
+    pub fn pin(&mut self, id: u64) -> bool {
+        let Some(pos) = self.list.iter().position(|e| e.id == id) else {
+            return false;
+        };
+        let mut entry = self.list.remove(pos);
+        entry.pinned = !entry.pinned;
+        let at = if entry.pinned {
+            0
+        } else {
+            self.list.iter().take_while(|e| e.pinned).count()
+        };
+        self.list.insert(at, entry);
         self.unsaved = true;
         true
     }
@@ -125,9 +163,14 @@ impl History {
         let at = self.list.iter().position(|entry| entry.id == id)?;
         let mut entry = self.list.remove(at);
         entry.at = now;
-        self.list.insert(0, entry);
+        let to = if entry.pinned {
+            0
+        } else {
+            self.list.iter().take_while(|e| e.pinned).count()
+        };
+        self.list.insert(to, entry);
         self.unsaved = true;
-        self.list.first()
+        self.list.get(to)
     }
 
     /// The entry `id` forgotten. True where there was one.
@@ -138,17 +181,18 @@ impl History {
         self.list.len() != before
     }
 
-    /// All of it forgotten.
+    /// All unpinned entries forgotten.
     pub fn clear(&mut self) {
-        self.unsaved |= !self.list.is_empty();
-        self.list.clear();
+        let before = self.list.len();
+        self.list.retain(|entry| entry.pinned);
+        self.unsaved |= self.list.len() != before;
     }
 
     /// The bounds changed: what is past them goes.
     pub fn bound(&mut self, bounds: Bounds) {
         let before = self.list.len();
         self.list.retain(|entry| entry.text.len() <= bounds.max_bytes);
-        self.list.truncate(bounds.size);
+        self.trim(bounds.size);
         self.unsaved |= self.list.len() != before;
     }
 
