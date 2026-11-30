@@ -21,6 +21,24 @@ let
         options.systemd.services = lib.mkOption { type = lib.types.attrsOf lib.types.anything; };
         options.systemd.tmpfiles.rules = lib.mkOption { type = lib.types.listOf lib.types.str; };
         options.environment.systemPackages = lib.mkOption { type = lib.types.listOf lib.types.package; };
+        options.environment.etc = lib.mkOption {
+          type = lib.types.attrsOf lib.types.anything;
+          default = { };
+        };
+        options.services.xserver.xkb = {
+          layout = lib.mkOption {
+            type = lib.types.str;
+            default = "us,ru";
+          };
+          variant = lib.mkOption {
+            type = lib.types.str;
+            default = "";
+          };
+          options = lib.mkOption {
+            type = lib.types.str;
+            default = "grp:alt_shift_toggle";
+          };
+        };
         config._module.args.pkgs = pkgs;
         config.services.yokoso = {
           enable = true;
@@ -50,5 +68,6 @@ runCommand "yokoso-nixos-module-check" { } ''
   test -n "$cfgdir"
   ${lib.getExe' yokoso "yokoso"} validate "$cfgdir/yokoso/config.toml"
   grep -q 'session = "niri"' "$cfgdir/yokoso/config.toml"
+  grep -q 'XKB_DEFAULT_LAYOUT=.*us,ru' ${wrapper}
   touch $out
 ''

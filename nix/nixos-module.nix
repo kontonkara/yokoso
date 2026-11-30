@@ -31,8 +31,16 @@ let
     else
       "/run/current-system/sw/share";
 
+  xkb = (config.services.xserver or { }).xkb or { };
+  xkbEnv = lib.filterAttrs (_: v: v != "") {
+    XKB_DEFAULT_LAYOUT = xkb.layout or "";
+    XKB_DEFAULT_VARIANT = xkb.variant or "";
+    XKB_DEFAULT_OPTIONS = xkb.options or "";
+  };
   envExports = lib.concatStringsSep "\n" (
-    lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") cfg.greeter.extraEnvironment
+    lib.mapAttrsToList (name: value: "export ${name}=${lib.escapeShellArg value}") (
+      xkbEnv // cfg.greeter.extraEnvironment
+    )
   );
 
   greeterWrapper = pkgs.writeShellScript "yokoso-greeter-session" ''
@@ -111,6 +119,20 @@ in
         };
         description = "Extra environment variables exported before starting cage and `yokoso greeter`.";
       };
+
+      avatars = lib.mkOption {
+        type = lib.types.attrsOf lib.types.path;
+        default = { };
+        example = lib.literalExpression "{ alice = ./alice.png; }";
+        description = "Per-user avatar pictures linked at `/etc/yokoso/avatars/<user>` so the greeter can read them without home directory access.";
+      };
+
+      backgrounds = lib.mkOption {
+        type = lib.types.attrsOf lib.types.path;
+        default = { };
+        example = lib.literalExpression "{ alice = ./wallpaper.jpg; }";
+        description = "Per-user wallpaper pictures linked at `/etc/yokoso/backgrounds/<user>` so the greeter can display blurred backdrops without home directory access.";
+      };
     };
   };
 
@@ -132,6 +154,13 @@ in
         systemd.services.greetd.serviceConfig.Type = lib.mkForce "simple";
         systemd.tmpfiles.rules = [ "d /var/lib/yokoso 0700 greeter greeter -" ];
         environment.systemPackages = [ cfg.package ];
+        environment.etc =
+          lib.mapAttrs' (
+            name: picture: lib.nameValuePair "yokoso/avatars/${name}" { source = picture; }
+          ) cfg.greeter.avatars
+          // lib.mapAttrs' (
+            name: picture: lib.nameValuePair "yokoso/backgrounds/${name}" { source = picture; }
+          ) cfg.greeter.backgrounds;
       })
     ]
   );
