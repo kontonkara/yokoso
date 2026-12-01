@@ -1051,6 +1051,8 @@ pub struct Greeter {
     /// More directories of session entries, besides `wayland-sessions` in
     /// the data directories.
     pub session_dirs: Vec<String>,
+    /// UI scale multiplier (for kiosk compositors like cage that stay at 1x).
+    pub scale: f32,
 }
 
 impl Default for Greeter {
@@ -1060,6 +1062,7 @@ impl Default for Greeter {
             session: String::new(),
             show_users: true,
             session_dirs: Vec::new(),
+            scale: 1.0,
         }
     }
 }

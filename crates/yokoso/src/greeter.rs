@@ -349,6 +349,8 @@ pub struct Greeter {
     sender: Option<channel::Sender<Message>>,
     /// Currently chosen output index when cycling screens with F4.
     screen_idx: usize,
+    /// Configured UI scale multiplier (for kiosk compositors at 1x).
+    scale: f32,
 }
 
 impl Greeter {
@@ -435,6 +437,7 @@ impl Greeter {
             user_fade: 1.0,
             sender: None,
             screen_idx: 0,
+            scale: greeter.scale,
         }
     }
 
@@ -462,6 +465,9 @@ impl Greeter {
     /// Its threads started: greetd's, logind asked once, and the clock's
     /// minute. The login begins for the user there is.
     pub fn start(ui: &mut Ui<Self>, shell: &mut Self) {
+        if (shell.scale - 1.0).abs() > 1e-3 {
+            ui.set_zoom(shell.scale);
+        }
         ui.fullscreen(Place::Screen);
         let sender = ui.sender();
         match crate::greetd::connect(move |answer| sender.send(Message::Greetd(answer)).is_ok()) {
