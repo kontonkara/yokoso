@@ -1322,6 +1322,7 @@ impl Launcher {
             };
             if let Some(to) = to {
                 self.chosen = to;
+                self.panel.tree.reveal_row(("hits", self.tab()), to);
                 self.stale = true;
                 return Done::Redraw;
             }
@@ -1339,6 +1340,7 @@ impl Launcher {
             match message {
                 Msg::Typed(text) => {
                     self.typed(text);
+                    self.panel.tree.reveal_row(("hits", self.tab()), 0);
                     self.stale = true;
                     done = Done::Redraw;
                 }

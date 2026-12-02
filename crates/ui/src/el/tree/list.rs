@@ -518,6 +518,31 @@ impl<M: Clone> Tree<M> {
         message
     }
 
+    /// Scrolls the list keyed `key` just enough so `row` is inside its view.
+    pub fn reveal_row(&mut self, key: impl std::hash::Hash, row: usize) {
+        let Some(id) = self.node_of(key).map(|node| node.id) else {
+            return;
+        };
+        let Some((list, rect)) = self.list(id) else {
+            return;
+        };
+        let (row_height, height) = (list.row_height, rect.h);
+        if let Some(state) = self.states.get_mut(&id) {
+            let (top, bottom) = (row as f32 * row_height, (row + 1) as f32 * row_height);
+            let target = state.scroll.target;
+            let target = if top < target {
+                top
+            } else if bottom > target + height {
+                bottom - height
+            } else {
+                target
+            };
+            state.fling = 0.0;
+            state.flinging = false;
+            state.scroll.to(target.clamp(0.0, state.max_scroll));
+        }
+    }
+
     /// Every list's scroll moved `dt` seconds on: its spring, and its fling;
     /// its rows on their way, and its scrollbar. True while one still moves;
     /// marks the tree for layout when one did.
