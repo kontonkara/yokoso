@@ -23,7 +23,7 @@ The bar sits at the top or bottom of your screen (`bar.position`) and renders th
 | `units` | Optional failed systemd units indicator (system and user). Hidden when no units are failed; hover lists failed units, click copies the list. |
 | `session` | Power button that opens the session menu. |
 
-Right-clicking empty space on the bar opens a context menu with quick access to bar settings. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
+Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or layout actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
 
 While screen recording is active, a red recording indicator appears automatically on the bar; clicking it stops the recording.
 
@@ -79,6 +79,7 @@ yokoso implements `org.freedesktop.Notifications`. If another notification daemo
 
 - Toasts appear below the bar on the focused output (`notifications.visible` at a time). Hovering a toast pauses its timer.
 - Left-click triggers the default action; right-click dismisses; middle-click triggers "Mark as read" (or the first action); action chips and inline replies are sent back to the application.
+- Per-app quiet mode can be toggled directly from a toast or notification history (for `1h`, `8h`, or indefinitely).
 - Critical notifications stay longer and can appear above fullscreen windows (`notifications.over_fullscreen`).
 - Notification history and quiet mode persist in `$XDG_STATE_HOME/yokoso/notifications.json`.
 - Markup in notification bodies is stripped to plain text.

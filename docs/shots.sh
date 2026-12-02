@@ -90,7 +90,7 @@ shot desktop
 # then open notification history to show both.
 "$binary" msg control close >/dev/null
 sleep 0.4
-notify Mail 0 "" "Release 0.1.0" "All checks passed on main." 2 default Open 0 500
+notify Mail 0 "" "Release 0.2.0" "All checks passed on main." 2 default Open 0 500
 notify Chat 0 "" "Alex" "Are we still on for coffee at four?" 4 default Open reply Reply 0 500
 sleep 0.9
 read -r nx ny <<POS
@@ -129,7 +129,7 @@ shot settings
 sleep 0.3
 
 # Live toasts.
-notify Mail 0 "" "Release 0.1.0" "All checks passed on main." 2 default Open 0 0
+notify Mail 0 "" "Release 0.2.0" "All checks passed on main." 2 default Open 0 0
 notify Chat 0 "" "Alex" "Are we still on for coffee at four?" 4 default Open reply Reply 0 0
 sleep 0.6
 shot toasts

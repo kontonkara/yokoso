@@ -2,7 +2,7 @@
 
 A desktop shell for Wayland, written in Rust and drawn directly on the GPU without a toolkit. Built for **niri**.
 
-> **Status:** Pre-1.0 (`0.1.0`). Daily-drivable on niri: bar, control center, launcher, notifications, OSD, wallpaper, clipboard history, screenshots/recording, idle management, lock screen, polkit agent, greeter, and settings window. Configuration and IPC may still evolve before `1.0`.
+> **Status:** Pre-1.0 (`0.2.0`). Daily-drivable on niri: bar, control center, launcher, notifications, OSD, wallpaper, clipboard history, screenshots/recording, idle management, lock screen, polkit agent, greeter, and settings window. Configuration and IPC may still evolve before `1.0`.
 
 ![yokoso desktop](docs/pictures/desktop.png)
 
