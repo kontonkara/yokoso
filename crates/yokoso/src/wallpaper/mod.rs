@@ -25,7 +25,7 @@ use yokoso_ui::{
 pub use fit::Fit;
 
 /// `[wallpaper]`.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// The picture: a PNG, JPEG, WebP or SVG file; empty for none, the
@@ -41,6 +41,41 @@ pub struct Config {
     /// A blurred copy of the picture beneath it, for niri to show behind its
     /// overview: it takes the rule yokoso writes for niri's config to include.
     pub backdrop: bool,
+    /// Cross-fade duration in seconds when changing wallpapers (`0` for instant).
+    #[serde(deserialize_with = "non_negative")]
+    pub fade: f32,
+    /// Directory of wallpapers for slideshow and `/wall` launcher mode.
+    pub folder: String,
+    /// Slideshow interval in seconds (`0` disables slideshow).
+    pub every: u32,
+    /// Pick a random wallpaper on slideshow advance instead of alphabetical order.
+    pub random: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            fit: Fit::default(),
+            color: String::new(),
+            outputs: BTreeMap::new(),
+            backdrop: false,
+            fade: 0.4,
+            folder: String::new(),
+            every: 0,
+            random: false,
+        }
+    }
+}
+
+fn non_negative<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    let seconds = f32::deserialize(deserializer)?;
+    if !(seconds >= 0.0 && seconds.is_finite()) {
+        return Err(serde::de::Error::custom(format!(
+            "{seconds} is not a duration: 0 or more"
+        )));
+    }
+    Ok(seconds)
 }
 
 /// `[wallpaper.outputs."<connector or description>"]`: what is not set
@@ -142,6 +177,13 @@ struct Painted {
     asked: Asked,
 }
 
+/// Cross-fade animation between the previous and newly loaded wallpaper.
+struct Fade {
+    start: Option<f64>,
+    duration: f32,
+    alpha: f32,
+}
+
 /// What shows on one screen.
 #[derive(Default)]
 struct Shows {
@@ -152,6 +194,9 @@ struct Shows {
     asked: Option<Asked>,
     /// The picture as it shows.
     image: Option<Painted>,
+    /// The outgoing picture while cross-fading to `image`.
+    previous: Option<Painted>,
+    fade: Option<Fade>,
     /// None before its first layout.
     color: Option<Color>,
     /// Why the picture asked does not show.
@@ -284,6 +329,7 @@ impl Wallpaper {
     pub fn loaded(
         &mut self,
         loaded: Loaded,
+        fade_secs: f32,
         image: impl FnOnce(&yokoso_ui::picture::Picture) -> Result<Image, String>,
     ) -> Option<OutputId> {
         let shows = self.shows.get_mut(&loaded.output)?;
@@ -302,6 +348,20 @@ impl Wallpaper {
         });
         match painted {
             Ok(painted) => {
+                if fade_secs > 0.0
+                    && let Some(old) = shows.image.take()
+                    && old.asked.path != painted.asked.path
+                {
+                    shows.previous = Some(old);
+                    shows.fade = Some(Fade {
+                        start: None,
+                        duration: fade_secs,
+                        alpha: 0.0,
+                    });
+                } else {
+                    shows.previous = None;
+                    shows.fade = None;
+                }
                 shows.image = Some(painted);
                 shows.error = None;
             }
@@ -311,6 +371,8 @@ impl Wallpaper {
                     tracing::warn!(error = %told, "wallpaper not shown");
                 }
                 shows.image = None;
+                shows.previous = None;
+                shows.fade = None;
                 shows.error = Some(error);
             }
         }
@@ -318,16 +380,54 @@ impl Wallpaper {
         Some(loaded.output)
     }
 
+    /// Advances an active cross-fade on `output`; returns true while still
+    /// animating so frames continue until settled.
+    pub fn update(&mut self, output: OutputId, now: f64) -> bool {
+        let Some(shows) = self.shows.get_mut(&output) else {
+            return false;
+        };
+        let Some(fade) = &mut shows.fade else {
+            return false;
+        };
+        let start = *fade.start.get_or_insert(now);
+        let t = (((now - start) as f32) / fade.duration.max(1e-3)).clamp(0.0, 1.0);
+        // Ease-out cubic for a gentle settle.
+        fade.alpha = 1.0 - (1.0 - t).powi(3);
+        shows.dirty = true;
+        if t >= 1.0 {
+            shows.previous = None;
+            shows.fade = None;
+            return false;
+        }
+        true
+    }
+
     /// Where `output` changed since its last frame: all of it, or nothing.
     pub fn damage(&mut self, output: OutputId) -> Option<Vec<Rect>> {
         match self.shows.get_mut(&output) {
-            Some(shows) if !shows.dirty => Some(Vec::new()),
+            Some(shows) if !shows.dirty && shows.fade.is_none() => Some(Vec::new()),
             Some(shows) => {
                 shows.dirty = false;
                 None
             }
             None => None,
         }
+    }
+
+    fn paint_one(&self, painted: &Painted, frame: &mut Frame) {
+        let view = frame.view();
+        if self.blurred {
+            frame.image(&painted.image, Rect::new(0.0, 0.0, view.width, view.height), 0.0);
+            return;
+        }
+        let scale = view.scale.max(1e-3);
+        let rect = Rect::new(
+            painted.at.0 as f32 / scale,
+            painted.at.1 as f32 / scale,
+            painted.image.width as f32 / scale,
+            painted.image.height as f32 / scale,
+        );
+        frame.image(&painted.image, rect, 0.0);
     }
 
     pub fn render(&self, output: OutputId, frame: &mut Frame) {
@@ -339,19 +439,18 @@ impl Wallpaper {
             return;
         };
         frame.fill(Rect::new(0.0, 0.0, view.width, view.height), 0.0, color);
-        if let Some(Painted { image, at, .. }) = &shows.image {
-            if self.blurred {
-                frame.image(image, Rect::new(0.0, 0.0, view.width, view.height), 0.0);
-                return;
+        if let (Some(prev), Some(fade)) = (&shows.previous, &shows.fade) {
+            frame.alpha(1.0 - fade.alpha);
+            self.paint_one(prev, frame);
+            if let Some(next) = &shows.image {
+                frame.alpha(fade.alpha);
+                self.paint_one(next, frame);
             }
-            let scale = view.scale.max(1e-3);
-            let rect = Rect::new(
-                at.0 as f32 / scale,
-                at.1 as f32 / scale,
-                image.width as f32 / scale,
-                image.height as f32 / scale,
-            );
-            frame.image(image, rect, 0.0);
+            frame.alpha(1.0);
+            return;
+        }
+        if let Some(painted) = &shows.image {
+            self.paint_one(painted, frame);
         }
     }
 
@@ -477,6 +576,69 @@ fn source<'a>(
     Ok(&read.as_ref().expect("just read").2)
 }
 
+/// Supported wallpaper image file extensions.
+fn is_image_file(path: &Path) -> bool {
+    path.is_file()
+        && path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "svg"
+            )
+        })
+}
+
+/// Lists supported image files in `folder`, sorted by filename.
+pub fn list(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| is_image_file(p))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Resolves the folder to scan for wallpapers: `config.folder` if set, else
+/// the parent directory of `config.path`, else `~/Pictures/Wallpapers` if it
+/// exists.
+pub fn resolve_folder(config: &Config) -> Option<PathBuf> {
+    if let Some(dir) = expand(&config.folder)
+        && dir.is_dir()
+    {
+        return Some(dir);
+    }
+    if let Some(parent) = expand(&config.path).and_then(|p| p.parent().map(Path::to_path_buf))
+        && parent.is_dir()
+    {
+        return Some(parent);
+    }
+    expand("~/Pictures/Wallpapers").filter(|p| p.is_dir())
+}
+
+/// Picks the next wallpaper from `files` after `current` (alphabetical or
+/// random without immediately repeating `current`).
+pub fn pick_next(files: &[PathBuf], current: Option<&Path>, random: bool) -> Option<PathBuf> {
+    if files.is_empty() {
+        return None;
+    }
+    if files.len() == 1 {
+        return Some(files[0].clone());
+    }
+    if random {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos() as usize);
+        let candidates: Vec<&PathBuf> = files.iter().filter(|p| Some(p.as_path()) != current).collect();
+        return candidates.get(nanos % candidates.len()).map(|p| (*p).clone());
+    }
+    let idx = current
+        .and_then(|cur| files.iter().position(|p| p.as_path() == cur))
+        .map_or(0, |i| (i + 1) % files.len());
+    Some(files[idx].clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,5 +717,21 @@ mod tests {
         assert!(at(0, 15) < 40 && at(39, 15) > 215, "{} {}", at(0, 15), at(39, 15));
         assert_eq!(at(19, 0), at(19, 29));
         assert!(soft.pixels.chunks(4).all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn slideshow_picks_next_in_order_and_never_repeats_when_random() {
+        let files: Vec<PathBuf> = ["a.png", "b.jpg", "c.webp"].iter().map(PathBuf::from).collect();
+        assert_eq!(pick_next(&files, None, false), Some(PathBuf::from("a.png")));
+        assert_eq!(
+            pick_next(&files, Some(Path::new("a.png")), false),
+            Some(PathBuf::from("b.jpg"))
+        );
+        assert_eq!(
+            pick_next(&files, Some(Path::new("c.webp")), false),
+            Some(PathBuf::from("a.png"))
+        );
+        let picked = pick_next(&files, Some(Path::new("b.jpg")), true).unwrap();
+        assert_ne!(picked, PathBuf::from("b.jpg"));
     }
 }

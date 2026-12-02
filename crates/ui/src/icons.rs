@@ -149,6 +149,10 @@ const SET: &[(&str, &str)] = &[
         r#"<rect x="3" y="7" width="12.5" height="10" rx="2"/><path d="M15.5 10.5l5-3v9l-5-3z"/>"#,
     ),
     (
+        "image",
+        r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9.5" r="1.5"/><path d="M20.5 15.5l-4.5-4.5-6.5 6.5"/>"#,
+    ),
+    (
         "screen",
         r#"<rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>"#,
     ),

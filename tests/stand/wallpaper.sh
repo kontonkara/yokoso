@@ -121,8 +121,18 @@ rm "$XDG_CONFIG_HOME/yokoso/overrides.toml"
 name=$(said output)
 printf '[wallpaper]\npath = "%s"\ncolor = "#123456"\n[wallpaper.outputs."%s"]\nfit = "center"\n' "$pics/q.png" "$name" >"$conf"
 shows "picture:$pics/q.png:center"
+sleep 0.5
 shot own
 expect own 100 800 '#123456' 510 360 '#FF0000'
+
+# Slideshow advance (`msg wallpaper next`) cycles images in the folder.
+printf '[wallpaper]\npath = "%s"\nfolder = "%s"\nfade = 0\n' "$pics/q.jpg" "$pics" >"$conf"
+shows "picture:$pics/q.jpg:cover"
+next=$("$binary" msg wallpaper next)
+[ "$next" = "$pics/q.png" ] || fail "wallpaper next picked $next, not $pics/q.png"
+shows "picture:$pics/q.png:cover"
+rm -f "$XDG_CONFIG_HOME/yokoso/overrides.toml"
+"$binary" msg reload || fail "reload failed"
 
 # A missing file: the color, why, and one line in the log however often.
 printf '[wallpaper]\npath = "/nonexistent/zyxw.png"\ncolor = "#654321"\n' >"$conf"

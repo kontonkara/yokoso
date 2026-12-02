@@ -54,6 +54,7 @@ Built-in modes are available via tabs or slash prefixes:
 | Settings | `/set` | Jump directly to any yokoso setting key. |
 | Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
 | Clipboard | `/clip` | Browse, search, copy (`Enter`), direct-paste (`Ctrl+Enter`), pin (`Ctrl+P`), delete (`Shift+Enter`), pause, or clear text and image clipboard history. |
+| Wallpapers | `/wall` | Browse and apply wallpapers from `wallpaper.folder` (or the current wallpaper's directory) with smooth cross-fade. |
 
 Type `? <query>` to search the web using `launcher.web`. You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
 

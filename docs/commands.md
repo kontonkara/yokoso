@@ -55,6 +55,7 @@ The shell listens on `$XDG_RUNTIME_DIR/yokoso-<WAYLAND_DISPLAY>.sock` (one JSON 
 
 - `yokoso msg session [toggle|open|close|lock|logout|suspend|hibernate|reboot|poweroff [--yes]]` — control the session menu or run an action directly (`logout`, `reboot`, and `poweroff` require `--yes`).
 - `yokoso msg wallpaper` / `yokoso msg wallpaper backdrop` — inspect current wallpaper / backdrop state.
+- `yokoso msg wallpaper next` — advance to the next wallpaper in the configured folder.
 - `yokoso msg wallpaper set <path>` — write `wallpaper.path` into `overrides.toml` and apply it.
 - `yokoso msg shot area|screen|window [seconds]` / `record` / `stop` / `folder` — same as `yokoso shot`.
 - `yokoso msg clipboard [list|clear|pause [on|off|toggle]|copy <n>]` — inspect or manage clipboard history (`1` is the newest entry).

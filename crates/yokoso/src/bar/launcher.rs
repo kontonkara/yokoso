@@ -55,13 +55,14 @@ pub enum Mode {
     Settings,
     Capture,
     Clipboard,
+    Wallpaper,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// The launcher's own.
-    pub const ALL: [Mode; 8] = [
+    pub const ALL: [Mode; 9] = [
         Mode::Apps,
         Mode::Windows,
         Mode::Calc,
@@ -70,6 +71,7 @@ impl Mode {
         Mode::Settings,
         Mode::Capture,
         Mode::Clipboard,
+        Mode::Wallpaper,
     ];
 
     /// Its own, then those made of scripts, `custom`.
@@ -92,6 +94,7 @@ impl Mode {
             Mode::Settings => "Settings".into(),
             Mode::Capture => "Capture".into(),
             Mode::Clipboard => "Clipboard".into(),
+            Mode::Wallpaper => "Wallpaper".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -114,6 +117,7 @@ impl Mode {
             Mode::Settings => "/set".into(),
             Mode::Capture => "/shot".into(),
             Mode::Clipboard => "/clip".into(),
+            Mode::Wallpaper => "/wall".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -128,6 +132,7 @@ impl Mode {
             Mode::Settings => "tune",
             Mode::Capture => "area",
             Mode::Clipboard => "clipboard",
+            Mode::Wallpaper => "image",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -189,6 +194,8 @@ enum Row {
     Clip(u64),
     /// Something done to the history itself.
     ClipDo(ClipDo),
+    /// A wallpaper file from `self.wallpapers`.
+    Wallpaper(usize),
 }
 
 /// What is done to the clipboard's history from its rows.
@@ -271,6 +278,8 @@ pub enum Done {
     Shot(Vec<String>),
     /// To the clipboard's history: done by the shell, which keeps it.
     Clip(ClipDo),
+    /// Set a wallpaper path, then close.
+    Wallpaper(std::path::PathBuf),
 }
 
 #[derive(Default)]
@@ -282,6 +291,7 @@ pub struct Launcher {
     launches: Launches,
     pub query: String,
     pub mode: Option<Mode>,
+    pub wallpapers: Vec<std::path::PathBuf>,
     rows: Vec<Row>,
     pub chosen: usize,
     windows: Vec<Window>,
@@ -558,6 +568,21 @@ impl Launcher {
                     }
                 }
                 rows
+            }
+            Mode::Wallpaper => {
+                let lowered = query.to_lowercase();
+                self.wallpapers
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, path)| {
+                        lowered.is_empty()
+                            || path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|name| fit(&name.to_lowercase(), &lowered) > 0)
+                    })
+                    .map(|(at, _)| Row::Wallpaper(at))
+                    .collect()
             }
             Mode::Files => {
                 if !self.files_fresh && !self.files_listing {
@@ -917,6 +942,10 @@ impl Launcher {
             }
             Row::Clip(id) => Done::Clip(ClipDo::Use(id)),
             Row::ClipDo(what) => Done::Clip(what),
+            Row::Wallpaper(at) => match self.wallpapers.get(at) {
+                Some(path) => Done::Wallpaper(path.clone()),
+                None => Done::Close,
+            },
         }
     }
 
@@ -1018,6 +1047,16 @@ impl Launcher {
                 let line = self.line(at).cloned().unwrap_or_default();
                 let sub = (!line.sub.is_empty()).then_some(line.sub);
                 (None, self.tab().icon(&self.custom), line.text, sub)
+            }
+            Row::Wallpaper(at) => {
+                let path = self.wallpapers.get(at);
+                let name = path
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let sub = path.and_then(|p| p.parent()).map(|p| p.display().to_string());
+                (None, "image", name, sub)
             }
             Row::Setting(at) => {
                 let setting =
@@ -1392,6 +1431,14 @@ impl Launcher {
                 }
                 Row::ClipDo(ClipDo::Pause) => "do:pause".into(),
                 Row::ClipDo(_) => "do:clear".into(),
+                Row::Wallpaper(at) => format!(
+                    "wall:{}",
+                    self.wallpapers
+                        .get(*at)
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                ),
             })
             .collect();
         let shape = self.panel.shape();
@@ -1455,8 +1502,8 @@ mod tests {
     fn modes_of_scripts_come_after_its_own_each_by_its_prefix() {
         let mut launcher = todo();
         let all = Mode::all(&launcher.custom);
-        assert_eq!(all[..8], Mode::ALL);
-        assert_eq!(all[8..], [Mode::Custom(0), Mode::Custom(1)]);
+        assert_eq!(all[..Mode::ALL.len()], Mode::ALL);
+        assert_eq!(all[Mode::ALL.len()..], [Mode::Custom(0), Mode::Custom(1)]);
         assert_eq!(Mode::Custom(0).name(&launcher.custom), "Todo");
         assert_eq!(Mode::Custom(0).prefix(&launcher.custom), "/todo");
         assert_eq!(Mode::Custom(0).icon(&launcher.custom), "play");

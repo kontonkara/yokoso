@@ -247,6 +247,10 @@ Seconds of inactivity before each step (`0` disables that step). Media playback 
 | `wallpaper.fit` | `"cover"` \| `"contain"` \| `"stretch"` \| `"center"` \| `"tile"` | `"cover"` | How the image fits the screen. |
 | `wallpaper.color` | string | `""` | Background color (`"#rrggbb"`) behind or instead of the image. Empty uses the theme background. |
 | `wallpaper.backdrop` | bool | `false` | Render a blurred copy on a separate layer for niri's overview backdrop. |
+| `wallpaper.fade` | number | `0.4` | Cross-fade duration in seconds when changing wallpapers (`0` for instant). |
+| `wallpaper.folder` | string | `""` | Directory of wallpapers for slideshow and `/wall` launcher mode. |
+| `wallpaper.every` | integer | `0` | Slideshow interval in seconds (`0` disables slideshow). |
+| `wallpaper.random` | bool | `false` | Pick a random next wallpaper in slideshow instead of alphabetical order. |
 
 ### `[wallpaper.outputs.<screen>]`
 

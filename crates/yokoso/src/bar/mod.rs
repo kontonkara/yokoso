@@ -278,6 +278,7 @@ pub struct Bar {
     /// The clipboard's history.
     clips: clipboard::Clips,
     backdrop: crate::wallpaper::Wallpaper,
+    wallpaper_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -380,6 +381,7 @@ impl Bar {
             shot: shot::Shot::default(),
             clips: clipboard::Clips::default(),
             backdrop: crate::wallpaper::Wallpaper::blurred(),
+            wallpaper_timer: None,
             folded: std::collections::HashSet::new(),
             quiet_apps: std::collections::HashSet::new(),
             osd: osd::Osd::default(),
@@ -441,6 +443,7 @@ impl Bar {
         bar.backdrop
             .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.arm_clock(ui);
+        bar.arm_wallpaper_slideshow(ui);
         bar.night_start(ui);
     }
 
@@ -491,17 +494,69 @@ impl Bar {
 
     /// `msg wallpaper`: what shows where. `set <path>` writes the path as
     /// the settings window does, and it shows at once.
+    fn wallpaper_fade(&self) -> f32 {
+        if self.theme.motion.mode == yokoso_ui::motion::Mode::Off {
+            0.0
+        } else {
+            self.config.wallpaper.fade
+        }
+    }
+
+    fn arm_wallpaper_slideshow(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.wallpaper_timer.take() {
+            ui.handle().remove(token);
+        }
+        let every = self.config.wallpaper.every;
+        if every == 0 {
+            return;
+        }
+        if crate::wallpaper::resolve_folder(&self.config.wallpaper).is_none() {
+            return;
+        }
+        let interval = Duration::from_secs(u64::from(every));
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(interval), move |_, _, app| {
+                let _ = app.shell.wallpaper_next(&mut app.ui);
+                let every = app.shell.config.wallpaper.every;
+                if every == 0 {
+                    app.shell.wallpaper_timer = None;
+                    TimeoutAction::Drop
+                } else {
+                    TimeoutAction::ToDuration(Duration::from_secs(u64::from(every)))
+                }
+            })
+        {
+            self.wallpaper_timer = Some(token);
+        }
+    }
+
+    fn wallpaper_next(&mut self, ui: &mut Ui<Self>) -> Result<Value, String> {
+        let folder = crate::wallpaper::resolve_folder(&self.config.wallpaper)
+            .ok_or_else(|| "no wallpaper folder configured or found".to_owned())?;
+        let files = crate::wallpaper::list(&folder);
+        let current = crate::wallpaper::expand(&self.config.wallpaper.path);
+        let next = crate::wallpaper::pick_next(&files, current.as_deref(), self.config.wallpaper.random)
+            .ok_or_else(|| format!("no images in {}", folder.display()))?;
+        let path = next.to_string_lossy().into_owned();
+        let dir = crate::config::dir();
+        crate::wallpaper::set_path(&dir, &path)?;
+        self.apply(ui, crate::config::load(&dir));
+        Ok(json!(path))
+    }
+
     fn wallpaper_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
         match words {
             [] => Ok(self.wallpaper.said()),
             [backdrop] if backdrop == "backdrop" => Ok(self.backdrop.said()),
+            [next] if next == "next" => self.wallpaper_next(ui),
             [set, path] if set == "set" => {
                 let dir = crate::config::dir();
                 crate::wallpaper::set_path(&dir, path)?;
                 self.apply(ui, crate::config::load(&dir));
                 Ok(json!(null))
             }
-            _ => Err("wallpaper, wallpaper backdrop, or wallpaper set <path>".into()),
+            _ => Err("wallpaper, wallpaper backdrop, wallpaper next, or wallpaper set <path>".into()),
         }
     }
 
@@ -529,12 +584,24 @@ impl Bar {
                     self.theme = theme;
                     // Seconds shown now, or no longer: the clock ticks as its format has it.
                     let clocked = config.bar.clock != self.config.bar.clock;
+                    let slideshow = (
+                        config.wallpaper.every,
+                        config.wallpaper.folder.clone(),
+                        config.wallpaper.path.clone(),
+                    ) != (
+                        self.config.wallpaper.every,
+                        self.config.wallpaper.folder.clone(),
+                        self.config.wallpaper.path.clone(),
+                    );
                     self.config = config;
                     self.night_config(ui);
                     self.idle_count(ui);
                     self.clipboard_apply(ui);
                     if clocked {
                         self.arm_clock(ui);
+                    }
+                    if slideshow {
+                        self.arm_wallpaper_slideshow(ui);
                     }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
@@ -1842,6 +1909,9 @@ impl Bar {
         self.launcher.files_root = self.config.launcher.files.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
         self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
+        self.launcher.wallpapers = crate::wallpaper::resolve_folder(&self.config.wallpaper)
+            .map(|dir| crate::wallpaper::list(&dir))
+            .unwrap_or_default();
         let windows = self.launcher_windows();
         self.launcher.open((size.0 as f32, size.1 as f32), &text, windows);
         self.launcher_threads(ui);
@@ -1904,6 +1974,13 @@ impl Bar {
                 type_later(text);
             }
             launcher::Done::Clip(what) => self.clipboard_done(ui, what),
+            launcher::Done::Wallpaper(path) => {
+                self.launcher_close(ui);
+                let dir = crate::config::dir();
+                if crate::wallpaper::set_path(&dir, &path.to_string_lossy()).is_ok() {
+                    self.apply(ui, crate::config::load(&dir));
+                }
+            }
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
         }
@@ -2540,12 +2617,14 @@ impl Shell for Bar {
                 }
             }
             Message::Wallpaper(loaded) if loaded.blurred() => {
-                if let Some(output) = self.backdrop.loaded(*loaded, |picture| ui.image(picture)) {
+                let fade = self.wallpaper_fade();
+                if let Some(output) = self.backdrop.loaded(*loaded, fade, |picture| ui.image(picture)) {
                     ui.dirty(Place::Backdrop(output));
                 }
             }
             Message::Wallpaper(loaded) => {
-                if let Some(output) = self.wallpaper.loaded(*loaded, |picture| ui.image(picture)) {
+                let fade = self.wallpaper_fade();
+                if let Some(output) = self.wallpaper.loaded(*loaded, fade, |picture| ui.image(picture)) {
                     ui.dirty(Place::Wallpaper(output));
                 }
             }
@@ -2780,6 +2859,12 @@ impl Shell for Bar {
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
         if let Place::Auth(_) = key {
             return self.auth.update(time.dt as f32, time.now, &self.theme);
+        }
+        if let Place::Wallpaper(output) = key {
+            return self.wallpaper.update(output, time.now);
+        }
+        if let Place::Backdrop(output) = key {
+            return self.backdrop.update(output, time.now);
         }
         if let Place::Dim(_) = key {
             return self.idle.update(time.now, &self.config.idle, self.theme.motion.mode);
