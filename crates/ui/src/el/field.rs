@@ -151,19 +151,22 @@ pub fn paint<M>(
     if field.password {
         const DOT_SIZE: f32 = 9.0;
         const DOT_STEP: f32 = 17.0;
+        let pad_x = if radius >= rect.h / 2.0 - 1.0 { 22.0 } else { PAD };
+        let start_x = rect.x + pad_x;
+        let room = (inside.right() - start_x).max(0.0);
         let count = field.text.graphemes(true).count();
         let cursor_i = field.text[..state.edit.cursor.min(field.text.len())]
             .graphemes(true)
             .count();
-        let scroll = (cursor_i as f32 * DOT_STEP - (inside.w - 6.0).max(0.0)).max(0.0);
+        let scroll = (cursor_i as f32 * DOT_STEP - (room - 6.0).max(0.0)).max(0.0);
         if count == 0 {
-            frame.text(placeholder, rect.x + PAD, y, colors.on_surface_variant);
+            frame.text(placeholder, start_x, y, colors.on_surface_variant);
         } else {
             if editing && state.edit.has_selection() {
                 let range = state.edit.selection();
                 let start_i = field.text[..range.start.min(field.text.len())].graphemes(true).count();
                 let end_i = field.text[..range.end.min(field.text.len())].graphemes(true).count();
-                let sx = inside.x + start_i as f32 * DOT_STEP - scroll;
+                let sx = start_x + start_i as f32 * DOT_STEP - scroll;
                 let sw = ((end_i.saturating_sub(start_i)) as f32 * DOT_STEP).max(0.0);
                 frame.fill(
                     Rect::new(sx, y, sw, placeholder.height()),
@@ -178,16 +181,11 @@ pub fn paint<M>(
             };
             let dot_y = rect.y + (rect.h - DOT_SIZE) / 2.0;
             for i in 0..count {
-                let dx = inside.x + i as f32 * DOT_STEP - scroll;
-                if dx + DOT_SIZE >= inside.x && dx <= inside.right() {
+                let dx = start_x + i as f32 * DOT_STEP - scroll;
+                if dx + DOT_SIZE >= start_x && dx <= inside.right() {
                     frame.fill(Rect::new(dx, dot_y, DOT_SIZE, DOT_SIZE), DOT_SIZE / 2.0, ink);
                 }
             }
-        }
-        if editing && state.caret_on {
-            let cx = inside.x + cursor_i as f32 * DOT_STEP - scroll;
-            let height = placeholder.height();
-            frame.fill(Rect::new(cx - 1.0, y, 2.0, height), 1.0, colors.primary);
         }
     } else {
         if field.text.is_empty() {

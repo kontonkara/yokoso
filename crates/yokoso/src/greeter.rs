@@ -775,6 +775,7 @@ impl Greeter {
             El::picture(pic.clone())
                 .width(Size::Fixed(96.0))
                 .height(Size::Fixed(96.0))
+                .key("avatar")
         } else {
             let badge = El::row(
                 0.0,
@@ -794,6 +795,7 @@ impl Greeter {
                 .pill()
                 .width(Size::Fixed(96.0))
                 .height(Size::Fixed(96.0))
+                .key("avatar")
         };
         let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
         let mut lines = vec![avatar_row, user];
@@ -1266,6 +1268,18 @@ impl Shell for Greeter {
         } else {
             self.submit_rect.set(None);
             self.eye_rect.set(None);
+        }
+        if let Some(av) = self.tree.rect_of("avatar") {
+            let refused = self.told.iter().any(|(wrong, _)| *wrong);
+            let checking = self.asked.is_some();
+            let ring_color = if refused {
+                self.theme.colors.error
+            } else if checking {
+                self.theme.colors.primary
+            } else {
+                self.theme.colors.on_surface.alpha(0.22)
+            };
+            frame.ring(av, av.h / 2.0, if refused || checking { 2.0 } else { 1.5 }, ring_color);
         }
         if let Some((at, since)) = self.armed
             && let Some(rect) = self.tree.rect_of(("power", at))
