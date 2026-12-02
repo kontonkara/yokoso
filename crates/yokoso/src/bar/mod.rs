@@ -294,6 +294,8 @@ pub struct Bar {
     /// Apps whose non-critical toasts are muted for this session.
     quiet_apps: std::collections::HashMap<String, history::AppQuiet>,
     quiet_apps_timer: Option<yokoso_ui::calloop::RegistrationToken>,
+    ws_icons: HashMap<String, Option<yokoso_ui::picture::Picture>>,
+    ws_lookup: Option<crate::icon_theme::Lookup>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -388,6 +390,8 @@ impl Bar {
             folded: std::collections::HashSet::new(),
             quiet_apps: std::collections::HashMap::new(),
             quiet_apps_timer: None,
+            ws_icons: HashMap::new(),
+            ws_lookup: None,
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -601,6 +605,7 @@ impl Bar {
                     self.night_config(ui);
                     self.idle_count(ui);
                     self.clipboard_apply(ui);
+                    self.refresh_ws_icons();
                     if clocked {
                         self.arm_clock(ui);
                     }
@@ -1319,6 +1324,28 @@ impl Bar {
 
     /// Sets Do Not Disturb for `minutes` (0 turns it off) and arms a timer
     /// to end it when the time is up.
+    fn refresh_ws_icons(&mut self) {
+        if !self.config.bar.workspaces.apps {
+            return;
+        }
+        let missing: Vec<String> = self
+            .niri
+            .windows
+            .values()
+            .filter_map(|w| w.app_id.as_ref())
+            .filter(|id| !id.is_empty() && !self.ws_icons.contains_key(*id))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let lookup = self.ws_lookup.get_or_insert_with(crate::icon_theme::Lookup::desktop);
+        for id in missing {
+            let pic = crate::notify::resolve_icon("", &id, &id, lookup).1;
+            self.ws_icons.insert(id, pic);
+        }
+    }
+
     fn is_app_quiet(&self, app: &str) -> bool {
         let now = std::time::Instant::now();
         self.quiet_apps.get(app).is_some_and(|q| q.is_active(now))
@@ -2369,7 +2396,14 @@ impl Bar {
             )),
             Module::Workspaces => {
                 let (output, width) = self.screen(place)?;
-                workspaces::view(&self.niri, &output, width, &self.theme)
+                workspaces::view(
+                    &self.niri,
+                    &output,
+                    width,
+                    self.config.bar.workspaces.apps,
+                    &self.ws_icons,
+                    &self.theme,
+                )
             }
         }
     }
@@ -2711,6 +2745,7 @@ impl Shell for Bar {
                 let before = self.niri.shown();
                 let layouts = self.niri.layouts.clone();
                 if self.niri.apply(event) {
+                    self.refresh_ws_icons();
                     if let Some(output) = self.launcher_on {
                         let windows = self.launcher_windows();
                         self.launcher.set_windows(windows);

@@ -63,6 +63,7 @@ pub struct Bar {
     pub sound: Sound,
     pub privacy: Part,
     pub wheel: Wheel,
+    pub workspaces: Workspaces,
 }
 
 impl Default for Bar {
@@ -93,8 +94,17 @@ impl Default for Bar {
             sound: Sound::default(),
             privacy: Part::default(),
             wheel: Wheel::default(),
+            workspaces: Workspaces::default(),
         }
     }
+}
+
+/// `[bar.workspaces]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Workspaces {
+    /// Show application icons instead of abstract blocks for windows.
+    pub apps: bool,
 }
 
 /// Action performed when scrolling on empty space in a bar zone.

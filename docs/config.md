@@ -78,6 +78,12 @@ Scroll-wheel actions on empty space in the left, center, and right thirds of the
 | `bar.wheel.right` | `"none"` \| `"volume"` \| `"brightness"` \| `"workspaces"` \| `"media"` | `"none"` | Action when scrolling on empty space in the right third of the bar. |
 | `bar.wheel.brightness_step` | number | `5` | Brightness change per wheel notch in percent. |
 
+### `[bar.workspaces]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bar.workspaces.apps` | bool | `false` | Show application icons instead of abstract blocks for windows on the workspace map. |
+
 ## `[notifications]`
 
 | Key | Type | Default | Description |

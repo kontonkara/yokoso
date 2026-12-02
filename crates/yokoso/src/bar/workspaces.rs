@@ -4,9 +4,12 @@
 //! attention in the error color; the active workspace framed (the bar draws
 //! the frame, so it can glide from one to the next).
 
+use std::collections::HashMap;
+
 use serde_json::json;
 use yokoso_ui::{
     el::{Edges, El, Ink, Size},
+    picture::Picture,
     theme::Theme,
 };
 
@@ -28,7 +31,14 @@ pub fn key(id: u64) -> (&'static str, u64) {
 
 /// The map of the workspaces on `output`, `width` logical pixels wide; None
 /// while niri says nothing.
-pub fn view(niri: &State, output: &str, width: f32, theme: &Theme) -> Option<El<Msg>> {
+pub fn view(
+    niri: &State,
+    output: &str,
+    width: f32,
+    show_apps: bool,
+    icons: &HashMap<String, Option<Picture>>,
+    theme: &Theme,
+) -> Option<El<Msg>> {
     if !niri.there {
         return None;
     }
@@ -60,6 +70,29 @@ pub fn view(niri: &State, output: &str, width: f32, theme: &Theme) -> Option<El<
                         let tiles = column
                             .iter()
                             .map(|window| {
+                                let icon = if show_apps {
+                                    window
+                                        .app_id
+                                        .as_deref()
+                                        .and_then(|id| icons.get(id))
+                                        .and_then(Option::as_ref)
+                                } else {
+                                    None
+                                };
+                                if let Some(pic) = icon {
+                                    return El::press(
+                                        0.0,
+                                        vec![
+                                            El::picture(pic.clone())
+                                                .width(Size::Fixed(TALL))
+                                                .height(Size::Fixed(TALL)),
+                                        ],
+                                        Some(Msg::Window(window.id)),
+                                    )
+                                    .selected(window.is_focused)
+                                    .padding(Edges::all(2.0))
+                                    .key(("window", window.id));
+                                }
                                 let ink = if window.is_urgent {
                                     Ink::Error
                                 } else if window.is_focused {
