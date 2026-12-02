@@ -3430,10 +3430,17 @@ impl Shell for Bar {
                 let shape = open.panel.shape();
                 (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![(shape, radius)])
             }
+            Place::Launcher(_) => {
+                if !self.launcher.panel.open || !self.launcher.panel.visible() {
+                    return None;
+                }
+                let shape = self.launcher.panel.shape();
+                (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![(shape, radius)])
+            }
             Place::Toasts(_) => (!self.toasts.moving())
                 .then(|| self.toasts.rects().into_iter().map(|r| (r, radius)).collect::<Vec<_>>())
                 .filter(|r| !r.is_empty()),
-            Place::Osd(_) => (!self.osd.gone()).then(|| {
+            Place::Osd(_) => self.osd.settled().then(|| {
                 vec![(
                     Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT),
                     osd::HEIGHT / 2.0,

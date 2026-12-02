@@ -6,7 +6,7 @@ use std::time::{Duration as StdDuration, Instant};
 
 use chrono::{Datelike, Duration, NaiveDate};
 use yokoso_ui::{
-    el::{Align, ButtonStyle, Edges, El, Ink, Size, Type},
+    el::{Align, Edges, El, Ink, Size, Type},
     theme::Theme,
 };
 
@@ -248,7 +248,18 @@ pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &The
         })
     } else {
         let preset = |label: &'static str, secs: u64, title: &'static str| {
-            El::button(label, ButtonStyle::Tonal, Some(Msg::TimerPreset(secs, title))).key(("timer-preset", secs))
+            El::press(
+                0.0,
+                vec![
+                    El::text(label, Type::Label)
+                        .weight(500.0)
+                        .ink(Ink::Own(theme.colors.on_secondary_container)),
+                ],
+                Some(Msg::TimerPreset(secs, title)),
+            )
+            .selected(true)
+            .padding(Edges::xy(10.0, 5.0))
+            .key(("timer-preset", secs))
         };
         El::row(
             6.0,
@@ -276,7 +287,7 @@ pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &The
                 ..Edges::default()
             }),
     );
-    El::press(0.0, vec![El::column(GAP, rows)], None)
+    El::press(0.0, vec![El::column(GAP, rows).width(Size::Fill(1.0))], None)
         .on_scroll(Msg::CalendarStep)
         .padding(Edges::all(PAD))
         .fill()

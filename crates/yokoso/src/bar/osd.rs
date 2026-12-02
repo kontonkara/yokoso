@@ -97,6 +97,10 @@ impl Osd {
         self.shown.target == 0.0 && !self.shown.is_moving()
     }
 
+    pub fn settled(&self) -> bool {
+        self.shown.target > 0.0 && self.shown.value >= 0.99
+    }
+
     pub fn moving(&self) -> bool {
         self.shown.is_moving()
     }
