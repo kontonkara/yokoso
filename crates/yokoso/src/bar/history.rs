@@ -4,7 +4,10 @@
 //! one height each: an app's row heads its notifications, newest first, and
 //! folds them away on a click; the apps in the order of their newest.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::{Duration, Instant},
+};
 
 use yokoso_ui::{
     el::{Align, Edges, El, Ink, Size, Type},
@@ -137,6 +140,52 @@ fn when(at: i64) -> String {
     }
 }
 
+/// Per-app quiet state: timed (1h or 8h) or indefinite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppQuiet {
+    OneHour(Instant),
+    EightHours(Instant),
+    Forever,
+}
+
+impl AppQuiet {
+    pub fn next(current: Option<Self>, now: Instant) -> Option<Self> {
+        match current {
+            None => Some(Self::OneHour(now + Duration::from_secs(3600))),
+            Some(Self::OneHour(_)) => Some(Self::EightHours(now + Duration::from_secs(8 * 3600))),
+            Some(Self::EightHours(_)) => Some(Self::Forever),
+            Some(Self::Forever) => None,
+        }
+    }
+
+    pub fn until(self) -> Option<Instant> {
+        match self {
+            Self::OneHour(until) | Self::EightHours(until) => Some(until),
+            Self::Forever => None,
+        }
+    }
+
+    pub fn is_active(self, now: Instant) -> bool {
+        self.until().is_none_or(|until| until > now)
+    }
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::OneHour(_) => "1h",
+            Self::EightHours(_) => "8h",
+            Self::Forever => "\u{221e}",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Self::OneHour(_) => "Muted 1h · Click for 8h, right-click to unmute",
+            Self::EightHours(_) => "Muted 8h · Click for forever, right-click to unmute",
+            Self::Forever => "Muted · Click to unmute",
+        }
+    }
+}
+
 /// The panel: its head with the quiet switch and a way to clear all, then
 /// the rows, or a word that there are none.
 pub fn view(
@@ -144,7 +193,7 @@ pub fn view(
     rows: &[Row],
     quiet: bool,
     quiet_left: Option<Duration>,
-    quiet_apps: &HashSet<String>,
+    quiet_apps: &HashMap<String, AppQuiet>,
     theme: &Theme,
 ) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.6));
@@ -219,12 +268,13 @@ pub fn view(
                         .rev()
                         .find(|note| note.app == *app && note.icon.is_some())
                         .and_then(|note| note.icon.clone());
+                    let now = Instant::now();
                     RowView::App {
                         app: app.clone(),
                         icon,
                         count: *count,
                         folded: *folded,
-                        muted: quiet_apps.contains(app),
+                        muted: quiet_apps.get(app).copied().filter(|q| q.is_active(now)),
                     }
                 }
                 Row::Note(n) => {
@@ -268,7 +318,7 @@ enum RowView {
         icon: Option<Picture>,
         count: usize,
         folded: bool,
-        muted: bool,
+        muted: Option<AppQuiet>,
     },
     Note {
         id: u32,
@@ -316,18 +366,21 @@ impl RowView {
                         .width(Size::Fixed(18.0))
                         .height(Size::Fixed(18.0)),
                 };
-                let mute = El::press(
-                    0.0,
-                    vec![El::icon(if *muted { "bell-off" } else { "bell" }).ink(if *muted {
+                let mut mute_kids = vec![
+                    El::icon(if muted.is_some() { "bell-off" } else { "bell" }).ink(if muted.is_some() {
                         Ink::Primary
                     } else {
                         faint
-                    })],
-                    Some(Msg::HistoryQuiet(app.clone())),
-                )
-                .key(format!("quiet {app}"))
-                .padding(Edges::all(4.0))
-                .tooltip(if *muted { "Unmute app" } else { "Mute app" });
+                    }),
+                ];
+                if let Some(q) = muted {
+                    mute_kids.push(El::text(q.tag(), Type::Label).ink(Ink::Primary));
+                }
+                let mute = El::press(4.0, mute_kids, Some(Msg::HistoryQuiet(app.clone())))
+                    .on_secondary(Msg::HistoryUnquiet(app.clone()))
+                    .key(format!("quiet {app}"))
+                    .padding(Edges::all(4.0))
+                    .tooltip(muted.map_or("Mute app (1h / 8h / forever)", AppQuiet::tip));
                 El::press(
                     8.0,
                     vec![

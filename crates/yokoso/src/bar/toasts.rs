@@ -306,16 +306,24 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
     let close = El::press(0.0, vec![El::icon("close").ink(faint)], Some(Msg::ToastClose(id)))
         .key(("close", id))
         .padding(Edges::all(2.0));
-    let head = El::row(
-        8.0,
-        vec![
-            icon,
-            El::text(app, Type::Label).ink(faint).ellipsis().width(Size::Fill(1.0)),
-            close,
-        ],
-    )
-    .align(Align::Center)
-    .width(Size::Fill(1.0));
+    let mut head_items = vec![
+        icon,
+        El::text(app, Type::Label).ink(faint).ellipsis().width(Size::Fill(1.0)),
+    ];
+    if !notification.app.is_empty() {
+        head_items.push(
+            El::press(
+                0.0,
+                vec![El::icon("bell-off").ink(faint)],
+                Some(Msg::ToastQuiet(id, notification.app.clone())),
+            )
+            .key(("mute", id))
+            .padding(Edges::all(2.0))
+            .tooltip("Mute app for 1h"),
+        );
+    }
+    head_items.push(close);
+    let head = El::row(8.0, head_items).align(Align::Center).width(Size::Fill(1.0));
     let summary_ink = if notification.urgency == Urgency::Critical {
         Ink::Error
     } else {

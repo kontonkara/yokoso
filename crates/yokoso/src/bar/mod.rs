@@ -154,11 +154,13 @@ pub enum Msg {
     ClipboardPause,
     HistoryFold(String),
     HistoryQuiet(String),
+    HistoryUnquiet(String),
     HistoryRemove(u32),
     HistoryOpen(u32),
     ToastOpen(u32),
     ToastAction(u32, String),
     ToastClose(u32),
+    ToastQuiet(u32, String),
     ToastDraft(u32, String),
     ToastReply(u32),
     /// The control center, and its pages.
@@ -290,7 +292,8 @@ pub struct Bar {
     /// The apps folded away in the history.
     folded: std::collections::HashSet<String>,
     /// Apps whose non-critical toasts are muted for this session.
-    quiet_apps: std::collections::HashSet<String>,
+    quiet_apps: std::collections::HashMap<String, history::AppQuiet>,
+    quiet_apps_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -383,7 +386,8 @@ impl Bar {
             backdrop: crate::wallpaper::Wallpaper::blurred(),
             wallpaper_timer: None,
             folded: std::collections::HashSet::new(),
-            quiet_apps: std::collections::HashSet::new(),
+            quiet_apps: std::collections::HashMap::new(),
+            quiet_apps_timer: None,
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -1022,7 +1026,7 @@ impl Bar {
                 let notification = *notification;
                 let now = clock::now().format("%H:%M").to_string();
                 let quiet = self.notes.quiet
-                    || self.quiet_apps.contains(&notification.app)
+                    || self.is_app_quiet(&notification.app)
                     || notes::within(&now, &settings.quiet_from, &settings.quiet_until)
                     || (settings.quiet_sharing && self.niri.casts > 0);
                 let (fate, command) = notes::fate(&notification, &settings.rules, quiet);
@@ -1315,6 +1319,33 @@ impl Bar {
 
     /// Sets Do Not Disturb for `minutes` (0 turns it off) and arms a timer
     /// to end it when the time is up.
+    fn is_app_quiet(&self, app: &str) -> bool {
+        let now = std::time::Instant::now();
+        self.quiet_apps.get(app).is_some_and(|q| q.is_active(now))
+    }
+
+    fn arm_quiet_apps_timer(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.quiet_apps_timer.take() {
+            ui.handle().remove(token);
+        }
+        let now = std::time::Instant::now();
+        self.quiet_apps.retain(|_, q| q.is_active(now));
+        let Some(soonest) = self.quiet_apps.values().filter_map(|q| q.until()).min() else {
+            return;
+        };
+        let wait = soonest.saturating_duration_since(now) + Duration::from_millis(50);
+        if let Ok(token) = ui.handle().insert_source(Timer::from_duration(wait), |_, _, app| {
+            app.shell.quiet_apps_timer = None;
+            let now = std::time::Instant::now();
+            app.shell.quiet_apps.retain(|_, q| q.is_active(now));
+            app.shell.arm_quiet_apps_timer(&mut app.ui);
+            app.shell.refresh_history(&mut app.ui);
+            TimeoutAction::Drop
+        }) {
+            self.quiet_apps_timer = Some(token);
+        }
+    }
+
     fn set_quiet_minutes(&mut self, ui: &mut Ui<Self>, minutes: u64) {
         self.quiet_gen = self.quiet_gen.wrapping_add(1);
         if minutes == 0 {
@@ -1786,9 +1817,33 @@ impl Bar {
                 self.refresh_history(ui);
             }
             Msg::HistoryQuiet(app) => {
-                if !self.quiet_apps.remove(app) {
-                    self.quiet_apps.insert(app.clone());
+                let now = std::time::Instant::now();
+                let current = self.quiet_apps.get(app).copied().filter(|q| q.is_active(now));
+                match history::AppQuiet::next(current, now) {
+                    Some(next) => {
+                        self.quiet_apps.insert(app.clone(), next);
+                    }
+                    None => {
+                        self.quiet_apps.remove(app);
+                    }
                 }
+                self.arm_quiet_apps_timer(ui);
+                self.refresh_history(ui);
+            }
+            Msg::HistoryUnquiet(app) => {
+                if self.quiet_apps.remove(app).is_some() {
+                    self.arm_quiet_apps_timer(ui);
+                    self.refresh_history(ui);
+                }
+            }
+            Msg::ToastQuiet(id, app) => {
+                let now = std::time::Instant::now();
+                let current = self.quiet_apps.get(app).copied().filter(|q| q.is_active(now));
+                if let Some(next) = history::AppQuiet::next(current, now) {
+                    self.quiet_apps.insert(app.clone(), next);
+                    self.arm_quiet_apps_timer(ui);
+                }
+                self.leave_toast(ui, *id);
                 self.refresh_history(ui);
             }
             Msg::HistoryRemove(id) => {
