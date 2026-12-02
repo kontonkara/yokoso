@@ -297,7 +297,7 @@ pub struct Debug {
     pub overlay: bool,
 }
 
-/// How the shell looks: whose colors, dark or light, and the accent.
+/// How the shell looks: whose colors, dark or light, the accent, and spacing density.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
@@ -308,6 +308,18 @@ pub struct Look {
     /// base09 of a scheme, Material's peach.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<Accent>,
+    /// Spacing and sizing density across the UI: `compact`, `normal`, or `comfortable`.
+    pub density: Pack,
+}
+
+/// UI spacing density.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Pack {
+    Compact,
+    #[default]
+    Normal,
+    Comfortable,
 }
 
 /// Where the colors come from.
@@ -497,7 +509,12 @@ impl Config {
             mode,
             ..Motion::default()
         };
-        Theme::new(palette, Density::default(), motion)
+        let density = match self.look.density {
+            Pack::Compact => Density::Compact,
+            Pack::Normal => Density::Normal,
+            Pack::Comfortable => Density::Comfortable,
+        };
+        Theme::new(palette, density, motion)
     }
 }
 fn color_out<S: serde::Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {

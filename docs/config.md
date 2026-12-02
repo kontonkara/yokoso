@@ -258,6 +258,7 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | `look.palette` | `"auto"` \| `"stylix"` \| `"material"` | `"auto"` | Color source: `auto` uses Stylix if `$XDG_CONFIG_HOME/stylix/palette.json` exists, otherwise Material 3. |
 | `look.theme` | `"dark"` \| `"light"` | `"dark"` | Theme polarity for Material 3 (base16 schemes determine their own polarity). |
 | `look.accent` | string | unset | Accent color as `"#rrggbb"` or a base16 slot (`"base08"`–`"base0F"`). Unset uses `base09` (Stylix) or peach (Material). |
+| `look.density` | `"compact"` \| `"normal"` \| `"comfortable"` | `"normal"` | UI spacing and sizing density across panels, controls, and typography. |
 
 ## `[motion]`
 

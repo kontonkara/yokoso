@@ -272,6 +272,7 @@ pub enum Msg {
 
 const PALETTE: Key = &["look", "palette"];
 const THEME: Key = &["look", "theme"];
+const DENSITY: Key = &["look", "density"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
@@ -1263,6 +1264,20 @@ impl Settings {
                             )
                         },
                     ),
+                    self.setting(
+                        DENSITY,
+                        "Density",
+                        "How tightly controls and padding are spaced.",
+                        self.choice(
+                            DENSITY,
+                            &[
+                                ("compact", "Compact"),
+                                ("normal", "Normal"),
+                                ("comfortable", "Comfortable"),
+                            ],
+                            &word(&config.look.density),
+                        ),
+                    ),
                     self.setting_below(
                         ACCENT,
                         "Accent",
@@ -1813,6 +1828,7 @@ impl Settings {
         let keys = [
             PALETTE,
             THEME,
+            DENSITY,
             ACCENT,
             PRESET,
             SPEED,
