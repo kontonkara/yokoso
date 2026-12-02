@@ -67,6 +67,17 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | --- | --- | --- | --- |
 | `bar.privacy.on_click` | string[] | `[]` | Command (argv) to run on middle click. |
 
+### `[bar.wheel]`
+
+Scroll-wheel actions on empty space in the left, center, and right thirds of the bar.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bar.wheel.left` | `"none"` \| `"volume"` \| `"brightness"` \| `"workspaces"` \| `"media"` | `"none"` | Action when scrolling on empty space in the left third of the bar. |
+| `bar.wheel.center` | `"none"` \| `"volume"` \| `"brightness"` \| `"workspaces"` \| `"media"` | `"none"` | Action when scrolling on empty space in the middle third of the bar. |
+| `bar.wheel.right` | `"none"` \| `"volume"` \| `"brightness"` \| `"workspaces"` \| `"media"` | `"none"` | Action when scrolling on empty space in the right third of the bar. |
+| `bar.wheel.brightness_step` | number | `5` | Brightness change per wheel notch in percent. |
+
 ## `[notifications]`
 
 | Key | Type | Default | Description |

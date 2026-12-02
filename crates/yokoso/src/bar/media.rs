@@ -151,7 +151,8 @@ pub fn view(player: Option<&Playing>, open: bool, theme: &Theme, pad: Edges) -> 
         Some(Msg::MediaPopup),
     )
     .selected(open)
-    .on_secondary(Msg::PlayPause);
+    .on_secondary(Msg::PlayPause)
+    .on_scroll(|steps| if steps > 0.0 { Msg::PrevTrack } else { Msg::NextTrack });
     if player.can_next {
         part = part.on_middle(Msg::NextTrack);
     }

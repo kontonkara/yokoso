@@ -2839,6 +2839,47 @@ impl Shell for Bar {
         if let Place::Screen(output) = key {
             self.follow_tip(ui, output, response.wake);
         }
+        // Scroll wheel on empty bar space: configurable per left/center/right third.
+        if let Input::Scroll(scroll) = input
+            && response.messages.is_empty()
+            && !scroll.stop
+        {
+            let steps = if scroll.steps_y != 0.0 {
+                -scroll.steps_y
+            } else {
+                -scroll.y / 15.0
+            };
+            if steps.abs() > 0.01 {
+                let width = self
+                    .surfaces
+                    .get(&key)
+                    .and_then(|surface| surface.tree.nodes().first())
+                    .map_or(0.0, |node| node.rect.w);
+                if width > 0.0 {
+                    let action = if scroll.x < width / 3.0 {
+                        self.config.bar.wheel.left
+                    } else if scroll.x > width * 2.0 / 3.0 {
+                        self.config.bar.wheel.right
+                    } else {
+                        self.config.bar.wheel.center
+                    };
+                    match action {
+                        crate::config::WheelAction::None => {}
+                        crate::config::WheelAction::Volume => self.act_plain(&Msg::Volume(steps)),
+                        crate::config::WheelAction::Brightness => {
+                            let cur = self.brightness.unwrap_or(0.5);
+                            let step = self.config.bar.wheel.brightness_step.clamp(1.0, 50.0) / 100.0;
+                            crate::backlight::set((cur + steps * step).clamp(0.01, 1.0));
+                        }
+                        crate::config::WheelAction::Workspaces => self.act_plain(&Msg::WorkspaceStep(steps)),
+                        crate::config::WheelAction::Media => {
+                            let msg = if steps > 0.0 { Msg::PrevTrack } else { Msg::NextTrack };
+                            self.act_plain(&msg);
+                        }
+                    }
+                }
+            }
+        }
         // The right button where nothing takes it: the bar's own menu.
         if let (
             Place::Screen(output),

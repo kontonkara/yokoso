@@ -62,6 +62,7 @@ pub struct Bar {
     pub network: Network,
     pub sound: Sound,
     pub privacy: Part,
+    pub wheel: Wheel,
 }
 
 impl Default for Bar {
@@ -91,6 +92,42 @@ impl Default for Bar {
             network: Network::default(),
             sound: Sound::default(),
             privacy: Part::default(),
+            wheel: Wheel::default(),
+        }
+    }
+}
+
+/// Action performed when scrolling on empty space in a bar zone.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WheelAction {
+    #[default]
+    None,
+    Volume,
+    Brightness,
+    Workspaces,
+    Media,
+}
+
+/// Scroll-wheel actions on empty space in the left, center, and right thirds
+/// of the bar.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Wheel {
+    pub left: WheelAction,
+    pub center: WheelAction,
+    pub right: WheelAction,
+    /// Percent brightness changes per wheel notch.
+    pub brightness_step: f32,
+}
+
+impl Default for Wheel {
+    fn default() -> Self {
+        Self {
+            left: WheelAction::None,
+            center: WheelAction::None,
+            right: WheelAction::None,
+            brightness_step: 5.0,
         }
     }
 }
