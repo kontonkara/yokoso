@@ -725,6 +725,72 @@ mod tests {
         let dir = dir_with("color", &[("config.toml", "[probe]\naccent = \"red\"\n")]);
         assert!(load(&dir).unwrap_err().contains("not a color"));
     }
+
+    #[test]
+    fn docs_config_covers_every_key_and_names_no_other() {
+        use std::collections::BTreeSet;
+
+        fn collect(prefix: &str, value: &toml::Value, out: &mut BTreeSet<String>) {
+            match value {
+                toml::Value::Table(table) => {
+                    for (key, child) in table {
+                        let path = if prefix.is_empty() {
+                            key.clone()
+                        } else {
+                            format!("{prefix}.{key}")
+                        };
+                        collect(&path, child, out);
+                    }
+                }
+                toml::Value::Array(items) if matches!(items.first(), Some(toml::Value::Table(_))) => {
+                    collect(prefix, &items[0], out);
+                }
+                _ => {
+                    out.insert(prefix.to_owned());
+                }
+            }
+        }
+
+        let mut full = Config::default();
+        full.look.accent = Some(Accent::Slot(9));
+        full.notifications.rules.push(Rule::default());
+        full.launcher.modes.push(Custom::default());
+        full.wallpaper.outputs.insert(
+            "<screen>".into(),
+            crate::wallpaper::Screen {
+                path: Some(String::new()),
+                fit: Some(crate::wallpaper::Fit::Cover),
+            },
+        );
+        let value = toml::Value::try_from(&full).expect("config serializes to toml");
+        let mut actual = BTreeSet::new();
+        collect("", &value, &mut actual);
+
+        let docs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config.md");
+        let docs = std::fs::read_to_string(&docs_path).expect("docs/config.md exists");
+        let mut documented = BTreeSet::new();
+        for line in docs.lines() {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix('|') else {
+                continue;
+            };
+            let Some(cell) = rest.split('|').next().map(str::trim) else {
+                continue;
+            };
+            if let Some(key) = cell.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
+                && key.contains('.')
+            {
+                documented.insert(key.to_owned());
+            }
+        }
+
+        let missing: Vec<&String> = actual.difference(&documented).collect();
+        let extra: Vec<&String> = documented.difference(&actual).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "docs/config.md mismatch:\n  missing: {missing:?}\n  extra: {extra:?}"
+        );
+    }
 }
 
 /// Notifications: their toasts, their history, quiet times and rules.

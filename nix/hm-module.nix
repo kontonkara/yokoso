@@ -38,7 +38,7 @@ in
       '';
       description = ''
         What goes into `$XDG_CONFIG_HOME/yokoso/config.toml`. Its keys are in
-        the README; `yokoso validate` checks a file.
+        `docs/config.md`; `yokoso validate` checks a file.
       '';
     };
   };

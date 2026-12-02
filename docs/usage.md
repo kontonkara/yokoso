@@ -1,0 +1,106 @@
+# Usage
+
+## The bar
+
+The bar sits at the top or bottom of your screen (`bar.position`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
+
+| Module | Click / Wheel / Middle-click |
+| --- | --- |
+| `launcher` | Click toggles the launcher. |
+| `workspaces` | Shows niri workspaces and window columns. Click switches workspace; scroll wheel cycles workspaces. |
+| `media` | Shows current MPRIS track. Click toggles play/pause; middle-click skips to the next track. |
+| `clock` | Click opens the calendar popup; scroll wheel changes months. |
+| `privacy` | Appears when microphone, camera, or screen sharing is active. Click mutes the microphone; scroll wheel adjusts mic gain; middle-click runs `bar.privacy.on_click`. |
+| `tray` | StatusNotifierItem icons. Click activates; right-click opens the item menu. Supports optional collapsed drawer (`bar.tray.drawer`). |
+| `layout` | Shows current keyboard layout. Click or scroll wheel switches layout. |
+| `network` | Shows Wi-Fi, Ethernet, VPN, or airplane mode. Click opens the Wi-Fi page in the control center (or runs `bar.network.on_click`). |
+| `sound` | Click opens the sound mixer (or runs `bar.sound.on_click`); scroll wheel changes volume; middle-click toggles mute. |
+| `battery` | Shows charge and state. Click opens the power page (or runs `bar.battery.on_click`). |
+| `power` | Shows current power profile. Click cycles to the next profile. |
+| `control` | Click toggles the control center. |
+| `notifications` | Bell with unread count and quiet state. Click opens notification history; middle-click toggles quiet mode (Do Not Disturb). |
+| `session` | Power button that opens the session menu. |
+
+Right-clicking empty space on the bar opens a context menu with quick access to bar settings. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
+
+While screen recording is active, a red recording indicator appears automatically on the bar; clicking it stops the recording.
+
+## Control center
+
+![Control center](pictures/desktop.png)
+
+Open with `yokoso control toggle` or by clicking the control module on the bar.
+
+- **Quick sliders** for output volume and screen brightness.
+- **Quick tiles** (configurable via `control.tiles`): Wi-Fi, Bluetooth, Airplane mode, Night light, Power profile, and Keep awake (inhibits both yokoso idle timers and logind suspend).
+- **Sub-pages** for full Wi-Fi network scanning/joining, Bluetooth pairing/connection management, per-stream PipeWire sound mixer, power profile selection, and night light schedule/temperature.
+
+## Launcher
+
+![Launcher](pictures/launcher.png)
+
+Open with `yokoso launcher toggle` or click the launcher button on the bar.
+
+Built-in modes are available via tabs or slash prefixes:
+
+| Mode | Prefix | Purpose |
+| --- | --- | --- |
+| Apps | `/apps` | Fuzzy search desktop applications and actions, ranked by recent usage. |
+| Windows | `/win` | Switch focus to open niri windows. |
+| Calc | `/calc` | Evaluate arithmetic expressions; Enter copies the result. |
+| Emoji | `/emoji` | Search and copy emoji. |
+| Files | `/file` | Search files under `launcher.files` (default `$HOME`). |
+| Settings | `/set` | Jump directly to any yokoso setting key. |
+| Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
+| Clipboard | `/clip` | Browse, search, copy, pause, or clear clipboard text history. |
+
+Type `? <query>` to search the web using `launcher.web`. You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
+
+### dmenu mode
+
+Pipe newline-separated choices into `yokoso dmenu`:
+
+```sh
+printf "alpha\nbeta\ngamma\n" | yokoso dmenu -p "Pick one"
+```
+
+Supports `-p`/`--prompt`, `--password`, `--index`, `--only-match`, and `--select`. Exits with status `1` if cancelled.
+
+## Notifications and OSD
+
+![Notification toasts](pictures/toasts.png)
+
+![Notification history](pictures/notifications.png)
+
+yokoso implements `org.freedesktop.Notifications`. If another notification daemon is running, yokoso waits and takes over once it exits.
+
+- Toasts appear below the bar on the focused output (`notifications.visible` at a time). Hovering a toast pauses its timer.
+- Click triggers the default action; action buttons and inline replies are sent back to the application.
+- Critical notifications stay longer and can appear above fullscreen windows (`notifications.over_fullscreen`).
+- Notification history and quiet mode persist in `$XDG_STATE_HOME/yokoso/notifications.json`.
+- Markup in notification bodies is stripped to plain text.
+
+The **OSD** appears briefly at the bottom center of the main screen when volume, microphone, audio output, brightness, keyboard layout, or power profile changes. Pointer events pass through it.
+
+## Lock screen, idle, and session menu
+
+- `yokoso lock` locks all outputs using `ext-session-lock-v1` and authenticates via PAM (`lock.pam_service`). It runs as a separate process so a shell restart never drops the lock.
+- Idle management (`[idle]`) dims screens, locks the session, turns monitors off, and optionally suspends after configured timeouts. Active media playback (`idle.playing_holds`) or the Control Center **Keep awake** tile pauses idle steps.
+- `yokoso session toggle` opens the session overlay (lock, logout, suspend, hibernate, reboot, poweroff). Destructive actions require a second confirmation click when `session.confirm = true`.
+
+## Greeter
+
+![Greeter](pictures/greeter.png)
+
+`yokoso greeter` is a fullscreen login screen for `greetd`. It shares the lock screen's layout (clock, date, hostname, battery indicator, per-user avatar and blurred backdrop, password reveal toggle, keyboard layout indicator, and power buttons with two-click confirmation).
+
+- On multi-monitor setups, press `F4` to cycle which output displays the greeter.
+- Unavailable power actions (e.g. suspend when disabled by logind) and single-choice user/session pickers are hidden automatically.
+
+## Settings window
+
+![Settings window](pictures/settings.png)
+
+Open with `yokoso settings [page|key]`, e.g. `yokoso settings look` or `yokoso settings bar.height`.
+
+All changes apply live and are saved to `$XDG_CONFIG_HOME/yokoso/overrides.toml`. The **About** page lets you export overrides as Nix or TOML and reset `overrides.toml` back to your base `config.toml`.
