@@ -64,7 +64,8 @@ pub enum Message {
     Airplane(bool),
     Sound(pw::Heard),
     Tray(sni::Said),
-    Media(Option<mpris::Playing>),
+    Media(Vec<mpris::Playing>),
+    MediaArt(String, Option<yokoso_ui::picture::Picture>),
     Notes(notify::Said),
     /// The backlight, a share of its most.
     Brightness(f32),
@@ -115,9 +116,15 @@ pub enum Msg {
     MenuPick(i32),
     MenuOpen(i32),
     MenuBack,
-    /// The player shown: played or paused; its next track.
+    /// The media player popup and controls.
+    MediaPopup,
+    MediaSelect(String),
     PlayPause,
+    PrevTrack,
     NextTrack,
+    MediaSeek(i64),
+    MediaShuffle,
+    MediaLoop,
     /// A toast: its default action, one of its buttons, closed, a reply being
     /// typed, the reply sent.
     /// The history: opened; quiet on or off; cleared, of an app's or all; an
@@ -215,6 +222,10 @@ pub struct Bar {
     /// Where what the tray is asked goes.
     tray_asks: Option<async_channel::Sender<sni::Ask>>,
     media: Option<mpris::Playing>,
+    media_players: Vec<mpris::Playing>,
+    media_selected: Option<String>,
+    media_art: Option<(String, Option<yokoso_ui::picture::Picture>)>,
+    media_tick: Option<yokoso_ui::calloop::RegistrationToken>,
     media_asks: Option<async_channel::Sender<mpris::Ask>>,
     /// Notifications: what is kept of them, whether this is their server now,
     /// and where what is done with them goes back to their apps.
@@ -328,6 +339,10 @@ impl Bar {
             tray_drawer: false,
             tray_asks: None,
             media: None,
+            media_players: Vec::new(),
+            media_selected: None,
+            media_art: None,
+            media_tick: None,
             media_asks: None,
             notes: notes::Store::open(notes::Store::path()),
             quiet_until: None,
@@ -675,10 +690,105 @@ impl Bar {
     fn panel_size(shows: &popup::Shows) -> (f32, f32) {
         match shows {
             popup::Shows::Calendar { .. } => (calendar::WIDTH, calendar::HEIGHT),
+            popup::Shows::Media { size } => *size,
             popup::Shows::Menu { entries, trail, .. } => popup::menu_size(entries, !trail.is_empty()),
             popup::Shows::History { rows } => history::size(*rows),
             popup::Shows::Control { size, .. } => *size,
         }
+    }
+
+    fn active_media(&self) -> Option<&mpris::Playing> {
+        if let Some(selected) = &self.media_selected
+            && let Some(player) = self.media_players.iter().find(|p| p.name == *selected)
+        {
+            return Some(player);
+        }
+        self.media.as_ref()
+    }
+
+    fn sync_media_art(&mut self, ui: &mut Ui<Self>) {
+        let Some(url) = self.active_media().map(|p| p.art_url.clone()).filter(|u| !u.is_empty()) else {
+            self.media_art = None;
+            return;
+        };
+        if self.media_art.as_ref().is_some_and(|(cached, _)| *cached == url) {
+            return;
+        }
+        self.media_art = Some((url.clone(), None));
+        let sender = ui.sender();
+        media::load_art(url, move |url, pic| {
+            let _ = sender.send(Message::MediaArt(url, pic));
+        });
+    }
+
+    fn sync_media_tick(&mut self, ui: &mut Ui<Self>) {
+        let needs_tick = self
+            .popup
+            .as_ref()
+            .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
+            && self
+                .active_media()
+                .is_some_and(|p| p.playing && p.length_us.is_some_and(|len| len > 0));
+        if !needs_tick {
+            if let Some(token) = self.media_tick.take() {
+                ui.handle().remove(token);
+            }
+            return;
+        }
+        if self.media_tick.is_some() {
+            return;
+        }
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, app| {
+                let keep = app
+                    .shell
+                    .popup
+                    .as_ref()
+                    .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
+                    && app
+                        .shell
+                        .active_media()
+                        .is_some_and(|p| p.playing && p.length_us.is_some_and(|len| len > 0));
+                if !keep {
+                    app.shell.media_tick = None;
+                    return TimeoutAction::Drop;
+                }
+                if let Some(open) = &mut app.shell.popup {
+                    open.stale = true;
+                    app.ui.dirty(Place::Popup(open.output));
+                }
+                TimeoutAction::ToDuration(Duration::from_secs(1))
+            })
+        {
+            self.media_tick = Some(token);
+        }
+    }
+
+    fn refresh_media_popup(&mut self, ui: &mut Ui<Self>) {
+        let open_state = self
+            .popup
+            .as_ref()
+            .filter(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
+            .map(|open| (open.output, open.shows.clone()));
+        let Some((output, current)) = open_state else {
+            self.sync_media_tick(ui);
+            return;
+        };
+        let Some(active) = self.active_media() else {
+            self.close(ui);
+            return;
+        };
+        let size = media::popup_size(self.media_players.len(), active.length_us.is_some());
+        let next = popup::Shows::Media { size };
+        self.sync_media_art(ui);
+        if next != current {
+            self.show(ui, output, next);
+        } else if let Some(open) = &mut self.popup {
+            open.stale = true;
+            ui.dirty(Place::Popup(open.output));
+        }
+        self.sync_media_tick(ui);
     }
 
     /// Opens a panel showing `shows` on `output`, grown from its part: in
@@ -747,6 +857,9 @@ impl Bar {
 
     /// Closes the open panel back into its part; its layer goes once it has.
     fn close(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.media_tick.take() {
+            ui.handle().remove(token);
+        }
         let Some(open) = &mut self.popup else { return };
         if open.panel.open {
             let to = open.panel.content_rect();
@@ -1406,6 +1519,33 @@ impl Bar {
                     }
                 }
             }
+            Msg::MediaPopup => {
+                if let Some(output) = output {
+                    let showing = self
+                        .popup
+                        .as_ref()
+                        .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }));
+                    if showing {
+                        self.close(ui);
+                    } else if let Some(active) = self.active_media().cloned() {
+                        let size = media::popup_size(self.media_players.len(), active.length_us.is_some());
+                        if let Some(asks) = &self.media_asks {
+                            let _ = asks.try_send(mpris::Ask::RefreshPosition(active.name.clone()));
+                        }
+                        self.sync_media_art(ui);
+                        self.show(ui, output, popup::Shows::Media { size });
+                        self.sync_media_tick(ui);
+                    }
+                }
+            }
+            Msg::MediaSelect(name) => {
+                self.media_selected = Some(name.clone());
+                if let Some(asks) = &self.media_asks {
+                    let _ = asks.try_send(mpris::Ask::RefreshPosition(name.clone()));
+                }
+                self.changed(ui);
+                self.refresh_media_popup(ui);
+            }
             Msg::CalendarStep(steps) => {
                 let (year, month) = self.calendar_month();
                 // Up the wheel, back in time.
@@ -1912,6 +2052,9 @@ impl Bar {
         if over("clock") {
             return (!matches!(open.shows, popup::Shows::Calendar { .. })).then_some(Msg::Calendar);
         }
+        if over("media") {
+            return (!matches!(open.shows, popup::Shows::Media { .. })).then_some(Msg::MediaPopup);
+        }
         if over("notifications") {
             return (!matches!(open.shows, popup::Shows::History { .. })).then_some(Msg::History);
         }
@@ -1955,15 +2098,31 @@ impl Bar {
             }
             Msg::MicVolume(steps) => pw::change_mic(steps * self.config.bar.sound.step),
             Msg::MicMute => pw::toggle_mic(),
-            Msg::PlayPause | Msg::NextTrack => {
-                if let (Some(player), Some(asks)) = (&self.media, &self.media_asks) {
-                    let name = player.name.clone();
-                    let ask = if *msg == Msg::PlayPause {
-                        mpris::Ask::PlayPause(name)
-                    } else {
-                        mpris::Ask::Next(name)
+            Msg::PlayPause
+            | Msg::PrevTrack
+            | Msg::NextTrack
+            | Msg::MediaSeek(_)
+            | Msg::MediaShuffle
+            | Msg::MediaLoop => {
+                if let (Some(player), Some(asks)) = (self.active_media().cloned(), &self.media_asks) {
+                    let ask = match msg {
+                        Msg::PlayPause => Some(mpris::Ask::PlayPause(player.name)),
+                        Msg::PrevTrack => Some(mpris::Ask::Previous(player.name)),
+                        Msg::NextTrack => Some(mpris::Ask::Next(player.name)),
+                        Msg::MediaSeek(position_us) => player.track_id.map(|track_id| mpris::Ask::Seek {
+                            name: player.name,
+                            track_id,
+                            position_us: *position_us,
+                        }),
+                        Msg::MediaShuffle => player.shuffle.map(|on| mpris::Ask::Shuffle(player.name, !on)),
+                        Msg::MediaLoop => player
+                            .loop_status
+                            .map(|status| mpris::Ask::LoopStatus(player.name, status.next())),
+                        _ => None,
                     };
-                    let _ = asks.try_send(ask);
+                    if let Some(ask) = ask {
+                        let _ = asks.try_send(ask);
+                    }
                 }
             }
             Msg::TrayScroll(address, steps) => self.ask_tray(sni::Ask::Scroll(address.clone(), steps.round() as i32)),
@@ -2025,7 +2184,12 @@ impl Bar {
                 &self.theme,
                 round,
             )),
-            Module::Media => media::view(self.media.as_ref(), &self.theme, pad),
+            Module::Media => media::view(
+                self.active_media(),
+                self.open_part().as_deref() == Some("media"),
+                &self.theme,
+                pad,
+            ),
             Module::Privacy => privacy::view(
                 &self.using,
                 self.niri.casts,
@@ -2214,7 +2378,7 @@ impl Shell for Bar {
             Message::Airplane(_) => "airplane",
             Message::Sound(_) => "sound",
             Message::Tray(_) => "tray",
-            Message::Media(_) => "media",
+            Message::Media(_) | Message::MediaArt(..) => "media",
             Message::Notes(_) => "notifications",
             Message::Brightness(_) => "brightness",
             Message::Qalc(..) => "launcher",
@@ -2242,10 +2406,29 @@ impl Shell for Bar {
                     self.show_osd(ui, osd::Shows::Brightness { level });
                 }
             }
-            Message::Media(playing) => {
-                if playing != self.media {
-                    self.media = playing;
+            Message::Media(players) => {
+                if players != self.media_players {
+                    self.media_players = players;
+                    if let Some(selected) = &self.media_selected
+                        && !self.media_players.iter().any(|p| p.name == *selected)
+                    {
+                        self.media_selected = None;
+                    }
+                    self.media = self.media_players.first().cloned();
                     self.changed(ui);
+                    self.refresh_media_popup(ui);
+                }
+            }
+            Message::MediaArt(url, pic) => {
+                if self.media_art.as_ref().is_some_and(|(cached, _)| *cached == url) {
+                    self.media_art = Some((url, pic));
+                    if let Some(open) = &mut self.popup
+                        && open.panel.open
+                        && matches!(open.shows, popup::Shows::Media { .. })
+                    {
+                        open.stale = true;
+                        ui.dirty(Place::Popup(open.output));
+                    }
                 }
             }
             Message::Tray(sni::Said::Items(items)) => {
@@ -2658,6 +2841,21 @@ impl Shell for Bar {
                 .filter(|open| open.stale)
                 .map(|open| match &open.shows {
                     popup::Shows::Calendar { shown } => calendar::view(*shown, clock::now().date_naive(), &self.theme),
+                    popup::Shows::Media { .. } => {
+                        let active = self.active_media().cloned().unwrap_or_default();
+                        let art = self
+                            .media_art
+                            .as_ref()
+                            .filter(|(url, _)| *url == active.art_url)
+                            .and_then(|(_, pic)| pic.as_ref());
+                        media::popup_view(
+                            &self.media_players,
+                            &active,
+                            art,
+                            std::time::Instant::now(),
+                            &self.theme,
+                        )
+                    }
                     popup::Shows::Menu { entries, trail, .. } => {
                         popup::menu_view(entries, !trail.is_empty(), &self.theme)
                     }
@@ -3109,6 +3307,21 @@ impl crate::ipc::Answer for Bar {
                             "depth": trail.len(),
                         }),
                         popup::Shows::Control { page, .. } => json!({ "control": page }),
+                        popup::Shows::Media { .. } => json!({
+                            "media": self.active_media().map(|p| json!({
+                                "name": p.name,
+                                "title": p.title,
+                                "playing": p.playing,
+                                "shuffle": p.shuffle,
+                                "loop_status": p.loop_status.map(|s| s.as_str()),
+                            })),
+                            "players": self.media_players.len(),
+                            "play_pause": open.panel.tree.rect_of("media-play-pause").map(|r| [r.x, r.y, r.w, r.h]),
+                            "next": open.panel.tree.rect_of("media-next").map(|r| [r.x, r.y, r.w, r.h]),
+                            "prev": open.panel.tree.rect_of("media-prev").map(|r| [r.x, r.y, r.w, r.h]),
+                            "shuffle": open.panel.tree.rect_of("media-shuffle").map(|r| [r.x, r.y, r.w, r.h]),
+                            "loop": open.panel.tree.rect_of("media-loop").map(|r| [r.x, r.y, r.w, r.h]),
+                        }),
                     },
                     "rows": open.panel.tree.nodes().iter().filter(|n| n.role == yokoso_ui::el::tree::Role::Button).map(|n| [n.rect.x, n.rect.y, n.rect.w, n.rect.h]).collect::<Vec<_>>(),
                 })),

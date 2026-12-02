@@ -22,6 +22,8 @@ pub const HERE: &str = "here";
 pub enum Shows {
     /// The clock's calendar, at a year and a month.
     Calendar { shown: (i32, u32) },
+    /// The media player card: its size for the current players/length.
+    Media { size: (f32, f32) },
     /// A tray item's menu: the rows under `parent`, and the rows that led
     /// there, for the way back.
     Menu {
@@ -46,6 +48,7 @@ impl Shows {
     pub fn part(&self) -> String {
         match self {
             Self::Calendar { .. } => "clock".into(),
+            Self::Media { .. } => "media".into(),
             Self::Menu { address, .. } if address.is_empty() => HERE.into(),
             Self::Menu { address, .. } => format!("tray:{address}"),
             Self::History { .. } => "notifications".into(),
@@ -57,6 +60,7 @@ impl Shows {
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Calendar { .. }, Self::Calendar { .. })
+            | (Self::Media { .. }, Self::Media { .. })
             | (Self::History { .. }, Self::History { .. })
             | (Self::Control { .. }, Self::Control { .. }) => true,
             (Self::Menu { address: a, .. }, Self::Menu { address: b, .. }) => a == b,
@@ -69,6 +73,7 @@ impl Shows {
     /// rows, the control center at the same page.
     pub fn keeps(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Media { .. }, Self::Media { .. }) => true,
             (Self::History { .. }, Self::History { .. }) => true,
             (Self::Control { page: a, .. }, Self::Control { page: b, .. }) => a == b,
             _ => false,

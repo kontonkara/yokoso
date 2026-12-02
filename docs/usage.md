@@ -8,7 +8,7 @@ The bar sits at the top or bottom of your screen (`bar.position`) and renders th
 | --- | --- |
 | `launcher` | Click toggles the launcher. |
 | `workspaces` | Shows niri workspaces and window columns. Click switches workspace; scroll wheel cycles workspaces. |
-| `media` | Shows current MPRIS track. Click toggles play/pause; middle-click skips to the next track. |
+| `media` | Shows current MPRIS track. Click opens the media player popup (cover art, seek slider, player switcher, shuffle/repeat); right-click toggles play/pause; middle-click skips to the next track. |
 | `clock` | Click opens the calendar popup; scroll wheel changes months. |
 | `privacy` | Appears when microphone, camera, or screen sharing is active. Click mutes the microphone; scroll wheel adjusts mic gain; middle-click runs `bar.privacy.on_click`. |
 | `tray` | StatusNotifierItem icons. Click activates; right-click opens the item menu. Supports optional collapsed drawer (`bar.tray.drawer`). |

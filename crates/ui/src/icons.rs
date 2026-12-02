@@ -122,6 +122,20 @@ const SET: &[(&str, &str)] = &[
     ),
     ("pause", r#"<path d="M8.5 5.5v13M15.5 5.5v13"/>"#),
     ("play", r#"<path d="M7.5 5v14l11-7z"/>"#),
+    ("skip-back", r#"<path d="M6 6v12M18 6l-9 6 9 6z"/>"#),
+    ("skip-forward", r#"<path d="M18 6v12M6 6l9 6-9 6z"/>"#),
+    (
+        "shuffle",
+        r#"<path d="M3 7h4l10 10h4M17 14l4 3-4 3M3 17h4l3-3M14 10l3-3h4M17 4l4 3-4 3"/>"#,
+    ),
+    (
+        "repeat",
+        r#"<path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/>"#,
+    ),
+    (
+        "repeat-one",
+        r#"<path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4M11 10.5l1.5-1v5"/>"#,
+    ),
     (
         "mic",
         r#"<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>"#,
