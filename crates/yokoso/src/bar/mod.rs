@@ -1037,6 +1037,15 @@ impl Bar {
         match said {
             notify::Said::Notify(notification) => {
                 let notification = *notification;
+                // niri sends a plain "Screenshot captured" toast alongside our
+                // own "Screenshot saved" notification with preview and actions.
+                if self.config.shot.notify
+                    && notification.app.eq_ignore_ascii_case("niri")
+                    && notification.summary.eq_ignore_ascii_case("Screenshot captured")
+                {
+                    self.tell(notify::Ask::Closed(notification.id, notify::Reason::Dismissed));
+                    return;
+                }
                 let now = clock::now().format("%H:%M").to_string();
                 let quiet = self.notes.quiet
                     || self.is_app_quiet(&notification.app)
