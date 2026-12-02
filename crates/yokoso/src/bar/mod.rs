@@ -778,7 +778,11 @@ impl Bar {
                         self.config.wallpaper.path.clone(),
                     );
                     let scripts_changed = config.bar.scripts != self.config.bar.scripts;
+                    let blur_changed = config.look.blur != self.config.look.blur;
                     self.config = config;
+                    if blur_changed {
+                        let _ = crate::niri::write_rules(crate::settings::APP_ID, self.config.look.blur);
+                    }
                     if auto_hide_changed {
                         self.auto_hide_hover.clear();
                         self.auto_hide_shown.clear();

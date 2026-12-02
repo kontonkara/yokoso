@@ -370,20 +370,35 @@ pub fn float_own(app_id: &'static str) {
 /// Activation tokens need no line here: niri honors the ones asked for
 /// from the shell's layers by an input's serial as they are, with no
 /// `honor-xdg-activation-with-invalid-serial`.
-pub fn rules(settings_app_id: &str) -> String {
-    format!(
+pub fn rules(settings_app_id: &str, blur: bool) -> String {
+    let mut out = format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\
          window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n\
          layer-rule {{\n    match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n}}\n"
-    )
+    );
+    if blur {
+        out.push_str(
+            "layer-rule {\n\
+                 match namespace=\"^yokoso-panel$\"\n\
+                 match namespace=\"^yokoso-launcher$\"\n\
+                 match namespace=\"^yokoso-toasts$\"\n\
+                 match namespace=\"^yokoso-osd$\"\n\
+                 match namespace=\"^yokoso-bar$\"\n\
+                 background-effect {\n\
+                     xray false\n\
+                 }\n\
+             }\n",
+        );
+    }
+    out
 }
 
 /// The rules written where the include looks, unless they are there already:
 /// niri reads the file again each time it changes.
 /// Whether they were written now.
-pub fn write_rules(settings_app_id: &str) -> bool {
+pub fn write_rules(settings_app_id: &str, blur: bool) -> bool {
     let path = crate::notes::Store::path().with_file_name("niri.kdl");
-    let rules = rules(settings_app_id);
+    let rules = rules(settings_app_id, blur);
     if std::fs::read_to_string(&path).is_ok_and(|now| now == rules) {
         return false;
     }
@@ -410,10 +425,14 @@ mod tests {
 
     #[test]
     fn the_rules_float_the_settings_window_by_its_app_id() {
-        let rules = rules("yokoso-settings");
-        assert!(rules.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
-        assert!(rules.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
-        assert!(rules.starts_with("// "));
+        let plain = rules("yokoso-settings", false);
+        assert!(plain.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
+        assert!(plain.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
+        assert!(!plain.contains("xray false"));
+        assert!(plain.starts_with("// "));
+        let blurred = rules("yokoso-settings", true);
+        assert!(blurred.contains("match namespace=\"^yokoso-panel$\""));
+        assert!(blurred.contains("xray false"));
     }
 
     fn fed(lines: &[&str]) -> State {
