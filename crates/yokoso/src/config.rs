@@ -624,7 +624,13 @@ impl Config {
         let radius = self.look.radius.clamp(0.0, 24.0);
         theme.sizes.radius = radius;
         theme.sizes.radius_inner = (radius * 0.5).clamp(0.0, 12.0);
-        theme.opacity = self.look.opacity.clamp(0.3, 1.0);
+        // When background blur is enabled and opacity was left at 1.0, apply a
+        // sensible translucent default so blur is visible right away.
+        theme.opacity = if self.look.blur && self.look.opacity >= 0.999 {
+            0.78
+        } else {
+            self.look.opacity.clamp(0.3, 1.0)
+        };
         theme
     }
 }
