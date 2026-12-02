@@ -516,12 +516,12 @@ fn paint_tile<M>(
     }
 }
 
-/// A slider's handle: a tall pill, as Material 3 Expressive has it.
-const HANDLE: (f32, f32) = (4.0, 44.0);
+/// A slider's handle: a compact vertical pill.
+const HANDLE: (f32, f32) = (4.0, 24.0);
 /// Room for the value written beside a slider.
 const VALUE_ROOM: f32 = 56.0;
 /// The space between the handle and the track on either side of it.
-const HANDLE_GAP: f32 = 6.0;
+const HANDLE_GAP: f32 = 5.0;
 
 fn value_text<M>(slider: &SliderEl<M>) -> String {
     if slider.step >= 1.0 {
@@ -570,7 +570,7 @@ fn paint_slider<M>(
             colors.on_surface.alpha(state::DISABLED_CONTENT),
         )
     };
-    let bar = 16.0;
+    let bar = 10.0;
     let left = Rect::new(track.x, middle - bar / 2.0, (x - HANDLE_GAP - track.x).max(0.0), bar);
     let right_x = x + HANDLE_GAP;
     let right = Rect::new(right_x, middle - bar / 2.0, (track.right() - right_x).max(0.0), bar);
