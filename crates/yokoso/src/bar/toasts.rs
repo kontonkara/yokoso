@@ -6,7 +6,7 @@
 use yokoso_ui::{
     Rect,
     app::{Frame, View},
-    el::{Align, ButtonStyle, Edges, El, Ink, Size, Type, tree::Tree},
+    el::{Align, Edges, El, Ink, Size, Type, tree::Tree},
     motion::{Part, Spring},
     text::Text,
     theme::Theme,
@@ -16,9 +16,9 @@ use super::Msg;
 use crate::notify::{Notification, Urgency};
 
 /// A toast's width; the room around for its shadow; between two.
-pub const WIDTH: f32 = 360.0;
+pub const WIDTH: f32 = 320.0;
 pub const PAD: f32 = 10.0;
-const GAP: f32 = 8.0;
+const GAP: f32 = 6.0;
 /// The strip they show in: as wide as a toast and its shadow.
 pub const STRIP: f32 = WIDTH + 2.0 * PAD;
 
@@ -303,9 +303,6 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
     } else {
         notification.app.clone()
     };
-    let close = El::press(0.0, vec![El::icon("close").ink(faint)], Some(Msg::ToastClose(id)))
-        .key(("close", id))
-        .padding(Edges::all(2.0));
     let mut head_items = vec![
         icon,
         El::text(app, Type::Label).ink(faint).ellipsis().width(Size::Fill(1.0)),
@@ -322,47 +319,49 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
             .tooltip("Mute app for 1h"),
         );
     }
-    head_items.push(close);
-    let head = El::row(8.0, head_items).align(Align::Center).width(Size::Fill(1.0));
+    let head = El::row(6.0, head_items).align(Align::Center).width(Size::Fill(1.0));
     let summary_ink = if notification.urgency == Urgency::Critical {
         Ink::Error
     } else {
         Ink::OnSurface
     };
     let mut words = vec![
-        El::text(notification.summary.clone(), Type::Title)
+        El::text(notification.summary.clone(), Type::Body)
             .weight(600.0)
             .ink(summary_ink)
             .width(Size::Fill(1.0)),
     ];
     if !notification.body.is_empty() {
         words.push(
-            El::text(notification.body.clone(), Type::Body)
+            El::text(notification.body.clone(), Type::Small)
                 .ink(Ink::OnSurfaceVariant)
                 .width(Size::Fill(1.0)),
         );
     }
-    let mut middle = vec![El::column(4.0, words).width(Size::Fill(1.0))];
+    let mut middle = vec![El::column(2.0, words).width(Size::Fill(1.0))];
     if let Some(image) = &notification.image {
         middle.push(
             El::picture(image.clone())
-                .width(Size::Fixed(48.0))
-                .height(Size::Fixed(48.0)),
+                .width(Size::Fixed(36.0))
+                .height(Size::Fixed(36.0)),
         );
     }
-    let mut rows = vec![head, El::row(12.0, middle).width(Size::Fill(1.0))];
+    let mut rows = vec![head, El::row(10.0, middle).align(Align::Center).width(Size::Fill(1.0))];
     if !notification.actions.is_empty() {
         rows.push(El::row(
-            8.0,
+            6.0,
             notification
                 .actions
                 .iter()
                 .map(|(key, label)| {
-                    El::button(
-                        label.clone(),
-                        ButtonStyle::Tonal,
+                    El::press(
+                        0.0,
+                        vec![El::text(label.clone(), Type::Label).ink(Ink::OnSurface)],
                         Some(Msg::ToastAction(id, key.clone())),
                     )
+                    .pill()
+                    .selected(true)
+                    .padding(Edges::xy(10.0, 4.0))
                     .key(("action", id, key.as_str()))
                 })
                 .collect(),
@@ -376,15 +375,29 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
                 .width(Size::Fill(1.0)),
         );
     }
-    El::press(
-        8.0,
-        vec![El::column(8.0, rows).width(Size::Fill(1.0))],
+    let middle_action = notification
+        .actions
+        .iter()
+        .find(|(k, l)| {
+            let kl = k.to_ascii_lowercase();
+            let ll = l.to_ascii_lowercase();
+            kl.contains("read") || kl.contains("mark") || ll.contains("read")
+        })
+        .or_else(|| notification.actions.first())
+        .map(|(k, _)| Msg::ToastAction(id, k.clone()));
+    let mut toast = El::press(
+        0.0,
+        vec![El::column(6.0, rows).width(Size::Fill(1.0))],
         notification.default_action.then_some(Msg::ToastOpen(id)),
     )
-    .on_secondary(Msg::ToastClose(id))
-    .key(("toast", id))
-    .padding(Edges::all(14.0))
-    .width(Size::Fixed(WIDTH))
+    .on_secondary(Msg::ToastClose(id));
+    if let Some(action) = middle_action {
+        toast = toast.on_middle(action);
+    }
+    toast
+        .key(("toast", id))
+        .padding(Edges::all(10.0))
+        .width(Size::Fixed(WIDTH))
 }
 
 #[cfg(test)]

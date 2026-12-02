@@ -17,7 +17,7 @@ until_says() {
 	fail "notifications$1 is $(notes "$1"), not $2"
 }
 # The column's place on the screen: at the right edge, below the bar.
-left=$((1400 - 380))
+left=$((1400 - 340))
 top=$((8 + 40))
 # Where in toast `n` (from the top) a point `dx`, `dy` in it is.
 in_toast() { notes ".toast_rects[$1]" | jq -r "\"\(.[0] + $left + $2 | floor) \(.[1] + $top + $3 | floor)\""; }
@@ -34,12 +34,12 @@ for n in 1 2 3 4 5; do notify App 0 "" "Note $n" "" 0 0 0 >/dev/null; done
 until_says '| [.toasts, .waiting]' '[[4,3,2],[5,6]]'
 sleep 0.5
 shot three
-# The close button of the top one: the next comes.
+# Right-click on the top one closes it: the next comes.
 read -r x y <<EOT
-$(in_toast 0 336 24)
+$(in_toast 0 160 24)
 EOT
 move "$x" "$y"
-click
+click right
 until_says '| [.toasts, .waiting]' '[[5,3,2],[6]]'
 "$binary" msg notifications clear >/dev/null
 for id in 5 3 2 6; do busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications CloseNotification u "$id"; done
@@ -52,12 +52,12 @@ sleep 0.5
 shot two
 # The second one, all of it: its summary's line has words in it.
 read -r x y <<EOT
-$(in_toast 1 14 40)
+$(in_toast 1 12 32)
 EOT
 colors=$(magick "$last_shot" -crop "200x14+$x+$y" -format %k info:)
 [ "$colors" -gt 3 ] || fail "the second toast's words are not there: $colors colors"
 read -r x y <<EOT
-$(in_toast 1 200 80)
+$(in_toast 1 160 50)
 EOT
 move "$x" "$y"
 sleep 1.5

@@ -78,7 +78,7 @@ Supports `-p`/`--prompt`, `--password`, `--index`, `--only-match`, and `--select
 yokoso implements `org.freedesktop.Notifications`. If another notification daemon is running, yokoso waits and takes over once it exits.
 
 - Toasts appear below the bar on the focused output (`notifications.visible` at a time). Hovering a toast pauses its timer.
-- Click triggers the default action; action buttons and inline replies are sent back to the application.
+- Left-click triggers the default action; right-click dismisses; middle-click triggers "Mark as read" (or the first action); action chips and inline replies are sent back to the application.
 - Critical notifications stay longer and can appear above fullscreen windows (`notifications.over_fullscreen`).
 - Notification history and quiet mode persist in `$XDG_STATE_HOME/yokoso/notifications.json`.
 - Markup in notification bodies is stripped to plain text.
