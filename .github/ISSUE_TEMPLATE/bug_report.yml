@@ -1,0 +1,64 @@
+name: Bug report
+description: Report a crash, visual glitch, or unexpected behavior in yokoso
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start yokoso shell
+        2. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: yokoso version / commit
+      description: Release tag or output of `git rev-parse --short HEAD`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: compositor
+    attributes:
+      label: Compositor and version
+      placeholder: "niri 25.05"
+    validations:
+      required: true
+
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution / GPU
+      placeholder: "NixOS unstable, AMD iGPU + NVIDIA PRIME"
+    validations:
+      required: false
+
+  - type: textarea
+    id: dump
+    attributes:
+      label: Output of `yokoso msg dump`
+      description: If the shell is running, paste the output of `yokoso msg dump` (remove any personal info such as notification text or clipboard entries).
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output from `journalctl --user -u yokoso -n 100` or `YOKOSO_LOG=debug yokoso shell`.
+      render: shell
+    validations:
+      required: false

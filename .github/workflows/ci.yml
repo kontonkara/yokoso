@@ -19,3 +19,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+
+  nix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Build and check flake
+        run: nix build --no-link .#default .#checks.x86_64-linux.hm-module .#checks.x86_64-linux.nixos-module
