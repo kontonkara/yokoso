@@ -3400,12 +3400,13 @@ impl Shell for Bar {
         }
     }
 
-    fn blur_region(&self, key: Place) -> Option<Vec<Rect>> {
+    fn blur_region(&self, key: Place) -> Option<Vec<(Rect, f32)>> {
         // Never request compositor blur when disabled or on opaque surfaces
         // (avoids wasting GPU work on low-power iGPUs).
         if !self.config.look.blur || self.theme.opacity >= 0.999 {
             return None;
         }
+        let radius = self.theme.sizes.radius;
         match key {
             Place::Screen(output) => {
                 let surface = self.surfaces.get(&key)?;
@@ -3419,7 +3420,7 @@ impl Shell for Bar {
                     0.0
                 };
                 let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
-                Some(vec![Rect::new(0.0, y, bar_w, self.config.bar.height)])
+                Some(vec![(Rect::new(0.0, y, bar_w, self.config.bar.height), radius)])
             }
             Place::Popup(_) => {
                 let open = self
@@ -3427,12 +3428,17 @@ impl Shell for Bar {
                     .as_ref()
                     .filter(|open| open.panel.open && open.panel.visible())?;
                 let shape = open.panel.shape();
-                (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![shape])
+                (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![(shape, radius)])
             }
             Place::Toasts(_) => (!self.toasts.moving())
-                .then(|| self.toasts.rects())
+                .then(|| self.toasts.rects().into_iter().map(|r| (r, radius)).collect::<Vec<_>>())
                 .filter(|r| !r.is_empty()),
-            Place::Osd(_) => (!self.osd.gone()).then(|| vec![Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT)]),
+            Place::Osd(_) => (!self.osd.gone()).then(|| {
+                vec![(
+                    Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT),
+                    osd::HEIGHT / 2.0,
+                )]
+            }),
             _ => None,
         }
     }

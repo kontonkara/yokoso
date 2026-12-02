@@ -190,10 +190,10 @@ pub trait Shell: Sized + 'static {
         None
     }
 
-    /// Regions of `key` (logical pixels) behind which the compositor should
-    /// apply background blur (`ext-background-effect-v1`), when supported.
-    /// `None` or empty disables blur on this surface.
-    fn blur_region(&self, _key: Self::Key) -> Option<Vec<Rect>> {
+    /// Regions of `key` (logical pixels + corner radius) behind which the
+    /// compositor should apply background blur (`ext-background-effect-v1`),
+    /// when supported. `None` or empty disables blur on this surface.
+    fn blur_region(&self, _key: Self::Key) -> Option<Vec<(Rect, f32)>> {
         None
     }
 
@@ -402,7 +402,7 @@ struct Surface<K> {
     input: Option<Vec<Rect>>,
     /// Active compositor background-effect handle and last applied blur rects.
     blur_surface: Option<ExtBackgroundEffectSurfaceV1>,
-    blur: Option<Vec<Rect>>,
+    blur: Option<Vec<(Rect, f32)>>,
     /// What each of the last few frames drew, buffer pixels, newest last.
     history: Vec<Rect>,
     /// The buffer size the last frame was drawn at.
@@ -945,9 +945,8 @@ impl<S: Shell> Ui<S> {
                 match &blur {
                     Some(rects) => {
                         if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
-                            for rect in rects {
-                                let zoomed = |v: f32| (v * self.zoom).round() as i32;
-                                region.add(zoomed(rect.x), zoomed(rect.y), zoomed(rect.w), zoomed(rect.h));
+                            for &(rect, radius) in rects {
+                                add_rounded_rect(&region, rect, radius, self.zoom);
                             }
                             let wl = surface.wl().clone();
                             let bs = surface
@@ -1556,6 +1555,36 @@ impl<S: Shell> App<S> {
             mods: self.ui.mods,
         });
         self.shell.input(&mut self.ui, key, &input);
+    }
+}
+
+/// Approximates a rounded rectangle (inset by 1px so stepped corners stay
+/// strictly inside the painted SDF edge) in a Wayland `wl_region`.
+fn add_rounded_rect(region: &smithay_client_toolkit::compositor::Region, rect: Rect, radius: f32, zoom: f32) {
+    let x = (rect.x * zoom).round() as i32 + 1;
+    let y = (rect.y * zoom).round() as i32 + 1;
+    let w = (rect.w * zoom).round() as i32 - 2;
+    let h = (rect.h * zoom).round() as i32 - 2;
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let r = ((radius * zoom).round() as i32).clamp(0, (w / 2).min(h / 2));
+    if r <= 1 {
+        region.add(x, y, w, h);
+        return;
+    }
+    if h > 2 * r {
+        region.add(x, y + r, w, h - 2 * r);
+    }
+    let rf = r as f32;
+    for row in 0..r {
+        let dy = rf - row as f32;
+        let dx = (rf - (rf * rf - dy * dy).max(0.0).sqrt()).ceil() as i32;
+        let sw = w - 2 * dx;
+        if sw > 0 {
+            region.add(x + dx, y + row, sw, 1);
+            region.add(x + dx, y + h - 1 - row, sw, 1);
+        }
     }
 }
 
