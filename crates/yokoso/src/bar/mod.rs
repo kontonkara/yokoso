@@ -778,10 +778,15 @@ impl Bar {
                         self.config.wallpaper.path.clone(),
                     );
                     let scripts_changed = config.bar.scripts != self.config.bar.scripts;
-                    let blur_changed = config.look.blur != self.config.look.blur;
+                    let blur_rules_changed = config.look.real_blur != self.config.look.real_blur
+                        || config.bar.auto_hide != self.config.bar.auto_hide;
                     self.config = config;
-                    if blur_changed {
-                        let _ = crate::niri::write_rules(crate::settings::APP_ID, self.config.look.blur);
+                    if blur_rules_changed {
+                        let _ = crate::niri::write_rules(
+                            crate::settings::APP_ID,
+                            self.config.look.real_blur,
+                            self.config.bar.auto_hide,
+                        );
                     }
                     if auto_hide_changed {
                         self.auto_hide_hover.clear();
@@ -3405,14 +3410,16 @@ impl Shell for Bar {
     }
 
     fn blur_region(&self, key: Place) -> Option<Vec<(Rect, f32)>> {
-        // Never request compositor blur when disabled or on opaque surfaces
-        // (avoids wasting GPU work on low-power iGPUs).
-        if !self.config.look.blur || self.theme.opacity >= 0.999 {
+        // Never request compositor blur on opaque surfaces.
+        if self.theme.opacity >= 0.999 {
             return None;
         }
         let radius = self.theme.sizes.radius;
         match key {
             Place::Screen(output) => {
+                if !self.config.look.bar_blur {
+                    return None;
+                }
                 let surface = self.surfaces.get(&key)?;
                 if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.99) {
                     return None;
@@ -3427,6 +3434,9 @@ impl Shell for Bar {
                 Some(vec![(Rect::new(0.0, y, bar_w, self.config.bar.height), radius)])
             }
             Place::Popup(_) => {
+                if !self.config.look.blur {
+                    return None;
+                }
                 let open = self
                     .popup
                     .as_ref()
@@ -3435,16 +3445,16 @@ impl Shell for Bar {
                 (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![(shape, radius)])
             }
             Place::Launcher(_) => {
-                if !self.launcher.panel.open || !self.launcher.panel.visible() {
+                if !self.config.look.blur || !self.launcher.panel.open || !self.launcher.panel.visible() {
                     return None;
                 }
                 let shape = self.launcher.panel.shape();
                 (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![(shape, radius)])
             }
-            Place::Toasts(_) => (!self.toasts.moving())
+            Place::Toasts(_) => (self.config.look.toast_blur && !self.toasts.moving())
                 .then(|| self.toasts.rects().into_iter().map(|r| (r, radius)).collect::<Vec<_>>())
                 .filter(|r| !r.is_empty()),
-            Place::Osd(_) => self.osd.settled().then(|| {
+            Place::Osd(_) => (self.config.look.blur && self.osd.settled()).then(|| {
                 vec![(
                     Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT),
                     osd::HEIGHT / 2.0,

@@ -396,9 +396,14 @@ pub struct Look {
     pub radius: f32,
     /// Surface background opacity (0.3 to 1.0).
     pub opacity: f32,
-    /// Request compositor background blur (`ext-background-effect-v1`) behind
-    /// translucent surfaces when `opacity < 1.0` and the compositor supports it.
+    /// Blur behind panels, launcher, and OSD (`ext-background-effect-v1`).
     pub blur: bool,
+    /// Blur behind notification toasts (`ext-background-effect-v1`).
+    pub toast_blur: bool,
+    /// Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost).
+    pub bar_blur: bool,
+    /// Include live windows behind blurred panels/toasts/OSD (`xray false` in niri.kdl).
+    pub real_blur: bool,
 }
 
 impl Default for Look {
@@ -412,6 +417,9 @@ impl Default for Look {
             radius: 8.0,
             opacity: 1.0,
             blur: false,
+            toast_blur: false,
+            bar_blur: false,
+            real_blur: false,
         }
     }
 }
@@ -624,9 +632,10 @@ impl Config {
         let radius = self.look.radius.clamp(0.0, 24.0);
         theme.sizes.radius = radius;
         theme.sizes.radius_inner = (radius * 0.5).clamp(0.0, 12.0);
-        // When background blur is enabled and opacity was left at 1.0, apply a
+        // When any blur is enabled and opacity was left at 1.0, apply a
         // sensible translucent default so blur is visible right away.
-        theme.opacity = if self.look.blur && self.look.opacity >= 0.999 {
+        let any_blur = self.look.blur || self.look.toast_blur || self.look.bar_blur;
+        theme.opacity = if any_blur && self.look.opacity >= 0.999 {
             0.78
         } else {
             self.look.opacity.clamp(0.3, 1.0)

@@ -370,21 +370,28 @@ pub fn float_own(app_id: &'static str) {
 /// Activation tokens need no line here: niri honors the ones asked for
 /// from the shell's layers by an input's serial as they are, with no
 /// `honor-xdg-activation-with-invalid-serial`.
-pub fn rules(settings_app_id: &str, blur: bool) -> String {
+pub fn rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> String {
     let mut out = format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\
          window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n\
          layer-rule {{\n    match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n}}\n"
     );
     if blur {
+        // Only transient overlays (and an auto-hidden bar that floats over
+        // windows) use `xray false`; a reserved bar keeps niri's default
+        // cached wallpaper blur so it is not re-blurred every frame.
         out.push_str(
             "layer-rule {\n\
                  match namespace=\"^yokoso-panel$\"\n\
                  match namespace=\"^yokoso-launcher$\"\n\
                  match namespace=\"^yokoso-toasts$\"\n\
-                 match namespace=\"^yokoso-osd$\"\n\
-                 match namespace=\"^yokoso-bar$\"\n\
-                 background-effect {\n\
+                 match namespace=\"^yokoso-osd$\"\n",
+        );
+        if bar_auto_hide {
+            out.push_str("    match namespace=\"^yokoso-bar$\"\n");
+        }
+        out.push_str(
+            "    background-effect {\n\
                      xray false\n\
                  }\n\
              }\n",
@@ -396,9 +403,9 @@ pub fn rules(settings_app_id: &str, blur: bool) -> String {
 /// The rules written where the include looks, unless they are there already:
 /// niri reads the file again each time it changes.
 /// Whether they were written now.
-pub fn write_rules(settings_app_id: &str, blur: bool) -> bool {
+pub fn write_rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> bool {
     let path = crate::notes::Store::path().with_file_name("niri.kdl");
-    let rules = rules(settings_app_id, blur);
+    let rules = rules(settings_app_id, blur, bar_auto_hide);
     if std::fs::read_to_string(&path).is_ok_and(|now| now == rules) {
         return false;
     }
@@ -425,14 +432,17 @@ mod tests {
 
     #[test]
     fn the_rules_float_the_settings_window_by_its_app_id() {
-        let plain = rules("yokoso-settings", false);
+        let plain = rules("yokoso-settings", false, false);
         assert!(plain.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
         assert!(plain.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
         assert!(!plain.contains("xray false"));
         assert!(plain.starts_with("// "));
-        let blurred = rules("yokoso-settings", true);
+        let blurred = rules("yokoso-settings", true, false);
         assert!(blurred.contains("match namespace=\"^yokoso-panel$\""));
+        assert!(!blurred.contains("yokoso-bar"));
         assert!(blurred.contains("xray false"));
+        let auto_hide = rules("yokoso-settings", true, true);
+        assert!(auto_hide.contains("match namespace=\"^yokoso-bar$\""));
     }
 
     fn fed(lines: &[&str]) -> State {

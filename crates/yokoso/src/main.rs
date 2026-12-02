@@ -339,7 +339,7 @@ fn shell(window: bool) -> Result<(), String> {
         tracing::warn!(%error, "config not read: the defaults are in force");
         config::Config::default()
     });
-    let _ = niri::write_rules(settings::APP_ID, config.look.blur);
+    let _ = niri::write_rules(settings::APP_ID, config.look.real_blur, config.bar.auto_hide);
     let mut socket = None;
     let done = yokoso_ui::app::run(bar::Bar::new(window, config), |app| {
         socket = Some(ipc::listen(&app.ui, "yokoso")?);
@@ -431,9 +431,9 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         Err(None) => {}
     }
     let dir = config::dir();
-    let blur = config::load(&dir).is_ok_and(|c| c.look.blur);
+    let (real_blur, auto_hide) = config::load(&dir).map_or((false, false), |c| (c.look.real_blur, c.bar.auto_hide));
     // Written just now, niri may take them in only after the window opens.
-    if niri::write_rules(settings::APP_ID, blur) {
+    if niri::write_rules(settings::APP_ID, real_blur, auto_hide) {
         niri::float_own(settings::APP_ID);
     }
     let mut socket = None;

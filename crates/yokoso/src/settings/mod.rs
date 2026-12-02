@@ -277,6 +277,9 @@ pub const LOOK_FONT: Key = &["look", "font"];
 const LOOK_RADIUS: Key = &["look", "radius"];
 const LOOK_OPACITY: Key = &["look", "opacity"];
 const LOOK_BLUR: Key = &["look", "blur"];
+const LOOK_TOAST_BLUR: Key = &["look", "toast_blur"];
+const LOOK_BAR_BLUR: Key = &["look", "bar_blur"];
+const LOOK_REAL_BLUR: Key = &["look", "real_blur"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
@@ -1306,10 +1309,61 @@ impl Settings {
                         .show_value()
                         .width(Size::Fixed(220.0)),
                     ),
+                    self.setting_below(
+                        ACCENT,
+                        "Accent",
+                        "The color every tone is made from.",
+                        El::column(6.0, vec![El::row(4.0, swatches), field]).align(Align::Start),
+                    ),
+                ],
+            ),
+            self.group(
+                "Glass",
+                vec![
+                    self.setting(
+                        LOOK_BLUR,
+                        "Blur behind panels",
+                        "Control center, calendar, launcher, and OSD.",
+                        El::toggle(
+                            config.look.blur,
+                            false,
+                            Some(Msg::Set(LOOK_BLUR, toml::Value::Boolean(!config.look.blur))),
+                        ),
+                    ),
+                    self.setting(
+                        LOOK_TOAST_BLUR,
+                        "Blur behind notifications",
+                        "Pop-up notification toasts.",
+                        El::toggle(
+                            config.look.toast_blur,
+                            false,
+                            Some(Msg::Set(LOOK_TOAST_BLUR, toml::Value::Boolean(!config.look.toast_blur))),
+                        ),
+                    ),
+                    self.setting(
+                        LOOK_BAR_BLUR,
+                        "Blur behind the bar",
+                        "Cached wallpaper blur in niri; near-zero GPU cost.",
+                        El::toggle(
+                            config.look.bar_blur,
+                            false,
+                            Some(Msg::Set(LOOK_BAR_BLUR, toml::Value::Boolean(!config.look.bar_blur))),
+                        ),
+                    ),
+                    self.setting(
+                        LOOK_REAL_BLUR,
+                        "Windows in the blur too",
+                        "Not only the wallpaper: writes xray false to niri.kdl; uses more iGPU.",
+                        El::toggle(
+                            config.look.real_blur,
+                            false,
+                            Some(Msg::Set(LOOK_REAL_BLUR, toml::Value::Boolean(!config.look.real_blur))),
+                        ),
+                    ),
                     self.setting(
                         LOOK_OPACITY,
                         "Surface opacity",
-                        "Background opacity for bars, panels, toasts, and OSD.",
+                        "How solid blurred surfaces stay (percent).",
                         El::slider(
                             (config.look.opacity * 100.0).round(),
                             30.0,
@@ -1321,22 +1375,6 @@ impl Settings {
                         )
                         .show_value()
                         .width(Size::Fixed(220.0)),
-                    ),
-                    self.setting(
-                        LOOK_BLUR,
-                        "Background blur",
-                        "Blur behind translucent surfaces when supported by the compositor.",
-                        El::toggle(
-                            config.look.blur,
-                            false,
-                            Some(Msg::Set(LOOK_BLUR, toml::Value::Boolean(!config.look.blur))),
-                        ),
-                    ),
-                    self.setting_below(
-                        ACCENT,
-                        "Accent",
-                        "The color every tone is made from.",
-                        El::column(6.0, vec![El::row(4.0, swatches), field]).align(Align::Start),
                     ),
                 ],
             ),
@@ -1942,6 +1980,9 @@ impl Settings {
             LOOK_RADIUS,
             LOOK_OPACITY,
             LOOK_BLUR,
+            LOOK_TOAST_BLUR,
+            LOOK_BAR_BLUR,
+            LOOK_REAL_BLUR,
             ACCENT,
             PRESET,
             SPEED,
