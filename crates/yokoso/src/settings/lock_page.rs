@@ -13,6 +13,10 @@ pub const FADE: Key = &["idle", "dim_fade"];
 pub const OPACITY: Key = &["idle", "dim_opacity"];
 pub const BEFORE_SLEEP: Key = &["idle", "lock_before_sleep"];
 pub const PLAYING_HOLDS: Key = &["idle", "playing_holds"];
+pub const BAT_DIM: Key = &["idle", "battery", "dim"];
+pub const BAT_LOCK: Key = &["idle", "battery", "lock"];
+pub const BAT_SCREENS: Key = &["idle", "battery", "screens_off"];
+pub const BAT_SUSPEND: Key = &["idle", "battery", "suspend"];
 pub const CLOCK: Key = &["lock", "clock_format"];
 pub const DATE: Key = &["lock", "date_format"];
 pub const BATTERY: Key = &["lock", "show_battery"];
@@ -111,6 +115,35 @@ impl Settings {
                         "Keep awake while media plays",
                         "Hold back dimming, locking and sleep while a player is playing.",
                         toggle(PLAYING_HOLDS, idle.playing_holds),
+                    ),
+                ],
+            ),
+            self.group(
+                "On battery",
+                vec![
+                    self.setting(
+                        BAT_DIM,
+                        "Dim after",
+                        "Minutes on battery; 0 uses the AC timeout.",
+                        self.minutes(BAT_DIM, idle.battery.dim.unwrap_or(0), 60.0),
+                    ),
+                    self.setting(
+                        BAT_LOCK,
+                        "Lock after",
+                        "Minutes on battery; 0 uses the AC timeout.",
+                        self.minutes(BAT_LOCK, idle.battery.lock.unwrap_or(0), 60.0),
+                    ),
+                    self.setting(
+                        BAT_SCREENS,
+                        "Screens off after",
+                        "Minutes on battery; 0 uses the AC timeout.",
+                        self.minutes(BAT_SCREENS, idle.battery.screens_off.unwrap_or(0), 120.0),
+                    ),
+                    self.setting(
+                        BAT_SUSPEND,
+                        "Sleep after",
+                        "Minutes on battery; 0 uses the AC timeout.",
+                        self.minutes(BAT_SUSPEND, idle.battery.suspend.unwrap_or(0), 120.0),
                     ),
                 ],
             ),

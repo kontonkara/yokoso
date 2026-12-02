@@ -23,6 +23,10 @@ pub const SOUND_MAX: Key = &["bar", "sound", "max"];
 pub const VPN: Key = &["bar", "network", "vpn"];
 pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
 pub const TRAY_PASSIVE: Key = &["bar", "tray", "passive"];
+pub const WHEEL_LEFT: Key = &["bar", "wheel", "left"];
+pub const WHEEL_CENTER: Key = &["bar", "wheel", "center"];
+pub const WHEEL_RIGHT: Key = &["bar", "wheel", "right"];
+pub const WHEEL_BRIGHTNESS_STEP: Key = &["bar", "wheel", "brightness_step"];
 /// What a click on a part runs, until it has a panel of its own.
 pub const ON_CLICK: [(Key, &str); 4] = [
     (&["bar", "battery", "on_click"], "Battery"),
@@ -118,6 +122,10 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             let color = text.trim();
             (color.is_empty() || yokoso_ui::Color::hex(color).is_some()).then(|| toml::Value::String(color.into()))
         }
+        None if key == super::wallpaper_page::FOLDER => {
+            let folder = text.trim();
+            (folder.is_empty() || absolute(folder)).then(|| toml::Value::String(folder.into()))
+        }
         None if key == super::shot_page::FOLDER || key == super::shot_page::VIDEOS => {
             let folder = text.trim();
             (folder.is_empty() || absolute(folder)).then(|| toml::Value::String(folder.into()))
@@ -152,6 +160,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::LOOK_FONT => config.look.font.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
         None if key == super::wallpaper_page::COLOR => config.wallpaper.color.clone(),
+        None if key == super::wallpaper_page::FOLDER => config.wallpaper.folder.clone(),
         None if key == super::shot_page::FOLDER => config.shot.folder.clone(),
         None if key == super::shot_page::VIDEOS => config.shot.videos.clone(),
         None if key == super::shot_page::RECORDER => config.shot.recorder.clone(),
@@ -311,6 +320,65 @@ impl Settings {
                             &[("grow", "Out of their part"), ("drop", "From the bar's edge")],
                             &word(&bar.panels),
                         ),
+                    ),
+                ],
+            ),
+            self.group(
+                "Wheel on empty space",
+                vec![
+                    self.setting(
+                        WHEEL_LEFT,
+                        "Left third",
+                        "Action when scrolling on empty space in the left third of the bar.",
+                        self.choice(
+                            WHEEL_LEFT,
+                            &[
+                                ("none", "None"),
+                                ("volume", "Volume"),
+                                ("brightness", "Brightness"),
+                                ("workspaces", "Workspaces"),
+                                ("media", "Media"),
+                            ],
+                            &word(&bar.wheel.left),
+                        ),
+                    ),
+                    self.setting(
+                        WHEEL_CENTER,
+                        "Center third",
+                        "Action when scrolling on empty space in the center third of the bar.",
+                        self.choice(
+                            WHEEL_CENTER,
+                            &[
+                                ("none", "None"),
+                                ("volume", "Volume"),
+                                ("brightness", "Brightness"),
+                                ("workspaces", "Workspaces"),
+                                ("media", "Media"),
+                            ],
+                            &word(&bar.wheel.center),
+                        ),
+                    ),
+                    self.setting(
+                        WHEEL_RIGHT,
+                        "Right third",
+                        "Action when scrolling on empty space in the right third of the bar.",
+                        self.choice(
+                            WHEEL_RIGHT,
+                            &[
+                                ("none", "None"),
+                                ("volume", "Volume"),
+                                ("brightness", "Brightness"),
+                                ("workspaces", "Workspaces"),
+                                ("media", "Media"),
+                            ],
+                            &word(&bar.wheel.right),
+                        ),
+                    ),
+                    self.setting(
+                        WHEEL_BRIGHTNESS_STEP,
+                        "Brightness step",
+                        "Percent brightness changes per scroll notch.",
+                        number(WHEEL_BRIGHTNESS_STEP, bar.wheel.brightness_step, 1.0, 20.0, 1.0),
                     ),
                 ],
             ),

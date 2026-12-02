@@ -9,6 +9,10 @@ pub const PATH: Key = &["wallpaper", "path"];
 pub const FIT: Key = &["wallpaper", "fit"];
 pub const COLOR: Key = &["wallpaper", "color"];
 pub const BACKDROP: Key = &["wallpaper", "backdrop"];
+pub const FADE: Key = &["wallpaper", "fade"];
+pub const FOLDER: Key = &["wallpaper", "folder"];
+pub const EVERY: Key = &["wallpaper", "every"];
+pub const RANDOM: Key = &["wallpaper", "random"];
 
 /// A file as it was last read: which, how it was then, and whether it read
 /// as a picture.
@@ -69,35 +73,84 @@ impl Settings {
     pub(super) fn wallpaper_page(&self) -> Vec<El<Msg>> {
         let wallpaper = &self.store.config.wallpaper;
         let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
-        vec![self.group(
-            "Picture",
-            vec![
-                self.setting_below(
-                    PATH,
-                    "Picture",
-                    "A PNG, JPEG, WebP or SVG file; empty for the color alone.",
-                    self.typed_field(PATH, None, "~/pictures/wallpaper.jpg", Size::Fill(1.0)),
-                ),
-                self.setting(
-                    FIT,
-                    "Fits",
-                    "How the picture fills the screen.",
-                    self.choice(FIT, &FITS, wallpaper.fit.word()),
-                ),
-                self.setting_below(
-                    COLOR,
-                    "Around it",
-                    "Where the picture does not reach; empty for the theme's background.",
-                    self.typed_field(COLOR, None, "#1d1b20", Size::Fill(1.0)),
-                ),
-                self.setting(
-                    BACKDROP,
-                    "Behind the overview",
-                    "A blurred copy under niri's overview, for the rule yokoso writes for niri's config to include.",
-                    toggle(BACKDROP, wallpaper.backdrop),
-                ),
-            ],
-        )]
+        let fade = El::slider(
+            wallpaper.fade,
+            0.0,
+            2.0,
+            0.1,
+            Some(|seconds: f32| Msg::Set(FADE, toml::Value::Float((f64::from(seconds) * 10.0).round() / 10.0))),
+        )
+        .show_value()
+        .width(Size::Fixed(220.0));
+        let every = El::slider(
+            wallpaper.every as f32 / 60.0,
+            0.0,
+            120.0,
+            5.0,
+            Some(|minutes: f32| Msg::Set(EVERY, toml::Value::Integer((minutes.round() as i64) * 60))),
+        )
+        .show_value()
+        .width(Size::Fixed(220.0));
+        vec![
+            self.group(
+                "Picture",
+                vec![
+                    self.setting_below(
+                        PATH,
+                        "Picture",
+                        "A PNG, JPEG, WebP or SVG file; empty for the color alone.",
+                        self.typed_field(PATH, None, "~/pictures/wallpaper.jpg", Size::Fill(1.0)),
+                    ),
+                    self.setting(
+                        FIT,
+                        "Fits",
+                        "How the picture fills the screen.",
+                        self.choice(FIT, &FITS, wallpaper.fit.word()),
+                    ),
+                    self.setting_below(
+                        COLOR,
+                        "Around it",
+                        "Where the picture does not reach; empty for the theme's background.",
+                        self.typed_field(COLOR, None, "#1d1b20", Size::Fill(1.0)),
+                    ),
+                    self.setting(
+                        BACKDROP,
+                        "Behind the overview",
+                        "A blurred copy under niri's overview, for the rule yokoso writes for niri's config to include.",
+                        toggle(BACKDROP, wallpaper.backdrop),
+                    ),
+                    self.setting(
+                        FADE,
+                        "Cross-fade",
+                        "Transition duration in seconds when changing wallpapers; 0 for instant.",
+                        fade,
+                    ),
+                ],
+            ),
+            self.group(
+                "Slideshow",
+                vec![
+                    self.setting_below(
+                        FOLDER,
+                        "Folder",
+                        "Directory of wallpapers for /wall and the slideshow.",
+                        self.typed_field(FOLDER, None, "~/pictures/wallpapers", Size::Fill(1.0)),
+                    ),
+                    self.setting(
+                        EVERY,
+                        "Change every",
+                        "Minutes between wallpapers; 0 disables the slideshow.",
+                        every,
+                    ),
+                    self.setting(
+                        RANDOM,
+                        "Random order",
+                        "Pick a random wallpaper instead of alphabetical order.",
+                        toggle(RANDOM, wallpaper.random),
+                    ),
+                ],
+            ),
+        ]
     }
 }
 
