@@ -251,6 +251,29 @@ impl<M: Clone> Panel<M> {
         self.tree.set(content);
     }
 
+    /// Adjusts the open panel's target height to match its content's measured
+    /// natural height (clamped to `max_height`), keeping bottom-bar panels
+    /// anchored to the bar.
+    pub fn fit_height(&mut self, max_height: f32, top: bool, scale: f32, text: &mut Text, theme: &Theme) {
+        if !self.open {
+            return;
+        }
+        let Some((_, natural_h)) = self.tree.measure_natural(self.to.w, scale, text, theme) else {
+            return;
+        };
+        let fitted = natural_h.ceil().clamp(40.0, max_height.max(40.0));
+        if (fitted - self.to.h).abs() <= 1.0 {
+            return;
+        }
+        let old_h = self.to.h;
+        self.to.h = fitted;
+        if !top {
+            self.to.y = (self.to.y + old_h - fitted).max(0.0);
+            self.y.to(self.to.y);
+        }
+        self.h.to(fitted);
+    }
+
     pub fn render(&self, frame: &mut Frame, theme: &Theme) {
         let shown = self.shape.value.clamp(0.0, 1.0);
         if shown <= 0.0 {

@@ -3164,6 +3164,9 @@ impl Shell for Bar {
                 if let Some(content) = content {
                     open.panel.set(content);
                     open.stale = false;
+                    let max_h = (view.height - self.config.bar.height - self.config.bar.margin * 3.0).max(80.0);
+                    let top = self.config.bar.position == Edge::Top;
+                    open.panel.fit_height(max_h, top, view.scale, text, &self.theme);
                 }
                 open.panel.layout(view, text, &self.theme);
             }

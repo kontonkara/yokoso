@@ -624,6 +624,14 @@ impl<M: Clone> Tree<M> {
     }
 
     /// Lays the description out for `view`, text at its scale.
+    /// Natural `(width, height)` of the current root element within `max_width`,
+    /// using real text and element metrics.
+    pub fn measure_natural(&self, max_width: f32, scale: f32, text: &mut Text, theme: &Theme) -> Option<(f32, f32)> {
+        let el = self.el.as_ref()?;
+        let mut measure = |el: &El<M>, max: Option<f32>| kinds::measure(el, max, text, theme, scale);
+        Some(layout::natural(el, Some(max_width), &mut measure))
+    }
+
     pub fn layout(&mut self, view: &View, text: &mut Text, theme: &Theme) {
         let scale = view.scale;
         let space = Rect::new(self.origin.0, self.origin.1, view.width, view.height);

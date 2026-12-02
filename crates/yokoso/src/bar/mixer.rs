@@ -329,7 +329,11 @@ pub fn view<M: 'static>(mix: &Mix, max: f32, icons: &mut Icons, to: impl Fn(Msg)
         stream(&mut rows, one, icons, max, &to);
     }
     let all = El::column(GAP, rows).width(Size::Fill(1.0));
-    if all_of(mix) > TALLEST { El::scroll(all) } else { all }
+    if all_of(mix) > TALLEST {
+        El::scroll(all).height(Size::Fixed(TALLEST))
+    } else {
+        all
+    }
 }
 
 #[cfg(test)]
