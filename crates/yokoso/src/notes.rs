@@ -152,22 +152,42 @@ impl Store {
         }
         let over = self.list.len().saturating_sub(most);
         self.list.drain(..over);
+        self.unread = self.unread.min(self.list.len());
         self.save();
     }
 
     pub fn remove(&mut self, id: u32) -> Option<Notification> {
         let at = self.list.iter().position(|n| n.id == id)?;
+        let unread_from = self.list.len().saturating_sub(self.unread);
+        if at >= unread_from {
+            self.unread = self.unread.saturating_sub(1);
+        }
         let gone = self.list.remove(at);
+        self.unread = self.unread.min(self.list.len());
         self.save();
         Some(gone)
     }
 
     /// All of an app's, or every one for none.
     pub fn clear(&mut self, app: Option<&str>) -> Vec<u32> {
-        let (gone, kept): (Vec<_>, Vec<_>) = self.list.drain(..).partition(|n| app.is_none_or(|app| n.app == app));
+        let unread_from = self.list.len().saturating_sub(self.unread);
+        let mut gone = Vec::new();
+        let mut kept = Vec::new();
+        let mut dropped_unread = 0usize;
+        for (idx, n) in self.list.drain(..).enumerate() {
+            if app.is_none_or(|app| n.app == app) {
+                if idx >= unread_from {
+                    dropped_unread += 1;
+                }
+                gone.push(n.id);
+            } else {
+                kept.push(n);
+            }
+        }
         self.list = kept;
+        self.unread = self.unread.saturating_sub(dropped_unread).min(self.list.len());
         self.save();
-        gone.into_iter().map(|n| n.id).collect()
+        gone
     }
 
     pub fn set_quiet(&mut self, quiet: bool) {
@@ -294,7 +314,7 @@ mod tests {
         );
         store.add(note(3, "A", "three again"), 2);
         assert_eq!(store.list[1].summary, "three again", "replaced in place");
-        assert_eq!(store.unread, 3);
+        assert_eq!(store.unread, 2);
         let mut transient = note(4, "A", "gone");
         transient.transient = true;
         store.add(transient, 2);
@@ -312,5 +332,20 @@ mod tests {
         assert_eq!(again.clear(Some("A")).len(), 1);
         assert_eq!(again.list.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unread_decrements_when_notifications_are_removed_or_cleared() {
+        let mut store = Store::default();
+        store.add(note(1, "A", "one"), 10);
+        store.add(note(2, "B", "two"), 10);
+        store.add(note(3, "A", "three"), 10);
+        assert_eq!(store.unread, 3);
+        assert!(store.remove(3).is_some());
+        assert_eq!(store.unread, 2);
+        store.clear(Some("A"));
+        assert_eq!(store.unread, 1);
+        store.clear(None);
+        assert_eq!(store.unread, 0);
     }
 }
