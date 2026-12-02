@@ -129,6 +129,10 @@ pub enum Msg {
     Calendar,
     CalendarStep(f32),
     CalendarToday,
+    /// Calendar Pomodoro / countdown timer controls.
+    TimerPreset(u64, &'static str),
+    TimerToggle,
+    TimerReset,
     /// In a tray menu: a row chosen, a row that opens more, the way back.
     MenuPick(i32),
     MenuOpen(i32),
@@ -315,6 +319,9 @@ pub struct Bar {
     script_outputs: HashMap<String, scripts::Output>,
     /// Polling timers for `[[bar.scripts]]`.
     script_timers: Vec<yokoso_ui::calloop::RegistrationToken>,
+    /// Calendar Pomodoro / countdown timer state and 1-second tick timer.
+    cal_timer: calendar::TimerState,
+    cal_timer_token: Option<yokoso_ui::calloop::RegistrationToken>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -433,6 +440,8 @@ impl Bar {
             units: Vec::new(),
             script_outputs: HashMap::new(),
             script_timers: Vec::new(),
+            cal_timer: calendar::TimerState::default(),
+            cal_timer_token: None,
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -597,6 +606,50 @@ impl Bar {
             self.changed(ui);
         }
         clock::next_change(&now, &self.config.bar.clock)
+    }
+
+    fn sync_cal_timer(&mut self, ui: &mut Ui<Self>) {
+        if !self.cal_timer.running() {
+            if let Some(token) = self.cal_timer_token.take() {
+                ui.handle().remove(token);
+            }
+            return;
+        }
+        if self.cal_timer_token.is_some() {
+            return;
+        }
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, app| {
+                let done = app.shell.cal_timer.tick_done(std::time::Instant::now());
+                if let Some(label) = done {
+                    let mut note =
+                        app.shell
+                            .shot
+                            .note(&format!("{label} finished"), "Timer complete.".into(), None, None);
+                    note.app = "Timer".into();
+                    let most = app.shell.config.notifications.history;
+                    app.shell.notes.add(note.clone(), most);
+                    app.shell.toast(&mut app.ui, note);
+                    app.shell.refresh_history(&mut app.ui);
+                }
+                if let Some(open) = &mut app.shell.popup
+                    && open.panel.open
+                    && matches!(open.shows, popup::Shows::Calendar { .. })
+                {
+                    open.stale = true;
+                    app.ui.dirty(Place::Popup(open.output));
+                }
+                app.shell.changed(&mut app.ui);
+                if !app.shell.cal_timer.running() {
+                    app.shell.cal_timer_token = None;
+                    return TimeoutAction::Drop;
+                }
+                TimeoutAction::ToDuration(Duration::from_secs(1))
+            })
+        {
+            self.cal_timer_token = Some(token);
+        }
     }
 
     /// What it says has changed: every bar is built anew and drawn.
@@ -1682,6 +1735,33 @@ impl Bar {
                     ui.dirty(Place::Popup(open.output));
                 }
             }
+            Msg::TimerPreset(secs, label) => {
+                self.cal_timer.start_preset(*secs, label, std::time::Instant::now());
+                self.sync_cal_timer(ui);
+                if let Some(open) = &mut self.popup {
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
+                }
+                self.changed(ui);
+            }
+            Msg::TimerToggle => {
+                self.cal_timer.toggle(std::time::Instant::now());
+                self.sync_cal_timer(ui);
+                if let Some(open) = &mut self.popup {
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
+                }
+                self.changed(ui);
+            }
+            Msg::TimerReset => {
+                self.cal_timer.reset();
+                self.sync_cal_timer(ui);
+                if let Some(open) = &mut self.popup {
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
+                }
+                self.changed(ui);
+            }
             Msg::TrayDrawer => {
                 self.tray_drawer = !self.tray_drawer;
                 self.changed(ui);
@@ -2177,6 +2257,19 @@ impl Bar {
                 let mut parts = vec![El::text(&self.time, Type::Body).weight(600.0).tabular().rolling()];
                 if let Some(date) = &self.date {
                     parts.push(El::text(date, Type::Body).weight(500.0));
+                }
+                if self.cal_timer.active() {
+                    let ink = if self.cal_timer.running() {
+                        yokoso_ui::el::Ink::Primary
+                    } else {
+                        yokoso_ui::el::Ink::OnSurfaceVariant
+                    };
+                    parts.push(
+                        El::text(self.cal_timer.formatted(std::time::Instant::now()), Type::Label)
+                            .weight(700.0)
+                            .tabular()
+                            .ink(ink),
+                    );
                 }
                 Some(
                     El::press(sizes.gap * 0.75, parts, Some(Msg::Calendar))
@@ -3040,7 +3133,9 @@ impl Shell for Bar {
                 .as_ref()
                 .filter(|open| open.stale)
                 .map(|open| match &open.shows {
-                    popup::Shows::Calendar { shown } => calendar::view(*shown, clock::now().date_naive(), &self.theme),
+                    popup::Shows::Calendar { shown } => {
+                        calendar::view(*shown, clock::now().date_naive(), &self.cal_timer, &self.theme)
+                    }
                     popup::Shows::Media => {
                         let active = self.active_media().cloned().unwrap_or_default();
                         let art = self

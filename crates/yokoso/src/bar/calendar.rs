@@ -2,9 +2,11 @@
 //! numbers, today marked. The arrows and the wheel go a month on or back;
 //! the month's name goes back to today's.
 
+use std::time::{Duration as StdDuration, Instant};
+
 use chrono::{Datelike, Duration, NaiveDate};
 use yokoso_ui::{
-    el::{Align, Edges, El, Ink, Size, Type},
+    el::{Align, ButtonStyle, Edges, El, Ink, Size, Type},
     theme::Theme,
 };
 
@@ -16,9 +18,80 @@ const NAMES: f32 = 24.0;
 const GAP: f32 = 2.0;
 const PAD: f32 = 12.0;
 /// The panel's size: just its grid, so the arrows above stand over its last
-/// two columns; the header, the day names, six weeks.
+/// two columns; the header, the day names, six weeks, plus the timer footer.
 pub const WIDTH: f32 = WEEK + 7.0 * CELL + 2.0 * PAD;
-pub const HEIGHT: f32 = CELL + NAMES + 6.0 * CELL + 7.0 * GAP + 2.0 * PAD;
+pub const HEIGHT: f32 = CELL + NAMES + 6.0 * CELL + 7.0 * GAP + 2.0 * PAD + 48.0;
+
+/// Built-in countdown / Pomodoro timer shown at the bottom of the calendar popup.
+#[derive(Clone, Debug)]
+pub struct TimerState {
+    remaining_secs: u64,
+    deadline: Option<Instant>,
+    label: &'static str,
+}
+
+impl Default for TimerState {
+    fn default() -> Self {
+        Self {
+            remaining_secs: 0,
+            deadline: None,
+            label: "Focus",
+        }
+    }
+}
+
+impl TimerState {
+    pub fn running(&self) -> bool {
+        self.deadline.is_some()
+    }
+
+    pub fn active(&self) -> bool {
+        self.running() || self.remaining_secs > 0
+    }
+
+    pub fn left(&self, now: Instant) -> u64 {
+        match self.deadline {
+            Some(end) => end.saturating_duration_since(now).as_secs(),
+            None => self.remaining_secs,
+        }
+    }
+
+    pub fn formatted(&self, now: Instant) -> String {
+        let secs = self.left(now);
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    }
+
+    pub fn start_preset(&mut self, secs: u64, label: &'static str, now: Instant) {
+        self.label = label;
+        self.remaining_secs = secs;
+        self.deadline = Some(now + StdDuration::from_secs(secs));
+    }
+
+    pub fn toggle(&mut self, now: Instant) {
+        if let Some(end) = self.deadline.take() {
+            self.remaining_secs = end.saturating_duration_since(now).as_secs();
+        } else if self.remaining_secs > 0 {
+            self.deadline = Some(now + StdDuration::from_secs(self.remaining_secs));
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.deadline = None;
+        self.remaining_secs = 0;
+    }
+
+    /// Checks whether a running timer has finished at `now`; if so, clears it
+    /// and returns its label.
+    pub fn tick_done(&mut self, now: Instant) -> Option<&'static str> {
+        let end = self.deadline?;
+        if now >= end {
+            self.deadline = None;
+            self.remaining_secs = 0;
+            return Some(self.label);
+        }
+        None
+    }
+}
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -55,8 +128,9 @@ pub fn weeks(year: i32, month: u32) -> Vec<(u32, [NaiveDate; 7])> {
         .collect()
 }
 
-/// The panel's content for `shown` (year, month), `today` marked.
-pub fn view(shown: (i32, u32), today: NaiveDate, theme: &Theme) -> El<Msg> {
+/// The panel's content for `shown` (year, month), `today` marked, with a
+/// compact Pomodoro / countdown timer footer.
+pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &Theme) -> El<Msg> {
     let (year, month) = shown;
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.38));
     let arrow = |icon: &'static str, steps: f32| {
@@ -134,6 +208,74 @@ pub fn view(shown: (i32, u32), today: NaiveDate, theme: &Theme) -> El<Msg> {
         // The week's number in the middle of its row, as the days are.
         rows.push(El::row(0.0, row).align(Align::Center));
     }
+    let divider = El::block(Ink::Own(theme.colors.outline_variant), 0.5)
+        .width(Size::Fill(1.0))
+        .height(Size::Fixed(1.0));
+    let timer_row = if timer.active() {
+        let now = Instant::now();
+        let time_ink = if timer.running() {
+            Ink::Primary
+        } else {
+            Ink::OnSurfaceVariant
+        };
+        let toggle_icon = if timer.running() { "pause" } else { "play" };
+        El::row(
+            8.0,
+            vec![
+                El::icon("clock").ink(time_ink),
+                El::text(timer.label, Type::Label).ink(Ink::OnSurfaceVariant),
+                El::text(timer.formatted(now), Type::Title)
+                    .weight(600.0)
+                    .tabular()
+                    .ink(time_ink)
+                    .key("timer-left"),
+                El::spacer().width(Size::Fill(1.0)),
+                El::press(0.0, vec![El::icon(toggle_icon)], Some(Msg::TimerToggle))
+                    .padding(Edges::all(6.0))
+                    .tooltip(if timer.running() { "Pause" } else { "Resume" })
+                    .key("timer-toggle"),
+                El::press(0.0, vec![El::icon("close")], Some(Msg::TimerReset))
+                    .padding(Edges::all(6.0))
+                    .tooltip("Reset timer")
+                    .key("timer-reset"),
+            ],
+        )
+        .align(Align::Center)
+        .width(Size::Fill(1.0))
+        .padding(Edges {
+            top: 6.0,
+            ..Edges::default()
+        })
+    } else {
+        let preset = |label: &'static str, secs: u64, title: &'static str| {
+            El::button(label, ButtonStyle::Tonal, Some(Msg::TimerPreset(secs, title))).key(("timer-preset", secs))
+        };
+        El::row(
+            6.0,
+            vec![
+                El::icon("clock").ink(Ink::OnSurfaceVariant),
+                El::text("Timer", Type::Label).ink(Ink::OnSurfaceVariant),
+                El::spacer().width(Size::Fill(1.0)),
+                preset("5m", 5 * 60, "Break"),
+                preset("15m", 15 * 60, "Timer"),
+                preset("25m", 25 * 60, "Focus"),
+            ],
+        )
+        .align(Align::Center)
+        .width(Size::Fill(1.0))
+        .padding(Edges {
+            top: 6.0,
+            ..Edges::default()
+        })
+    };
+    rows.push(
+        El::column(4.0, vec![divider, timer_row])
+            .width(Size::Fill(1.0))
+            .padding(Edges {
+                top: 6.0,
+                ..Edges::default()
+            }),
+    );
     El::press(0.0, vec![El::column(GAP, rows)], None)
         .on_scroll(Msg::CalendarStep)
         .padding(Edges::all(PAD))
@@ -143,6 +285,24 @@ pub fn view(shown: (i32, u32), today: NaiveDate, theme: &Theme) -> El<Msg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timer_counts_down_pauses_and_finishes() {
+        let mut timer = TimerState::default();
+        let t0 = Instant::now();
+        assert!(!timer.active());
+        timer.start_preset(1500, "Focus", t0);
+        assert!(timer.running());
+        assert_eq!(timer.formatted(t0), "25:00");
+        assert_eq!(timer.formatted(t0 + StdDuration::from_secs(65)), "23:55");
+        timer.toggle(t0 + StdDuration::from_secs(60));
+        assert!(!timer.running());
+        assert!(timer.active());
+        assert_eq!(timer.formatted(t0 + StdDuration::from_secs(999)), "24:00");
+        timer.toggle(t0 + StdDuration::from_secs(1000));
+        assert_eq!(timer.tick_done(t0 + StdDuration::from_secs(1000 + 1440)), Some("Focus"));
+        assert!(!timer.active());
+    }
 
     #[test]
     fn months_step_over_years() {
