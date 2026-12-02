@@ -977,9 +977,22 @@ mod tests {
 }
 
 /// Notifications: their toasts, their history, quiet times and rules.
+/// Screen corner where notification toasts appear.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    #[default]
+    TopRight,
+    TopLeft,
+    BottomRight,
+    BottomLeft,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notifications {
+    /// Screen corner for toasts: `top-right`, `top-left`, `bottom-right`, `bottom-left`.
+    pub position: Corner,
     /// How many toasts show at once; more wait their turn.
     pub visible: usize,
     /// Seconds a toast shows; a low one, a critical one (0: until closed).
@@ -1005,6 +1018,7 @@ pub struct Notifications {
 impl Default for Notifications {
     fn default() -> Self {
         Self {
+            position: Corner::TopRight,
             visible: 3,
             timeout: 5.0,
             timeout_low: 3.0,
@@ -1290,6 +1304,8 @@ impl Default for Clipboard {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Osd {
+    /// Screen edge for the OSD pill: `bottom` or `top`.
+    pub position: Edge,
     /// Seconds it stays after the last change.
     pub duration: f32,
     /// What it doesn't show: volume, mic, output, brightness, layout,
@@ -1300,6 +1316,7 @@ pub struct Osd {
 impl Default for Osd {
     fn default() -> Self {
         Self {
+            position: Edge::Bottom,
             duration: 1.5,
             hidden: Vec::new(),
         }

@@ -280,8 +280,10 @@ const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
 const MODE: Key = &["motion", "mode"];
+const OSD_POSITION: Key = &["osd", "position"];
 const OSD_DURATION: Key = &["osd", "duration"];
 const OSD_HIDDEN: Key = &["osd", "hidden"];
+const NOTIFICATIONS_POSITION: Key = &["notifications", "position"];
 const VISIBLE: Key = &["notifications", "visible"];
 const TIMEOUT: Key = &["notifications", "timeout"];
 const TIMEOUT_LOW: Key = &["notifications", "timeout_low"];
@@ -1396,6 +1398,16 @@ impl Settings {
                 "Pill",
                 vec![
                     self.setting(
+                        OSD_POSITION,
+                        "Position",
+                        "At the bottom of the screen, or at the top.",
+                        self.choice(
+                            OSD_POSITION,
+                            &[("bottom", "Bottom"), ("top", "Top")],
+                            &word(&osd.position),
+                        ),
+                    ),
+                    self.setting(
                         OSD_DURATION,
                         "Shows for",
                         "Seconds after the last change.",
@@ -1501,6 +1513,21 @@ impl Settings {
             self.group(
                 "Toasts",
                 vec![
+                    self.setting(
+                        NOTIFICATIONS_POSITION,
+                        "Position",
+                        "Corner of the screen where toasts appear.",
+                        self.choice(
+                            NOTIFICATIONS_POSITION,
+                            &[
+                                ("top-right", "Top right"),
+                                ("top-left", "Top left"),
+                                ("bottom-right", "Bottom right"),
+                                ("bottom-left", "Bottom left"),
+                            ],
+                            &word(&n.position),
+                        ),
+                    ),
                     self.setting(
                         VISIBLE,
                         "At once",
@@ -1874,8 +1901,10 @@ impl Settings {
             PRESET,
             SPEED,
             MODE,
+            OSD_POSITION,
             OSD_DURATION,
             OSD_HIDDEN,
+            NOTIFICATIONS_POSITION,
             VISIBLE,
             TIMEOUT,
             TIMEOUT_LOW,

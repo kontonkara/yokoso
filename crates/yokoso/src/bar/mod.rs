@@ -754,6 +754,8 @@ impl Bar {
                             bar.margin,
                             bar.auto_hide,
                             bar.screens.clone(),
+                            config.notifications.position,
+                            config.osd.position,
                             config.wallpaper.backdrop,
                         )
                     };
@@ -1140,15 +1142,19 @@ impl Bar {
         if let Some(output) = self.osd_on.filter(|id| outputs.iter().any(|o| o.id == *id))
             && !self.window
         {
+            let (anchor, margin) = match self.config.osd.position {
+                Edge::Top => (Anchor::TOP, (36, 0, 0, 0)),
+                Edge::Bottom => (Anchor::BOTTOM, (0, 0, 36, 0)),
+            };
             let spec = LayerSpec {
                 output,
                 layer: Layer::Overlay,
-                anchor: Anchor::BOTTOM,
+                anchor,
                 size: (
                     (osd::WIDTH + 2.0 * osd::PAD) as u32,
                     (osd::HEIGHT + 2.0 * osd::PAD + 12.0) as u32,
                 ),
-                margin: (0, 0, 36, 0),
+                margin,
                 exclusive_zone: 0,
                 keyboard: KeyboardInteractivity::None,
                 namespace: "yokoso-osd".into(),
@@ -1181,10 +1187,14 @@ impl Bar {
             return Vec::new();
         }
         let over = self.toasts.any_critical() && self.config.notifications.over_fullscreen;
+        let side = match self.config.notifications.position {
+            crate::config::Corner::TopLeft | crate::config::Corner::BottomLeft => Anchor::LEFT,
+            crate::config::Corner::TopRight | crate::config::Corner::BottomRight => Anchor::RIGHT,
+        };
         let spec = LayerSpec {
             output,
             layer: if over { Layer::Overlay } else { Layer::Top },
-            anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::RIGHT,
+            anchor: Anchor::TOP | Anchor::BOTTOM | side,
             size: (toasts::STRIP as u32, 0),
             margin: (0, 0, 0, 0),
             exclusive_zone: 0,
@@ -3124,6 +3134,12 @@ impl Shell for Bar {
             return;
         }
         if let Place::Toasts(_) = key {
+            use crate::config::Corner;
+            self.toasts.left = matches!(self.config.notifications.position, Corner::TopLeft | Corner::BottomLeft);
+            self.toasts.bottom = matches!(
+                self.config.notifications.position,
+                Corner::BottomLeft | Corner::BottomRight
+            );
             let (notes, drafts, theme) = (&self.toast_notes, &self.drafts, &self.theme);
             self.toasts.layout(view, text, theme, |id| {
                 let draft = drafts.get(&id).map_or("", String::as_str);

@@ -103,6 +103,7 @@ User-defined shell script modules rendered in the bar. Each command prints eithe
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `notifications.position` | `"top-right"` \| `"top-left"` \| `"bottom-right"` \| `"bottom-left"` | `"top-right"` | Screen corner where notification toasts appear. |
 | `notifications.visible` | integer | `3` | Maximum toasts shown at once; additional notifications queue. |
 | `notifications.timeout` | number | `5` | Default toast duration in seconds (`0` stays until closed). |
 | `notifications.timeout_low` | number | `3` | Duration for low-urgency notifications in seconds. |
@@ -142,6 +143,7 @@ action = "through"
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
+| `osd.position` | `"bottom"` \| `"top"` | `"bottom"` | Screen edge where the OSD pill appears. |
 | `osd.duration` | number | `1.5` | Seconds the OSD stays visible after the last change. |
 | `osd.hidden` | string[] | `[]` | OSD categories to suppress: `volume`, `mic`, `output`, `brightness`, `layout`, `profile`. |
 

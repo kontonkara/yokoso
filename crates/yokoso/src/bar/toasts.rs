@@ -39,8 +39,9 @@ pub struct Toast {
 }
 
 impl Toast {
-    fn rect(&self) -> Rect {
-        let x = PAD + (1.0 - self.slide.value.clamp(0.0, 1.0)) * (WIDTH + PAD);
+    fn rect(&self, left: bool) -> Rect {
+        let travel = (1.0 - self.slide.value.clamp(0.0, 1.0)) * (WIDTH + PAD);
+        let x = if left { PAD - travel } else { PAD + travel };
         Rect::new(x, self.y.value, WIDTH, self.height)
     }
 
@@ -61,6 +62,9 @@ pub struct Toasts {
     /// The toast the pointer is on, or was on a moment ago: it stays where
     /// it is, those that come meanwhile coming in below it.
     pub pinned: Option<u32>,
+    /// Screen corner orientation set from `notifications.position`.
+    pub left: bool,
+    pub bottom: bool,
     /// How many came so far: their order.
     came: u64,
 }
@@ -193,25 +197,47 @@ impl Toasts {
             }
             toast.height = toast.tree.nodes().get(1).map_or(0.0, |toast| toast.rect.h);
         }
-        let mut y = PAD;
-        for toast in &mut self.list {
-            if toast.leaving {
-                continue;
+        if self.bottom {
+            let mut y = view.height - PAD;
+            for toast in &mut self.list {
+                if toast.leaving {
+                    continue;
+                }
+                if self.pinned == Some(toast.id) && toast.placed {
+                    y = toast.y.target - GAP;
+                    continue;
+                }
+                let top = (y - toast.height).max(PAD);
+                if toast.placed {
+                    toast.y.to(top);
+                } else {
+                    toast.y.snap(top);
+                    toast.slide.to(1.0);
+                    toast.placed = true;
+                }
+                y = top - GAP;
             }
-            if self.pinned == Some(toast.id) && toast.placed {
-                // Where it is, those below it from there.
-                y = toast.y.target + toast.height + GAP;
-                continue;
+        } else {
+            let mut y = PAD;
+            for toast in &mut self.list {
+                if toast.leaving {
+                    continue;
+                }
+                if self.pinned == Some(toast.id) && toast.placed {
+                    // Where it is, those below it from there.
+                    y = toast.y.target + toast.height + GAP;
+                    continue;
+                }
+                if toast.placed {
+                    toast.y.to(y);
+                } else {
+                    // New: in place at once, coming in from the edge.
+                    toast.y.snap(y);
+                    toast.slide.to(1.0);
+                    toast.placed = true;
+                }
+                y += toast.height + GAP;
             }
-            if toast.placed {
-                toast.y.to(y);
-            } else {
-                // New: in place at once, coming in from the right.
-                toast.y.snap(y);
-                toast.slide.to(1.0);
-                toast.placed = true;
-            }
-            y += toast.height + GAP;
         }
     }
 
@@ -224,7 +250,7 @@ impl Toasts {
             if shown <= 0.0 {
                 continue;
             }
-            let rect = toast.rect();
+            let rect = toast.rect(self.left);
             frame.alpha(shown);
             frame.shadow(rect, radius, 12.0, colors.shadow.alpha(0.35));
             frame.fill(rect, radius, colors.surface_container_high.alpha(theme.opacity));
@@ -245,7 +271,7 @@ impl Toasts {
         self.list
             .iter()
             .filter(|toast| !toast.leaving)
-            .map(Toast::rect)
+            .map(|toast| toast.rect(self.left))
             .collect()
     }
 
@@ -255,7 +281,7 @@ impl Toasts {
     pub fn action_rect(&self, id: u32, key: &str) -> Option<Rect> {
         let toast = self.list.iter().find(|toast| toast.id == id && !toast.leaving)?;
         let at = toast.tree.rect_of(("action", id, key))?;
-        let rect = toast.rect();
+        let rect = toast.rect(self.left);
         Some(Rect::new(rect.x + at.x, rect.y + at.y, at.w, at.h))
     }
 
@@ -264,7 +290,7 @@ impl Toasts {
         self.list
             .iter()
             .filter(|toast| !toast.leaving)
-            .map(|toast| (toast.id, toast.rect()))
+            .map(|toast| (toast.id, toast.rect(self.left)))
             .find(|(_, rect)| rect.contains(x, y))
             .map(|(id, rect)| (id, x - rect.x, y - rect.y))
     }
