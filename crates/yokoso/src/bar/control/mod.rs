@@ -39,8 +39,6 @@ pub struct Page {
     pub title: &'static str,
     /// What it shows under its title, from the shell as it is now.
     pub view: fn(&Bar) -> El<Sent>,
-    /// How tall that is, in a panel `width` wide.
-    pub height: fn(&Bar, f32) -> f32,
     /// What its tile says and does, where it knows better than the shell.
     pub tile: Option<fn(&Bar) -> Tile>,
     /// What the dump says of it, for tests.
@@ -125,12 +123,11 @@ impl Control {
 
 /// The words the pages are asked for by, written yet or not.
 const IDS: [&str; 5] = ["wifi", "bluetooth", "sound", "power", "night"];
-/// A slider's row, a page's head, and a tile: how tall each is.
+/// A slider's row and a page's head: how tall each is.
 const ROW: f32 = 34.0;
 const HEAD: f32 = 36.0;
 /// A page's way back is drawn this large, its arrow easy to hit.
 const BACK: f32 = 24.0;
-const TILE: f32 = 64.0;
 /// How long a tile waits on the system before it says what is again.
 const PATIENCE: Duration = Duration::from_secs(3);
 
@@ -382,7 +379,6 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
             (None, None) => return,
         }
     }
-    let size = size(bar, page);
     // Over to a page, it comes from the right; back to the tiles, from the
     // left.
     let side = match (showing(bar), page) {
@@ -390,7 +386,7 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
         (Some((on, Some(_))), None) if on == output => -1.0,
         _ => 0.0,
     };
-    bar.show(ui, output, popup::Shows::Control { page, part, size });
+    bar.show(ui, output, popup::Shows::Control { page, part });
     if let Some(open) = &mut bar.popup {
         open.panel.slide_from(side);
     }
@@ -412,16 +408,12 @@ pub fn refresh(bar: &mut Bar, ui: &mut Ui<Bar>) {
     let Some(open) = bar.popup.as_mut().filter(|open| open.panel.open) else {
         return;
     };
-    let popup::Shows::Control { page, part, size: was } = &open.shows else {
+    if !matches!(open.shows, popup::Shows::Control { .. }) {
         return;
-    };
-    let (output, page, part, was) = (open.output, *page, part.clone(), *was);
+    }
+    let output = open.output;
     open.stale = true;
     ui.dirty(Place::Popup(output));
-    let size = size(bar, page);
-    if size != was {
-        bar.show(ui, output, popup::Shows::Control { page, part, size });
-    }
 }
 
 /// What the control center shows of the shell's own state, beside its
@@ -449,25 +441,9 @@ pub fn seen(bar: &Bar) -> Option<Seen> {
     })
 }
 
-/// How large it is, showing `page` or its tiles.
-pub fn size(bar: &Bar, page: Option<&'static str>) -> (f32, f32) {
-    let sizes = &bar.theme.sizes;
-    let width = bar.config.control.width.clamp(280.0, 720.0);
-    let height = match page.and_then(self::page) {
-        Some(page) => HEAD + sizes.gap + (page.height)(bar, width - 2.0 * sizes.pad),
-        None => {
-            let levels = if bar.brightness.is_some() { 2 } else { 1 };
-            home_tall(levels, tiles(bar).len(), sizes.gap)
-        }
-    };
-    (width, height + 2.0 * sizes.pad)
-}
-
-/// How tall the head, `levels` sliders and `tiles` tiles are, the tiles two to
-/// a row, `gap` between the rows.
-fn home_tall(levels: usize, tiles: usize, gap: f32) -> f32 {
-    let rows = tiles.div_ceil(2);
-    HEAD + levels as f32 * ROW + rows as f32 * TILE + (levels + rows) as f32 * gap
+/// Width of the control center popup in logical pixels.
+pub fn width(bar: &Bar) -> f32 {
+    bar.config.control.width.clamp(280.0, 720.0)
 }
 
 /// A tile as it shows: its place in the config, its look, and its page.
@@ -785,14 +761,6 @@ pub fn dump(bar: &Bar) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn it_is_as_tall_as_its_sliders_and_its_rows_of_tiles() {
-        assert_eq!(home_tall(1, 6, 8.0), HEAD + ROW + 3.0 * TILE + 4.0 * 8.0);
-        // One tile left over has a row of its own.
-        assert_eq!(home_tall(2, 3, 8.0), HEAD + 2.0 * ROW + 2.0 * TILE + 4.0 * 8.0);
-        assert_eq!(home_tall(1, 0, 8.0), HEAD + ROW + 8.0);
-    }
 
     #[test]
     fn a_page_not_written_is_not_among_the_pages() {

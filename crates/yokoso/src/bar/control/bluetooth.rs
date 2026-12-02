@@ -82,7 +82,6 @@ pub fn page() -> Option<Page> {
         id: "bluetooth",
         title: "Bluetooth",
         view,
-        height,
         tile: Some(tile),
         dump,
     })
@@ -461,13 +460,6 @@ fn view(bar: &Bar) -> El<Sent> {
     El::column(GAP, parts).padding(Edges::all(PAD)).width(Size::Fill(1.0))
 }
 
-/// How tall the view is: its parts are as tall as they are told, whatever
-/// the width.
-fn height(bar: &Bar, _width: f32) -> f32 {
-    let parts: Vec<f32> = parts(bar).into_iter().map(|(_, height)| height).collect();
-    2.0 * PAD + parts.iter().sum::<f32>() + GAP * (parts.len() as f32 - 1.0).max(0.0)
-}
-
 /// All of it, for the dump and `yokoso msg control bluetooth`.
 fn dump(bar: &Bar) -> Value {
     let state = &bar.control.bluetooth;
@@ -507,7 +499,6 @@ fn dump(bar: &Bar) -> Value {
             json!({ "device": prompt.device, "question": words, "code": code, "typed": state.code })
         }),
         "failed": state.failed.as_ref().map(|(device, why)| json!({ "device": device, "why": why })),
-        "height": height(bar, 0.0),
     })
 }
 

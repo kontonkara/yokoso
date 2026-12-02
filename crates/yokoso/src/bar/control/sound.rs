@@ -44,10 +44,6 @@ fn view(bar: &Bar) -> El<Sent> {
     mixer::view(&state.mix, max(bar), &mut state.icons.borrow_mut(), say)
 }
 
-fn height(bar: &Bar, _width: f32) -> f32 {
-    mixer::height(&bar.control.sound.mix)
-}
-
 /// The mixer as JSON, for the dump and for `yokoso msg control sound state`.
 pub fn dump(bar: &Bar) -> Value {
     mixer::state(&bar.control.sound.mix, max(bar))
@@ -59,7 +55,6 @@ pub fn page() -> Option<Page> {
         id: "sound",
         title: "Sound",
         view,
-        height,
         tile: None,
         dump,
     })
@@ -92,19 +87,16 @@ mod tests {
     use crate::pw::mixer::Device;
 
     #[test]
-    fn the_registry_has_the_page_and_it_is_as_tall_as_the_mixer() {
+    fn the_registry_has_the_page() {
         let mut bar = Bar::new(true, crate::config::Config::default());
         let page = super::super::page("sound").expect("the sound page");
         assert_eq!(page.title, "Sound");
-        let empty = (page.height)(&bar, 360.0);
         bar.control.sound.mix.outputs = vec![Device {
             id: 65,
             description: "Speakers".into(),
             default: true,
             ..Device::default()
         }];
-        // One more row: the output's slider under its name.
-        assert!((page.height)(&bar, 360.0) > empty);
         assert_eq!((page.dump)(&bar)["outputs"][0]["id"], 65);
         let _ = (page.view)(&bar);
     }

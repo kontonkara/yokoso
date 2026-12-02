@@ -229,6 +229,9 @@ impl<M: Clone> Panel<M> {
     /// When its content wants a frame though nothing moves: only once it
     /// shows, as its content moves only then.
     pub fn wake(&self) -> Option<std::time::Duration> {
+        if self.x.is_moving() || self.y.is_moving() || self.w.is_moving() || self.h.is_moving() {
+            return Some(std::time::Duration::ZERO);
+        }
         (self.content.target > 0.0).then(|| self.tree.wake()).flatten()
     }
 
@@ -272,6 +275,9 @@ impl<M: Clone> Panel<M> {
             self.y.to(self.to.y);
         }
         self.h.to(fitted);
+        if self.content.value >= 0.99 {
+            self.follow = true;
+        }
     }
 
     pub fn render(&self, frame: &mut Frame, theme: &Theme) {

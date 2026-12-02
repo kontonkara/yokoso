@@ -295,11 +295,6 @@ fn all_of(mix: &Mix) -> f32 {
     3.0 * TITLE + rows as f32 * ROW + (rows + 2) as f32 * GAP
 }
 
-/// How tall the page is: all of it, up to the tallest it gets.
-pub fn height(mix: &Mix) -> f32 {
-    all_of(mix).min(TALLEST)
-}
-
 /// The page: the outputs, the inputs, the applications, scrolled where
 /// they are more than it has room for. `max` is the loudest an output may
 /// go, percent; `to` makes the page's messages the control center's own.
@@ -471,7 +466,7 @@ mod tests {
                 })
                 .collect();
             let tall = rows.iter().sum::<f32>() + GAP * (rows.len() - 1) as f32;
-            assert_eq!(height(&mix), tall);
+            assert_eq!(all_of(&mix).min(TALLEST), tall);
         }
     }
 }

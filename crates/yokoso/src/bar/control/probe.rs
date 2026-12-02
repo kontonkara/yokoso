@@ -43,7 +43,6 @@ pub fn page() -> Option<Page> {
         id: "probe",
         title: "Probe",
         view,
-        height,
         tile: Some(|bar| Tile {
             on: bar.control.probe.pressed > 0,
             pending: false,
@@ -67,11 +66,6 @@ fn view(bar: &Bar) -> El<Sent> {
             .height(Size::Fixed(LINE))
     }));
     El::column(bar.theme.sizes.gap, rows).width(Size::Fill(1.0))
-}
-
-fn height(bar: &Bar, _width: f32) -> f32 {
-    let sizes = &bar.theme.sizes;
-    sizes.control + bar.control.probe.pressed as f32 * (LINE + sizes.gap)
 }
 
 /// Starts what it listens to: nothing.

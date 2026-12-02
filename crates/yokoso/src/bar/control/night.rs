@@ -43,7 +43,6 @@ pub fn page() -> Option<Page> {
         id: "night",
         title: "Night light",
         view,
-        height,
         tile: Some(tile),
         dump,
     })
@@ -87,10 +86,6 @@ fn tile(bar: &Bar) -> Tile {
         line,
         press: Some(say(Msg::Toggle)),
     }
-}
-
-fn height(_bar: &Bar, _width: f32) -> f32 {
-    176.0
 }
 
 fn view(bar: &Bar) -> El<Sent> {

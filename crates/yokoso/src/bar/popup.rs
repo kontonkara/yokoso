@@ -22,8 +22,8 @@ pub const HERE: &str = "here";
 pub enum Shows {
     /// The clock's calendar, at a year and a month.
     Calendar { shown: (i32, u32) },
-    /// The media player card: its size for the current players/length.
-    Media { size: (f32, f32) },
+    /// The media player card.
+    Media,
     /// A tray item's menu: the rows under `parent`, and the rows that led
     /// there, for the way back.
     Menu {
@@ -32,15 +32,11 @@ pub enum Shows {
         entries: Vec<Entry>,
         trail: Vec<i32>,
     },
-    /// The history, `rows` rows of it.
-    History { rows: usize },
-    /// The control center: a page of it or its tiles, the part of the bar
-    /// it grew from, and how large it is.
-    Control {
-        page: Option<&'static str>,
-        part: String,
-        size: (f32, f32),
-    },
+    /// The notification history.
+    History,
+    /// The control center: a page of it or its tiles, and the part of the bar
+    /// it grew from.
+    Control { page: Option<&'static str>, part: String },
 }
 
 impl Shows {
@@ -48,10 +44,10 @@ impl Shows {
     pub fn part(&self) -> String {
         match self {
             Self::Calendar { .. } => "clock".into(),
-            Self::Media { .. } => "media".into(),
+            Self::Media => "media".into(),
             Self::Menu { address, .. } if address.is_empty() => HERE.into(),
             Self::Menu { address, .. } => format!("tray:{address}"),
-            Self::History { .. } => "notifications".into(),
+            Self::History => "notifications".into(),
             Self::Control { part, .. } => part.clone(),
         }
     }
@@ -60,22 +56,10 @@ impl Shows {
     pub fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Calendar { .. }, Self::Calendar { .. })
-            | (Self::Media { .. }, Self::Media { .. })
-            | (Self::History { .. }, Self::History { .. })
+            | (Self::Media, Self::Media)
+            | (Self::History, Self::History)
             | (Self::Control { .. }, Self::Control { .. }) => true,
             (Self::Menu { address: a, .. }, Self::Menu { address: b, .. }) => a == b,
-            _ => false,
-        }
-    }
-
-    /// Whether going from `other` to this keeps what is in the panel, the
-    /// panel growing or shrinking around it: the history with more or fewer
-    /// rows, the control center at the same page.
-    pub fn keeps(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Media { .. }, Self::Media { .. }) => true,
-            (Self::History { .. }, Self::History { .. }) => true,
-            (Self::Control { page: a, .. }, Self::Control { page: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -103,17 +87,7 @@ pub struct Popup {
     pub on_bar: bool,
 }
 
-/// The size a menu of `entries` takes, with a way back or not.
-pub fn menu_size(entries: &[Entry], back: bool) -> (f32, f32) {
-    let rows: f32 = entries
-        .iter()
-        .map(|entry| if entry.separator { SEPARATOR } else { ROW })
-        .sum::<f32>()
-        + if back { ROW } else { 0.0 };
-    (MENU_WIDTH, rows + 2.0 * MENU_PAD)
-}
-
-const MENU_WIDTH: f32 = 260.0;
+pub const MENU_WIDTH: f32 = 260.0;
 const MENU_PAD: f32 = 8.0;
 const ROW: f32 = 34.0;
 const SEPARATOR: f32 = 9.0;
@@ -254,17 +228,6 @@ pub fn place(button: Rect, size: (f32, f32), screen: (f32, f32), bar: Rect, top:
 mod tests {
     use super::*;
 
-    fn entry(id: i32, separator: bool) -> Entry {
-        Entry {
-            id,
-            label: format!("row {id}"),
-            enabled: true,
-            separator,
-            toggle: None,
-            submenu: false,
-        }
-    }
-
     #[test]
     fn a_panel_comes_from_the_edge_of_its_part_or_of_the_bar() {
         use crate::config::Panels;
@@ -286,16 +249,6 @@ mod tests {
             origin(Panels::Drop, button, to, false),
             Rect::new(540.0, 353.0, 320.0, 1.0)
         );
-    }
-
-    #[test]
-    fn a_menu_is_as_tall_as_its_rows() {
-        let entries = [entry(1, false), entry(2, true), entry(3, false)];
-        assert_eq!(
-            menu_size(&entries, false),
-            (MENU_WIDTH, 2.0 * ROW + SEPARATOR + 2.0 * MENU_PAD)
-        );
-        assert_eq!(menu_size(&entries, true).1, 3.0 * ROW + SEPARATOR + 2.0 * MENU_PAD);
     }
 
     #[test]

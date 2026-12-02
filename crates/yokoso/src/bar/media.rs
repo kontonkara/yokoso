@@ -118,18 +118,6 @@ pub fn load_art(url: String, send: impl Fn(String, Option<Picture>) + Send + 'st
     });
 }
 
-/// Popup dimensions for the current player list and active player.
-pub fn popup_size(players_count: usize, has_length: bool) -> (f32, f32) {
-    let mut height = 172.0;
-    if players_count > 1 {
-        height += 40.0;
-    }
-    if has_length {
-        height += 56.0;
-    }
-    (WIDTH, height)
-}
-
 /// The bar part; None with nothing playing or paused.
 pub fn view(player: Option<&Playing>, open: bool, theme: &Theme, pad: Edges) -> Option<El<Msg>> {
     let player = player?;

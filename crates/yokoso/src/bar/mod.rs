@@ -783,14 +783,16 @@ impl Bar {
         );
     }
 
-    /// The size of what `shows`.
-    fn panel_size(shows: &popup::Shows) -> (f32, f32) {
+    /// Initial `(width, height)` for `shows`. The height is refined to the
+    /// measured natural height in `Panel::fit_height` before layout.
+    fn panel_size(&self, shows: &popup::Shows) -> (f32, f32) {
+        const INITIAL_HEIGHT: f32 = 240.0;
         match shows {
             popup::Shows::Calendar { .. } => (calendar::WIDTH, calendar::HEIGHT),
-            popup::Shows::Media { size } => *size,
-            popup::Shows::Menu { entries, trail, .. } => popup::menu_size(entries, !trail.is_empty()),
-            popup::Shows::History { rows } => history::size(*rows),
-            popup::Shows::Control { size, .. } => *size,
+            popup::Shows::Media => (media::WIDTH, INITIAL_HEIGHT),
+            popup::Shows::Menu { .. } => (popup::MENU_WIDTH, INITIAL_HEIGHT),
+            popup::Shows::History => (history::WIDTH, INITIAL_HEIGHT),
+            popup::Shows::Control { .. } => (control::width(self), INITIAL_HEIGHT),
         }
     }
 
@@ -822,7 +824,7 @@ impl Bar {
         let needs_tick = self
             .popup
             .as_ref()
-            .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
+            .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media))
             && self
                 .active_media()
                 .is_some_and(|p| p.playing && p.length_us.is_some_and(|len| len > 0));
@@ -842,7 +844,7 @@ impl Bar {
                     .shell
                     .popup
                     .as_ref()
-                    .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
+                    .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media))
                     && app
                         .shell
                         .active_media()
@@ -863,27 +865,23 @@ impl Bar {
     }
 
     fn refresh_media_popup(&mut self, ui: &mut Ui<Self>) {
-        let open_state = self
+        let open_output = self
             .popup
             .as_ref()
-            .filter(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }))
-            .map(|open| (open.output, open.shows.clone()));
-        let Some((output, current)) = open_state else {
+            .filter(|open| open.panel.open && matches!(open.shows, popup::Shows::Media))
+            .map(|open| open.output);
+        let Some(output) = open_output else {
             self.sync_media_tick(ui);
             return;
         };
-        let Some(active) = self.active_media() else {
+        if self.active_media().is_none() {
             self.close(ui);
             return;
-        };
-        let size = media::popup_size(self.media_players.len(), active.length_us.is_some());
-        let next = popup::Shows::Media { size };
+        }
         self.sync_media_art(ui);
-        if next != current {
-            self.show(ui, output, next);
-        } else if let Some(open) = &mut self.popup {
+        if let Some(open) = &mut self.popup {
             open.stale = true;
-            ui.dirty(Place::Popup(open.output));
+            ui.dirty(Place::Popup(output));
         }
         self.sync_media_tick(ui);
     }
@@ -902,7 +900,7 @@ impl Bar {
         let top = self.config.bar.position == Edge::Top;
         let to = popup::place(
             button,
-            Self::panel_size(&shows),
+            self.panel_size(&shows),
             (width, height),
             bar,
             top,
@@ -919,13 +917,9 @@ impl Bar {
             }
             Some(open) if open.output == output => {
                 // The same panel showing something else stays where it is;
-                // another one goes over to its own part. The history with
-                // more or fewer rows grows or shrinks to them, its rows
-                // kept, to glide and fade as they change.
+                // another one goes over to its own part.
                 if !open.shows.same(&shows) || !open.panel.open {
                     open.panel.retarget(button, to);
-                } else if shows.keeps(&open.shows) {
-                    open.panel.resize(open.button, to);
                 } else {
                     open.panel.retarget(open.button, to);
                 }
@@ -1551,18 +1545,13 @@ impl Bar {
     /// its rows, its content built anew; nothing new while it is looked at.
     fn refresh_history(&mut self, ui: &mut Ui<Self>) {
         let Some(open) = &mut self.popup else { return };
-        if !open.panel.open || !matches!(open.shows, popup::Shows::History { .. }) {
+        if !open.panel.open || !matches!(open.shows, popup::Shows::History) {
             return;
         }
         self.notes.unread = 0;
-        let rows = history::rows(&self.notes.list, &self.folded).len();
         let output = open.output;
-        if open.shows == (popup::Shows::History { rows }) {
-            open.stale = true;
-            ui.dirty(Place::Popup(output));
-        } else {
-            self.show(ui, output, popup::Shows::History { rows });
-        }
+        open.stale = true;
+        ui.dirty(Place::Popup(output));
     }
 
     /// The OSD says `shows`, unless the config hides it: on the main screen,
@@ -1679,16 +1668,15 @@ impl Bar {
                     let showing = self
                         .popup
                         .as_ref()
-                        .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media { .. }));
+                        .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Media));
                     if showing {
                         self.close(ui);
                     } else if let Some(active) = self.active_media().cloned() {
-                        let size = media::popup_size(self.media_players.len(), active.length_us.is_some());
                         if let Some(asks) = &self.media_asks {
                             let _ = asks.try_send(mpris::Ask::RefreshPosition(active.name.clone()));
                         }
                         self.sync_media_art(ui);
-                        self.show(ui, output, popup::Shows::Media { size });
+                        self.show(ui, output, popup::Shows::Media);
                         self.sync_media_tick(ui);
                     }
                 }
@@ -1801,8 +1789,7 @@ impl Bar {
             Msg::History => {
                 if let Some(output) = output {
                     self.notes.unread = 0;
-                    let rows = history::rows(&self.notes.list, &self.folded).len();
-                    self.show(ui, output, popup::Shows::History { rows });
+                    self.show(ui, output, popup::Shows::History);
                     self.changed(ui);
                 }
             }
@@ -2255,10 +2242,10 @@ impl Bar {
             return (!matches!(open.shows, popup::Shows::Calendar { .. })).then_some(Msg::Calendar);
         }
         if over("media") {
-            return (!matches!(open.shows, popup::Shows::Media { .. })).then_some(Msg::MediaPopup);
+            return (!matches!(open.shows, popup::Shows::Media)).then_some(Msg::MediaPopup);
         }
         if over("notifications") {
-            return (!matches!(open.shows, popup::Shows::History { .. })).then_some(Msg::History);
+            return (!matches!(open.shows, popup::Shows::History)).then_some(Msg::History);
         }
         let controls: [(&str, Option<&'static str>, bool); 4] = [
             ("control", None, true),
@@ -2667,7 +2654,7 @@ impl Shell for Bar {
                     self.media_art = Some((url, pic));
                     if let Some(open) = &mut self.popup
                         && open.panel.open
-                        && matches!(open.shows, popup::Shows::Media { .. })
+                        && matches!(open.shows, popup::Shows::Media)
                     {
                         open.stale = true;
                         ui.dirty(Place::Popup(open.output));
@@ -3138,7 +3125,7 @@ impl Shell for Bar {
                 .filter(|open| open.stale)
                 .map(|open| match &open.shows {
                     popup::Shows::Calendar { shown } => calendar::view(*shown, clock::now().date_naive(), &self.theme),
-                    popup::Shows::Media { .. } => {
+                    popup::Shows::Media => {
                         let active = self.active_media().cloned().unwrap_or_default();
                         let art = self
                             .media_art
@@ -3156,7 +3143,7 @@ impl Shell for Bar {
                     popup::Shows::Menu { entries, trail, .. } => {
                         popup::menu_view(entries, !trail.is_empty(), &self.theme)
                     }
-                    popup::Shows::History { .. } => {
+                    popup::Shows::History => {
                         let rows = history::rows(&self.notes.list, &self.folded);
                         history::view(
                             &self.notes.list,
@@ -3579,8 +3566,8 @@ impl crate::ipc::Answer for Bar {
                     "shape": [open.panel.shape().x, open.panel.shape().y, open.panel.shape().w, open.panel.shape().h],
                     "to": [open.panel.content_rect().x, open.panel.content_rect().y, open.panel.content_rect().w, open.panel.content_rect().h],
                     "shows": match &open.shows {
-                        popup::Shows::History { rows } => json!({
-                            "history": rows,
+                        popup::Shows::History => json!({
+                            "history": history::rows(&self.notes.list, &self.folded).len(),
                             "quiet": open.panel.tree.rect_of("quiet").map(|r| [r.x, r.y, r.w, r.h]),
                             "settings": open.panel.tree.rect_of("settings").map(|r| [r.x, r.y, r.w, r.h]),
                             "head": (["title", "quiet-label", "quiet", "clear", "settings"].map(|key| {
@@ -3607,7 +3594,7 @@ impl crate::ipc::Answer for Bar {
                             "depth": trail.len(),
                         }),
                         popup::Shows::Control { page, .. } => json!({ "control": page }),
-                        popup::Shows::Media { .. } => json!({
+                        popup::Shows::Media => json!({
                             "media": self.active_media().map(|p| json!({
                                 "name": p.name,
                                 "title": p.title,

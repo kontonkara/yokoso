@@ -58,12 +58,6 @@ pub fn rows(list: &[Notification], folded: &HashSet<String>) -> Vec<Row> {
     rows
 }
 
-/// The panel's size for `rows` rows.
-pub fn size(rows: usize) -> (f32, f32) {
-    let shown = rows.clamp(1, SHOWN) as f32;
-    (WIDTH, HEAD + shown * ROW + 2.0 * PAD)
-}
-
 /// Format remaining timed quiet duration as "30 min", "1 h", "1 h 30 min".
 pub fn span(left: Duration) -> String {
     let mins = left.as_secs().div_ceil(60);
@@ -475,7 +469,5 @@ mod tests {
         );
         let folded = HashSet::from(["Chat".to_owned()]);
         assert_eq!(super::rows(&list, &folded).len(), 4, "Chat's two folded away");
-        assert_eq!(size(0).1, size(1).1, "room for a word when there are none");
-        assert_eq!(size(30), size(SHOWN), "more scroll");
     }
 }

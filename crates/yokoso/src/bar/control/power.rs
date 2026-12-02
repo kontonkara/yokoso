@@ -69,7 +69,6 @@ pub fn page() -> Option<Page> {
         id: "power",
         title: "Power",
         view,
-        height,
         tile: Some(tile),
         dump,
     })
@@ -388,21 +387,6 @@ fn view(bar: &Bar) -> El<Sent> {
     El::column(GAP, parts).padding(Edges::all(PAD)).width(Size::Fill(1.0))
 }
 
-/// How tall the view is: its parts are as tall as they are told, whatever
-/// the width.
-fn height(bar: &Bar, _width: f32) -> f32 {
-    let state = &bar.control.power;
-    let mut parts = match &state.profiles {
-        Some(profiles) if why(profiles).is_some() => vec![SEGMENT, LINE],
-        Some(_) => vec![SEGMENT],
-        None => vec![LINE],
-    };
-    if let Power::Battery(battery) = &bar.power {
-        parts.extend(rows(battery).iter().map(|_| ROW));
-    }
-    2.0 * PAD + parts.iter().sum::<f32>() + GAP * (parts.len() as f32 - 1.0)
-}
-
 /// All of it, for the dump and `yokoso msg control power`.
 fn dump(bar: &Bar) -> Value {
     let state = &bar.control.power;
@@ -420,7 +404,6 @@ fn dump(bar: &Bar) -> Value {
             "application": hold.application,
         })).collect::<Vec<_>>()),
         "why": profiles.and_then(why),
-        "height": height(bar, 0.0),
         "battery": match &bar.power {
             Power::Battery(battery) => json!({
                 "percentage": battery.percentage,

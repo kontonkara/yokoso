@@ -123,7 +123,6 @@ pub fn page() -> Option<Page> {
         id: "wifi",
         title: "Wi-Fi",
         view,
-        height,
         tile: Some(tile),
         dump: |bar| dump(&bar.control.wifi),
     })
@@ -372,19 +371,6 @@ fn note(bar: &Bar) -> Option<&'static str> {
 fn networks_height(state: &State) -> (f32, f32) {
     let all: f32 = state.wifi.points.iter().map(|point| rows(point, state)).sum::<f32>() * ROW;
     (all, all.min(SHOWN * ROW))
-}
-
-fn height(bar: &Bar, _width: f32) -> f32 {
-    let state = &bar.control.wifi;
-    let networks = match note(bar) {
-        Some(_) => ROW,
-        None => networks_height(state).1,
-    };
-    let vpns = match state.wifi.vpns.len() {
-        0 => 0.0,
-        count => LABEL + count as f32 * ROW,
-    };
-    ROW + networks + vpns + 2.0 * PAD
 }
 
 fn view(bar: &Bar) -> El<Sent> {
