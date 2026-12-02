@@ -23,6 +23,7 @@ mod osd;
 mod popup;
 mod popups;
 mod privacy;
+mod scripts;
 mod session;
 mod sound;
 mod toasts;
@@ -97,6 +98,8 @@ pub enum Message {
     ClipThumb(u64, yokoso_ui::picture::Picture),
     /// Failed systemd units (system and user).
     Units(Vec<String>),
+    /// Output from a user-defined bar script module.
+    ScriptOutput(String, Option<scripts::Output>),
 }
 
 /// What its parts send when used.
@@ -158,6 +161,9 @@ pub enum Msg {
     ClipboardPause,
     /// Copy the list of failed systemd units to the clipboard.
     CopyUnits,
+    /// User-defined bar script module click / right-click.
+    ScriptClick(String),
+    ScriptRightClick(String),
     HistoryFold(String),
     HistoryQuiet(String),
     HistoryUnquiet(String),
@@ -305,6 +311,10 @@ pub struct Bar {
     clips: clipboard::Clips,
     backdrop: crate::wallpaper::Wallpaper,
     wallpaper_timer: Option<yokoso_ui::calloop::RegistrationToken>,
+    /// Latest parsed outputs of user-defined `[[bar.scripts]]` modules.
+    script_outputs: HashMap<String, scripts::Output>,
+    /// Polling timers for `[[bar.scripts]]`.
+    script_timers: Vec<yokoso_ui::calloop::RegistrationToken>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -421,6 +431,8 @@ impl Bar {
             ws_icons: HashMap::new(),
             ws_lookup: None,
             units: Vec::new(),
+            script_outputs: HashMap::new(),
+            script_timers: Vec::new(),
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -483,7 +495,80 @@ impl Bar {
             .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.arm_clock(ui);
         bar.arm_wallpaper_slideshow(ui);
+        bar.arm_scripts(ui);
         bar.night_start(ui);
+    }
+
+    fn arm_scripts(&mut self, ui: &mut Ui<Self>) {
+        for token in self.script_timers.drain(..) {
+            ui.handle().remove(token);
+        }
+        let active: std::collections::HashSet<&str> = self
+            .config
+            .bar
+            .scripts
+            .iter()
+            .filter(|s| !s.name.is_empty() && !s.command.is_empty())
+            .map(|s| s.name.as_str())
+            .collect();
+        self.script_outputs.retain(|name, _| active.contains(name.as_str()));
+
+        for script in self.config.bar.scripts.clone() {
+            if script.name.is_empty() || script.command.is_empty() {
+                continue;
+            }
+            let default_icon = crate::modes::icon(&script.icon);
+            let spawn_poll = |sender: yokoso_ui::calloop::channel::Sender<Message>,
+                              name: String,
+                              command: String,
+                              default_icon: Option<&'static str>| {
+                std::thread::spawn(move || {
+                    let parsed = scripts::run_once(&command).and_then(|out| scripts::parse(&out, default_icon));
+                    let _ = sender.send(Message::ScriptOutput(name, parsed));
+                });
+            };
+            spawn_poll(ui.sender(), script.name.clone(), script.command.clone(), default_icon);
+            if script.every > 0 {
+                let every = Duration::from_secs(script.every);
+                let name = script.name.clone();
+                let command = script.command.clone();
+                if let Ok(token) = ui
+                    .handle()
+                    .insert_source(Timer::from_duration(every), move |_, _, app| {
+                        spawn_poll(app.ui.sender(), name.clone(), command.clone(), default_icon);
+                        TimeoutAction::ToDuration(every)
+                    })
+                {
+                    self.script_timers.push(token);
+                }
+            }
+        }
+    }
+
+    fn run_script_action(&self, ui: &mut Ui<Self>, name: &str, right: bool) {
+        let Some(script) = self.config.bar.scripts.iter().find(|s| s.name == name).cloned() else {
+            return;
+        };
+        let action = if right {
+            script.on_right_click.clone()
+        } else {
+            script.on_click.clone()
+        };
+        if action.trim().is_empty() {
+            return;
+        }
+        let sender = ui.sender();
+        let default_icon = crate::modes::icon(&script.icon);
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &action])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let parsed = scripts::run_once(&script.command).and_then(|out| scripts::parse(&out, default_icon));
+            let _ = sender.send(Message::ScriptOutput(script.name, parsed));
+        });
     }
 
     /// The clock's timer, anew: at its next change, as its format has it now.
@@ -634,6 +719,7 @@ impl Bar {
                         self.config.wallpaper.folder.clone(),
                         self.config.wallpaper.path.clone(),
                     );
+                    let scripts_changed = config.bar.scripts != self.config.bar.scripts;
                     self.config = config;
                     if auto_hide_changed {
                         self.auto_hide_hover.clear();
@@ -657,6 +743,9 @@ impl Bar {
                     }
                     if slideshow {
                         self.arm_wallpaper_slideshow(ui);
+                    }
+                    if scripts_changed {
+                        self.arm_scripts(ui);
                     }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
@@ -1698,6 +1787,8 @@ impl Bar {
                     ui.copy(self.units.join("\n"));
                 }
             }
+            Msg::ScriptClick(name) => self.run_script_action(ui, name, false),
+            Msg::ScriptRightClick(name) => self.run_script_action(ui, name, true),
             Msg::Quiet => {
                 self.quiet_until = None;
                 self.quiet_gen = self.quiet_gen.wrapping_add(1);
@@ -2193,19 +2284,43 @@ impl Bar {
                 .map(|part| part.glide().roams())
                 .collect()
         };
+        let pad = Edges::xy(self.theme.sizes.pad * 0.75, 0.0);
+        let script_parts = |section: crate::config::BarSection| -> Vec<El<Msg>> {
+            bar.scripts
+                .iter()
+                .filter(|s| s.section == section && !s.name.is_empty())
+                .filter_map(|s| {
+                    let out = self.script_outputs.get(&s.name)?;
+                    Some(
+                        scripts::view(
+                            &s.name,
+                            out,
+                            !s.on_click.trim().is_empty(),
+                            !s.on_right_click.trim().is_empty(),
+                            pad,
+                        )
+                        .glide()
+                        .roams(),
+                    )
+                })
+                .collect()
+        };
+        let mut left = parts(&bar.left);
+        left.extend(script_parts(crate::config::BarSection::Left));
+        let mut center = parts(&bar.center);
+        center.extend(script_parts(crate::config::BarSection::Center));
         let mut end = vec![El::spacer().width(Size::Fill(1.0))];
         end.extend(capture::part(self.shot.recording.is_some(), &self.theme).map(|part| part.glide().roams()));
+        end.extend(script_parts(crate::config::BarSection::Right));
         end.extend(parts(&bar.right));
         El::row(
             0.0,
             vec![
-                El::row(gap, parts(&bar.left))
+                El::row(gap, left)
                     .align(Align::Center)
                     .width(Size::Fill(1.0))
                     .height(Size::Fill(1.0)),
-                El::row(gap, parts(&bar.center))
-                    .align(Align::Center)
-                    .height(Size::Fill(1.0)),
+                El::row(gap, center).align(Align::Center).height(Size::Fill(1.0)),
                 El::row(gap, end)
                     .align(Align::Center)
                     .width(Size::Fill(1.0))
@@ -2352,6 +2467,7 @@ impl Shell for Bar {
             Message::Shot(_) => "capture",
             Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
             Message::Units(_) => "units",
+            Message::ScriptOutput(_, _) => "script",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2372,6 +2488,22 @@ impl Shell for Bar {
             Message::Units(failed) => {
                 if failed != self.units {
                     self.units = failed;
+                    self.changed(ui);
+                }
+            }
+            Message::ScriptOutput(name, output) => {
+                let changed = match output {
+                    Some(out) => {
+                        if self.script_outputs.get(&name) == Some(&out) {
+                            false
+                        } else {
+                            self.script_outputs.insert(name, out);
+                            true
+                        }
+                    }
+                    None => self.script_outputs.remove(&name).is_some(),
+                };
+                if changed {
                     self.changed(ui);
                 }
             }

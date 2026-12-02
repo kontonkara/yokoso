@@ -66,6 +66,8 @@ pub struct Bar {
     pub privacy: Part,
     pub wheel: Wheel,
     pub workspaces: Workspaces,
+    /// User-defined shell script modules shown in the bar.
+    pub scripts: Vec<BarScript>,
 }
 
 impl Default for Bar {
@@ -98,6 +100,7 @@ impl Default for Bar {
             privacy: Part::default(),
             wheel: Wheel::default(),
             workspaces: Workspaces::default(),
+            scripts: Vec::new(),
         }
     }
 }
@@ -108,6 +111,51 @@ impl Default for Bar {
 pub struct Workspaces {
     /// Show application icons instead of abstract blocks for windows.
     pub apps: bool,
+}
+
+/// Which bar section a custom script module is placed in.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BarSection {
+    Left,
+    Center,
+    #[default]
+    Right,
+}
+
+/// A user-defined shell script module in `[[bar.scripts]]`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BarScript {
+    /// Unique name for the script module.
+    pub name: String,
+    /// Section of the bar where the module appears: `left`, `center`, or `right`.
+    pub section: BarSection,
+    /// Shell command whose stdout sets the module text (plain text or JSON
+    /// `{"text", "tooltip", "icon"}`). Empty output hides the module.
+    pub command: String,
+    /// Polling interval in seconds (0 runs once at startup).
+    pub every: u64,
+    /// Optional built-in icon name.
+    pub icon: String,
+    /// Optional shell command run on left click.
+    pub on_click: String,
+    /// Optional shell command run on right click.
+    pub on_right_click: String,
+}
+
+impl Default for BarScript {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            section: BarSection::Right,
+            command: String::new(),
+            every: 5,
+            icon: String::new(),
+            on_click: String::new(),
+            on_right_click: String::new(),
+        }
+    }
 }
 
 /// Action performed when scrolling on empty space in a bar zone.
@@ -832,6 +880,7 @@ mod tests {
         };
         full.notifications.rules.push(Rule::default());
         full.launcher.modes.push(Custom::default());
+        full.bar.scripts.push(BarScript::default());
         full.wallpaper.outputs.insert(
             "<screen>".into(),
             crate::wallpaper::Screen {
