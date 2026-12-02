@@ -7,9 +7,62 @@
 use std::{
     io::{BufRead, Read, Seek, Write},
     path::{Path, PathBuf},
-    sync::{OnceLock, mpsc},
+    process::{Command, Stdio},
+    sync::{Mutex, OnceLock, mpsc},
     time::Duration,
 };
+
+type DdcNotify = Mutex<Option<Box<dyn Fn(f32) -> bool + Send>>>;
+static DDC_NOTIFY: OnceLock<DdcNotify> = OnceLock::new();
+
+/// Parses `ddcutil --terse getvcp 10` output (`VCP 10 C <current> <max>`).
+fn parse_ddc_vcp(stdout: &str) -> Option<f32> {
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("VCP") && parts.next() == Some("10") && parts.next() == Some("C") {
+            let cur: f32 = parts.next()?.parse().ok()?;
+            let max: f32 = parts.next()?.parse().ok()?;
+            if max > 0.0 {
+                return Some((cur / max).clamp(0.0, 1.0));
+            }
+        }
+    }
+    None
+}
+
+fn ddc_read() -> Option<f32> {
+    let out = Command::new("ddcutil")
+        .args(["--terse", "getvcp", "10"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| parse_ddc_vcp(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
+fn ddc_write(level: f32) -> Result<(), String> {
+    let pct = (level.clamp(0.0, 1.0) * 100.0).round() as u32;
+    let status = Command::new("ddcutil")
+        .args(["setvcp", "10", &pct.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("ddcutil exited with {status}"));
+    }
+    if let Some(lock) = DDC_NOTIFY.get()
+        && let Ok(guard) = lock.lock()
+        && let Some(notify) = guard.as_ref()
+    {
+        let _ = notify(pct as f32 / 100.0);
+    }
+    Ok(())
+}
 
 /// The device: the firmware's over the platform's over a driver's own, as
 /// the kernel's documentation orders them.
@@ -119,7 +172,9 @@ fn write(level: f32) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
         return writeln!(file, "{level:.2}").map_err(|error| error.to_string());
     }
-    let device = device().ok_or("no backlight")?;
+    let Some(device) = device() else {
+        return ddc_write(level);
+    };
     let most = number(&device.join("max_brightness")).ok_or("no most to it")?;
     let name = device
         .file_name()
@@ -151,7 +206,17 @@ pub fn listen(send: impl Fn(f32) -> bool + Send + 'static) {
                 Some(pipe) => watch_pipe(pipe, &send),
                 None => match device() {
                     Some(device) => watch(&device, &send),
-                    None => return,
+                    None => {
+                        if let Some(level) = ddc_read()
+                            && send(level)
+                        {
+                            let lock = DDC_NOTIFY.get_or_init(|| Mutex::new(None));
+                            if let Ok(mut guard) = lock.lock() {
+                                *guard = Some(Box::new(send));
+                            }
+                        }
+                        return;
+                    }
                 },
             };
             if !goes_on {
@@ -162,5 +227,18 @@ pub fn listen(send: impl Fn(f32) -> bool + Send + 'static) {
     });
     if let Err(error) = spawned {
         tracing::warn!(%error, "no thread for the backlight");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ddcutil_terse_vcp_output() {
+        assert_eq!(parse_ddc_vcp("VCP 10 C 65 100\n"), Some(0.65));
+        assert_eq!(parse_ddc_vcp("VCP 10 C 0 100"), Some(0.0));
+        assert_eq!(parse_ddc_vcp("VCP 10 C 120 100"), Some(1.0));
+        assert_eq!(parse_ddc_vcp("Display not found\n"), None);
     }
 }
