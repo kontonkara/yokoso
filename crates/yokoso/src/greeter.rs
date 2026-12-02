@@ -740,15 +740,21 @@ impl Greeter {
             } else {
                 field
             }
-        } else {
-            let mut face = vec![El::text(self.user.trim(), Type::Title).weight(600.0)];
-            if self.show_users && self.users.len() > 1 {
-                face.push(El::icon("chevron-down").ink(Ink::OnSurfaceVariant));
-            }
-            let button = El::press(4.0, face, Some(Msg::EditUser))
-                .padding(Edges::xy(10.0, 4.0))
-                .key("user");
+        } else if self.show_users && self.users.len() > 1 {
+            let button = El::press(
+                4.0,
+                vec![
+                    El::text(self.user.trim(), Type::Title).weight(600.0),
+                    El::icon("chevron-down").ink(Ink::OnSurfaceVariant),
+                ],
+                Some(Msg::EditUser),
+            )
+            .padding(Edges::xy(10.0, 4.0))
+            .key("user");
             El::row(0.0, vec![El::spacer(), button, El::spacer()]).width(Size::Fill(1.0))
+        } else {
+            let name = El::text(self.user.trim(), Type::Title).weight(600.0).key("user");
+            El::row(0.0, vec![El::spacer(), name, El::spacer()]).width(Size::Fill(1.0))
         };
         // What greetd asks is the field's own words; between questions it waits.
         let (ask, secret) = match &self.question {
@@ -790,29 +796,28 @@ impl Greeter {
                 .height(Size::Fixed(96.0))
         };
         let avatar_row = El::row(0.0, vec![El::spacer(), avatar, El::spacer()]).width(Size::Fill(1.0));
-        let names = self.sessions.iter().map(|session| session.name.clone()).collect();
-        let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session))
-            .height(Size::Fixed(32.0))
-            .key("session");
-        let session_row = El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0));
-        let mut lines = vec![avatar_row, user, session_row, answer];
+        let mut lines = vec![avatar_row, user];
+        if self.sessions.len() > 1 {
+            let names = self.sessions.iter().map(|session| session.name.clone()).collect();
+            let session_menu = El::menu(names, self.session, "No session", Some(Msg::Session))
+                .height(Size::Fixed(32.0))
+                .key("session");
+            lines.push(El::row(0.0, vec![El::spacer(), session_menu, El::spacer()]).width(Size::Fill(1.0)));
+        }
+        lines.push(answer);
         lines.extend(self.told.iter().map(|(wrong, text)| {
             let text = El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant });
             El::row(0.0, vec![El::spacer(), text, El::spacer()]).width(Size::Fill(1.0))
         }));
-        let power = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
+        let power: Vec<El<Msg>> = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
             .into_iter()
             .enumerate()
+            .filter(|(at, _)| self.power[*at])
             .map(|(at, (icon, name))| {
-                let ink = if self.power[at] {
-                    Ink::OnSurface
-                } else {
-                    Ink::OnSurfaceVariant
-                };
                 El::press(
                     0.0,
-                    vec![El::spacer(), El::icon(icon).ink(ink), El::spacer()],
-                    self.power[at].then_some(Msg::Power(at)),
+                    vec![El::spacer(), El::icon(icon).ink(Ink::OnSurface), El::spacer()],
+                    Some(Msg::Power(at)),
                 )
                 .align(Align::Center)
                 .selected(true)
@@ -829,14 +834,14 @@ impl Greeter {
             Some(2) => "Press again to power off",
             _ => "",
         };
-        let power_box = El::column(
-            6.0,
-            vec![
-                El::text(armed_note, Type::Small).ink(Ink::Primary),
-                El::row(sizes.gap, power).key("powers"),
-            ],
-        )
-        .align(Align::Center);
+        let mut bottom = Vec::new();
+        if !power.is_empty() {
+            if !armed_note.is_empty() {
+                bottom.push(El::text(armed_note, Type::Small).ink(Ink::Primary));
+            }
+            bottom.push(El::row(sizes.gap, power).key("powers"));
+        }
+        let power_box = El::column(6.0, bottom).align(Align::Center);
         El::column(
             sizes.gap,
             vec![
