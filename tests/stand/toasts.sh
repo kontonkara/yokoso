@@ -17,7 +17,7 @@ until_says() {
 	fail "notifications$1 is $(notes "$1"), not $2"
 }
 # The column's place on the screen: at the right edge, below the bar.
-left=$((1400 - 340))
+left=$((1400 - 364))
 top=$((8 + 40))
 # Where in toast `n` (from the top) a point `dx`, `dy` in it is.
 in_toast() { notes ".toast_rects[$1]" | jq -r "\"\(.[0] + $left + $2 | floor) \(.[1] + $top + $3 | floor)\""; }
@@ -52,7 +52,7 @@ sleep 0.5
 shot two
 # The second one, all of it: its summary's line has words in it.
 read -r x y <<EOT
-$(in_toast 1 12 32)
+$(in_toast 1 14 40)
 EOT
 colors=$(magick "$last_shot" -crop "200x14+$x+$y" -format %k info:)
 [ "$colors" -gt 3 ] || fail "the second toast's words are not there: $colors colors"

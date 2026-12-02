@@ -16,9 +16,9 @@ use super::Msg;
 use crate::notify::{Notification, Urgency};
 
 /// A toast's width; the room around for its shadow; between two.
-pub const WIDTH: f32 = 320.0;
+pub const WIDTH: f32 = 344.0;
 pub const PAD: f32 = 10.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 8.0;
 /// The strip they show in: as wide as a toast and its shadow.
 pub const STRIP: f32 = WIDTH + 2.0 * PAD;
 
@@ -319,40 +319,49 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
             .tooltip("Mute app for 1h"),
         );
     }
-    let head = El::row(6.0, head_items).align(Align::Center).width(Size::Fill(1.0));
+    let head = El::row(8.0, head_items).align(Align::Center).width(Size::Fill(1.0));
     let summary_ink = if notification.urgency == Urgency::Critical {
         Ink::Error
     } else {
         Ink::OnSurface
     };
     let mut words = vec![
-        El::text(notification.summary.clone(), Type::Body)
+        El::text(notification.summary.clone(), Type::Title)
             .weight(600.0)
             .ink(summary_ink)
             .width(Size::Fill(1.0)),
     ];
     if !notification.body.is_empty() {
         words.push(
-            El::text(notification.body.clone(), Type::Small)
+            El::text(notification.body.clone(), Type::Body)
                 .ink(Ink::OnSurfaceVariant)
                 .width(Size::Fill(1.0)),
         );
     }
-    let mut middle = vec![El::column(2.0, words).width(Size::Fill(1.0))];
+    let mut middle = vec![El::column(3.0, words).width(Size::Fill(1.0))];
     if let Some(image) = &notification.image {
         middle.push(
             El::picture(image.clone())
-                .width(Size::Fixed(36.0))
-                .height(Size::Fixed(36.0)),
+                .width(Size::Fixed(42.0))
+                .height(Size::Fixed(42.0)),
         );
     }
-    let mut rows = vec![head, El::row(10.0, middle).align(Align::Center).width(Size::Fill(1.0))];
-    if !notification.actions.is_empty() {
+    let mut rows = vec![head, El::row(12.0, middle).align(Align::Center).width(Size::Fill(1.0))];
+    let is_mark_read = |key: &str, label: &str| {
+        let kl = key.to_ascii_lowercase();
+        let ll = label.to_ascii_lowercase();
+        kl.contains("read") || kl.contains("mark") || ll.contains("read")
+    };
+    let visible_actions: Vec<&(String, String)> = notification
+        .actions
+        .iter()
+        .filter(|(k, l)| !is_mark_read(k, l))
+        .collect();
+    if !visible_actions.is_empty() {
         rows.push(El::row(
             6.0,
-            notification
-                .actions
-                .iter()
+            visible_actions
+                .into_iter()
                 .map(|(key, label)| {
                     El::press(
                         0.0,
@@ -361,7 +370,7 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
                     )
                     .pill()
                     .selected(true)
-                    .padding(Edges::xy(10.0, 4.0))
+                    .padding(Edges::xy(10.0, 5.0))
                     .key(("action", id, key.as_str()))
                 })
                 .collect(),
@@ -378,16 +387,12 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
     let middle_action = notification
         .actions
         .iter()
-        .find(|(k, l)| {
-            let kl = k.to_ascii_lowercase();
-            let ll = l.to_ascii_lowercase();
-            kl.contains("read") || kl.contains("mark") || ll.contains("read")
-        })
+        .find(|(k, l)| is_mark_read(k, l))
         .or_else(|| notification.actions.first())
         .map(|(k, _)| Msg::ToastAction(id, k.clone()));
     let mut toast = El::press(
         0.0,
-        vec![El::column(6.0, rows).width(Size::Fill(1.0))],
+        vec![El::column(7.0, rows).width(Size::Fill(1.0))],
         notification.default_action.then_some(Msg::ToastOpen(id)),
     )
     .on_secondary(Msg::ToastClose(id));
@@ -396,7 +401,7 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
     }
     toast
         .key(("toast", id))
-        .padding(Edges::all(10.0))
+        .padding(Edges::xy(14.0, 12.0))
         .width(Size::Fixed(WIDTH))
 }
 
