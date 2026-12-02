@@ -341,11 +341,11 @@ impl Shot {
             return false;
         };
         recording.stopping = true;
-        let asked = Command::new("kill")
-            .args(["-INT", &recording.pid.to_string()])
-            .stdin(Stdio::null())
-            .status();
-        if let Err(error) = asked {
+        if let Some(pid) = i32::try_from(recording.pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+            && let Err(error) = rustix::process::kill_process(pid, rustix::process::Signal::INT)
+        {
             tracing::warn!(%error, "the recorder not asked to stop");
         }
         true
