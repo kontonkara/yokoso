@@ -148,31 +148,74 @@ pub fn paint<M>(
     let outer = frame.clip_within(inside);
     let y = rect.y + (rect.h - text.height()) / 2.0;
     let x = text_x(rect, state.scroll_x);
-    if field.text.is_empty() {
-        frame.text(placeholder, rect.x + PAD, y, colors.on_surface_variant);
-    } else {
-        if editing && state.edit.has_selection() {
-            let range = state.edit.selection();
-            let range = to_shown(field, range.start)..to_shown(field, range.end);
-            for piece in text.selection(range) {
+    if field.password {
+        const DOT_SIZE: f32 = 9.0;
+        const DOT_STEP: f32 = 17.0;
+        let count = field.text.graphemes(true).count();
+        let cursor_i = field.text[..state.edit.cursor.min(field.text.len())]
+            .graphemes(true)
+            .count();
+        let scroll = (cursor_i as f32 * DOT_STEP - (inside.w - 6.0).max(0.0)).max(0.0);
+        if count == 0 {
+            frame.text(placeholder, rect.x + PAD, y, colors.on_surface_variant);
+        } else {
+            if editing && state.edit.has_selection() {
+                let range = state.edit.selection();
+                let start_i = field.text[..range.start.min(field.text.len())].graphemes(true).count();
+                let end_i = field.text[..range.end.min(field.text.len())].graphemes(true).count();
+                let sx = inside.x + start_i as f32 * DOT_STEP - scroll;
+                let sw = ((end_i.saturating_sub(start_i)) as f32 * DOT_STEP).max(0.0);
                 frame.fill(
-                    Rect::new(x + piece.x, y + piece.y, piece.w, piece.h),
-                    2.0,
+                    Rect::new(sx, y, sw, placeholder.height()),
+                    4.0,
                     colors.primary.alpha(0.35),
                 );
             }
+            let ink = if enabled {
+                colors.on_surface
+            } else {
+                colors.on_surface.alpha(state::DISABLED_CONTENT)
+            };
+            let dot_y = rect.y + (rect.h - DOT_SIZE) / 2.0;
+            for i in 0..count {
+                let dx = inside.x + i as f32 * DOT_STEP - scroll;
+                if dx + DOT_SIZE >= inside.x && dx <= inside.right() {
+                    frame.fill(Rect::new(dx, dot_y, DOT_SIZE, DOT_SIZE), DOT_SIZE / 2.0, ink);
+                }
+            }
         }
-        let ink = if enabled {
-            colors.on_surface
+        if editing && state.caret_on {
+            let cx = inside.x + cursor_i as f32 * DOT_STEP - scroll;
+            let height = placeholder.height();
+            frame.fill(Rect::new(cx - 1.0, y, 2.0, height), 1.0, colors.primary);
+        }
+    } else {
+        if field.text.is_empty() {
+            frame.text(placeholder, rect.x + PAD, y, colors.on_surface_variant);
         } else {
-            colors.on_surface.alpha(state::DISABLED_CONTENT)
-        };
-        frame.text(text, x, y, ink);
-    }
-    if editing && state.caret_on {
-        let caret = text.caret(to_shown(field, state.edit.cursor));
-        let height = text.height().max(placeholder.height());
-        frame.fill(Rect::new(x + caret.x - 1.0, y, 2.0, height), 1.0, colors.primary);
+            if editing && state.edit.has_selection() {
+                let range = state.edit.selection();
+                let range = to_shown(field, range.start)..to_shown(field, range.end);
+                for piece in text.selection(range) {
+                    frame.fill(
+                        Rect::new(x + piece.x, y + piece.y, piece.w, piece.h),
+                        2.0,
+                        colors.primary.alpha(0.35),
+                    );
+                }
+            }
+            let ink = if enabled {
+                colors.on_surface
+            } else {
+                colors.on_surface.alpha(state::DISABLED_CONTENT)
+            };
+            frame.text(text, x, y, ink);
+        }
+        if editing && state.caret_on {
+            let caret = text.caret(to_shown(field, state.edit.cursor));
+            let height = text.height().max(placeholder.height());
+            frame.fill(Rect::new(x + caret.x - 1.0, y, 2.0, height), 1.0, colors.primary);
+        }
     }
     frame.clip(outer);
     if list_room > 0.0 {
