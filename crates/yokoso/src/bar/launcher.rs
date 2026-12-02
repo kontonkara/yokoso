@@ -292,6 +292,7 @@ pub struct Launcher {
     pub query: String,
     pub mode: Option<Mode>,
     pub wallpapers: Vec<std::path::PathBuf>,
+    wall_thumbs: HashMap<std::path::PathBuf, Option<Picture>>,
     rows: Vec<Row>,
     pub chosen: usize,
     windows: Vec<Window>,
@@ -978,6 +979,27 @@ impl Launcher {
         picture
     }
 
+    pub fn take_wall_thumbs(&mut self) -> Vec<std::path::PathBuf> {
+        if self.tab() != Mode::Wallpaper {
+            return Vec::new();
+        }
+        let mut missing = Vec::new();
+        for path in &self.wallpapers {
+            if !self.wall_thumbs.contains_key(path) {
+                self.wall_thumbs.insert(path.clone(), None);
+                missing.push(path.clone());
+            }
+        }
+        missing
+    }
+
+    pub fn set_wall_thumb(&mut self, path: std::path::PathBuf, thumb: Option<Picture>) {
+        self.wall_thumbs.insert(path, thumb);
+        if self.tab() == Mode::Wallpaper {
+            self.stale = true;
+        }
+    }
+
     /// How the row `at` shows: its face, what it is, and a word under it.
     fn shows(&mut self, at: usize) -> (Face, String, Option<String>) {
         let Some(row) = self.rows.get(at).cloned() else {
@@ -1009,8 +1031,22 @@ impl Launcher {
             );
             return (face, name, Some(sub));
         }
+        if let Row::Wallpaper(at) = row {
+            let path = self.wallpapers.get(at);
+            let name = path
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let sub = path.and_then(|p| p.parent()).map(|p| p.display().to_string());
+            let face = path
+                .and_then(|p| self.wall_thumbs.get(p))
+                .and_then(|thumb| thumb.as_ref())
+                .map_or(Face::Own("image"), |pic| Face::Picture(pic.clone()));
+            return (face, name, sub);
+        }
         let (icon, own, name, sub) = match row {
-            Row::Emoji(_) | Row::Clip(_) => unreachable!("shown above"),
+            Row::Emoji(_) | Row::Clip(_) | Row::Wallpaper(_) => unreachable!("shown above"),
             Row::ClipDo(what) => {
                 let history = self.clips.borrow();
                 match what {
@@ -1047,16 +1083,6 @@ impl Launcher {
                 let line = self.line(at).cloned().unwrap_or_default();
                 let sub = (!line.sub.is_empty()).then_some(line.sub);
                 (None, self.tab().icon(&self.custom), line.text, sub)
-            }
-            Row::Wallpaper(at) => {
-                let path = self.wallpapers.get(at);
-                let name = path
-                    .and_then(|p| p.file_name())
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let sub = path.and_then(|p| p.parent()).map(|p| p.display().to_string());
-                (None, "image", name, sub)
             }
             Row::Setting(at) => {
                 let setting =

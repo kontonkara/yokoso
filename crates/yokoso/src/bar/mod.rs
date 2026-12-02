@@ -100,6 +100,8 @@ pub enum Message {
     Units(Vec<String>),
     /// Output from a user-defined bar script module.
     ScriptOutput(String, Option<scripts::Output>),
+    /// A decoded wallpaper preview thumbnail for `/wall` mode.
+    WallThumb(std::path::PathBuf, Option<yokoso_ui::picture::Picture>),
 }
 
 /// What its parts send when used.
@@ -2173,6 +2175,29 @@ impl Bar {
                 }
             });
         }
+        let wall_paths = self.launcher.take_wall_thumbs();
+        if !wall_paths.is_empty() {
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("wall-thumbs".into()).spawn(move || {
+                for path in wall_paths {
+                    let thumb = crate::wallpaper::fit::Source::read(&path)
+                        .ok()
+                        .and_then(|src| {
+                            crate::wallpaper::fit::make(
+                                &src,
+                                (64, 64),
+                                crate::wallpaper::Fit::Cover,
+                                yokoso_ui::Color::BLACK,
+                            )
+                            .ok()
+                        })
+                        .map(|made| made.picture);
+                    if sender.send(Message::WallThumb(path, thumb)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
     }
 
     /// The launcher closing: its surface goes once it has shrunk away.
@@ -2575,6 +2600,7 @@ impl Shell for Bar {
             Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
             Message::Units(_) => "units",
             Message::ScriptOutput(_, _) => "script",
+            Message::WallThumb(_, _) => "wall-thumb",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2754,6 +2780,12 @@ impl Shell for Bar {
             Message::Listed(listed) => {
                 self.launcher.listed(listed);
                 self.launcher_threads(ui);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
+                }
+            }
+            Message::WallThumb(path, thumb) => {
+                self.launcher.set_wall_thumb(path, thumb);
                 if let Some(output) = self.launcher_on {
                     ui.dirty(Place::Launcher(output));
                 }
