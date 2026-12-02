@@ -196,6 +196,8 @@ enum Row {
 pub enum ClipDo {
     /// The entry of this id copied again, then closed.
     Use(u64),
+    /// The entry of this id copied, launcher closed, and pasted into the focused window.
+    Paste(u64),
     /// The entry of this id pinned or unpinned.
     Pin(u64),
     /// The entry of this id forgotten.
@@ -781,15 +783,15 @@ impl Launcher {
     fn clips_said(&self) -> String {
         let history = self.clips.borrow();
         let kept = match history.list.len() {
-            1 => "1 text kept".to_owned(),
-            count => format!("{count} texts kept"),
+            1 => "1 item kept".to_owned(),
+            count => format!("{count} items kept"),
         };
         if !self.clips_on {
             "Off in the settings: nothing copied is kept".into()
         } else if history.paused {
             format!("Paused: nothing copied is kept · {kept}")
         } else {
-            format!("{kept} · Return copies one again, Shift+Return forgets it")
+            format!("{kept} · Return copies, Ctrl+Return pastes, Shift+Return forgets")
         }
     }
 
@@ -957,22 +959,29 @@ impl Launcher {
             let sub = (!codes.is_empty()).then(|| format!(":{}:", codes.join(": :")));
             return (Face::Glyph(emoji.as_str().to_owned()), emoji.name().to_owned(), sub);
         }
-        let (icon, own, name, sub) = match row {
-            Row::Emoji(_) => unreachable!("shown above"),
-            Row::Clip(id) => {
-                let history = self.clips.borrow();
-                let entry = history.list.iter().find(|entry| entry.id == id);
-                let (name, sub) = entry.map_or_else(Default::default, |entry| {
-                    let about = crate::clip::about(&entry.text, entry.at, now());
+        if let Row::Clip(id) = row {
+            let history = self.clips.borrow();
+            let entry = history.list.iter().find(|entry| entry.id == id);
+            let (face, name, sub) = entry.map_or_else(
+                || (Face::Own("clipboard"), String::new(), String::new()),
+                |entry| {
+                    let about = crate::clip::about_entry(entry, now());
                     let sub = if entry.pinned {
                         format!("Pinned \u{b7} {about}")
                     } else {
                         about
                     };
-                    (crate::clip::line(&entry.text), sub)
-                });
-                (None, "clipboard", name, Some(sub))
-            }
+                    let face = match &entry.thumb {
+                        Some(pic) => Face::Picture(pic.clone()),
+                        None => Face::Own("clipboard"),
+                    };
+                    (face, crate::clip::line(&entry.text), sub)
+                },
+            );
+            return (face, name, Some(sub));
+        }
+        let (icon, own, name, sub) = match row {
+            Row::Emoji(_) | Row::Clip(_) => unreachable!("shown above"),
             Row::ClipDo(what) => {
                 let history = self.clips.borrow();
                 match what {
@@ -1241,6 +1250,14 @@ impl Launcher {
                         return Done::Nothing;
                     };
                     return Done::Clip(ClipDo::Pin(*id));
+                }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.ctrl && matches!(self.rows.get(self.chosen), Some(Row::Clip(_))) =>
+                {
+                    let Some(Row::Clip(id)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return Done::Clip(ClipDo::Paste(*id));
                 }
                 Keysym::Return | Keysym::KP_Enter
                     if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Clip(_))) =>

@@ -136,6 +136,8 @@ pub enum Module {
     Control,
     /// The bell: how many are new, quiet or not; the history opens from it.
     Notifications,
+    /// Clipboard history shortcut: opens the launcher's clipboard mode.
+    Clipboard,
     /// A power button: the session menu opens from it.
     Session,
 }

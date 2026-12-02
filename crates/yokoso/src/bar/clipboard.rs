@@ -1,6 +1,6 @@
-//! The clipboard's history in the shell: what is copied goes into it as it
-//! is read, the launcher's rows and `msg clipboard` act on it, and its
-//! file is written a moment after it last changed.
+//! The clipboard's history in the shell: text and image selections go into it
+//! as they are read, the launcher's rows and `msg clipboard` act on it, and
+//! its file is written a moment after it last changed.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
@@ -8,10 +8,13 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     app::Ui,
     calloop::timer::{TimeoutAction, Timer},
-    data_control::{End, Event},
+    data_control::{Clip, End, Event},
+    el::{Edges, El, Ink, Size},
+    picture::Picture,
+    theme::Theme,
 };
 
-use super::{Bar, Place, launcher::ClipDo};
+use super::{Bar, Message, Msg, Place, launcher::ClipDo};
 use crate::clip::{self, Bounds, History};
 
 /// The file is written this long after a change: copies in a row make one
@@ -19,10 +22,54 @@ use crate::clip::{self, Bounds, History};
 const SAVE_AFTER: Duration = Duration::from_millis(300);
 /// The dump shows this many of the newest.
 const DUMPED: usize = 5;
-/// The most of a selection read, and how long the read waits for its
-/// owner.
+/// The most of a text or image selection read, and how long the read waits
+/// for its owner.
 const LIMIT: usize = 1 << 20;
+const IMAGE_LIMIT: usize = 16 << 20;
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// Delay after closing the launcher before synthesizing paste so focus returns
+/// to the target window.
+const PASTE_DELAY: Duration = Duration::from_millis(120);
+
+/// Known terminal emulator `app_id` substrings that expect `Ctrl+Shift+V`.
+const TERMINALS: [&str; 12] = [
+    "kitty",
+    "alacritty",
+    "foot",
+    "wezterm",
+    "ghostty",
+    "konsole",
+    "gnome-terminal",
+    "xfce4-terminal",
+    "tilix",
+    "terminator",
+    "urxvt",
+    "st-256color",
+];
+
+fn is_terminal(app_id: &str) -> bool {
+    let lower = app_id.to_lowercase();
+    TERMINALS.iter().any(|t| lower.contains(t))
+}
+
+/// Optional bar module for quick access to clipboard history.
+pub fn part(paused: bool, theme: &Theme, pad: Edges) -> El<Msg> {
+    let ink = if paused {
+        Ink::Own(theme.colors.on_surface.alpha(0.45))
+    } else {
+        Ink::OnSurfaceVariant
+    };
+    El::press(0.0, vec![El::icon("clipboard").ink(ink)], Some(Msg::Clipboard))
+        .on_middle(Msg::ClipboardPause)
+        .key("clipboard")
+        .padding(pad)
+        .height(Size::Fill(1.0))
+        .tooltip(if paused {
+            "Clipboard history paused · Middle-click to resume"
+        } else {
+            "Clipboard history · Middle-click to pause"
+        })
+}
 
 /// The history, shared with the launcher that shows it.
 #[derive(Default)]
@@ -34,11 +81,13 @@ pub struct Clips {
     saving: bool,
     /// The clipboard is watched: told of every selection.
     watched: bool,
-    /// The selection whose text is being read.
-    asked: Option<u64>,
+    /// The selection whose content is being read, and whether it is an image.
+    asked: Option<(u64, bool)>,
     /// The text the shell itself put on the clipboard last: not news when
     /// it is read back.
     own: Option<String>,
+    /// Hash of the image the shell itself put on the clipboard last.
+    own_hash: Option<u64>,
 }
 
 /// Seconds since the epoch.
@@ -69,8 +118,23 @@ impl Bar {
         let bounds = self.clipboard_bounds();
         let path = (config.enabled && config.keep).then(History::path);
         if !std::mem::replace(&mut self.clips.opened, true) {
-            *self.clips.history.borrow_mut() = History::load(path, bounds);
+            let loaded = History::load(path, bounds);
+            let pending = loaded.pending_thumbs();
+            *self.clips.history.borrow_mut() = loaded;
             self.launcher.clips = Rc::clone(&self.clips.history);
+            if !pending.is_empty() {
+                let sender = ui.sender();
+                let _ = std::thread::Builder::new().name("clip-thumbs".into()).spawn(move || {
+                    for (id, file) in pending {
+                        if let Ok(bytes) = std::fs::read(&file)
+                            && let Some((_, _, thumb)) = clip::decode_thumb(&bytes)
+                            && sender.send(Message::ClipThumb(id, thumb)).is_err()
+                        {
+                            return;
+                        }
+                    }
+                });
+            }
         } else {
             let mut history = self.clips.history.borrow_mut();
             history.keep_at(path);
@@ -84,7 +148,8 @@ impl Bar {
     }
 
     /// What the compositor says of the clipboard, once it is watched: the
-    /// text another program put there is read, and goes into the history.
+    /// text or image another program put there is read, and goes into the
+    /// history.
     pub(super) fn clipboard_heard(&mut self, ui: &mut Ui<Self>, event: Event) {
         match event {
             Event::Selection(selection) => {
@@ -99,19 +164,44 @@ impl Bar {
                     return;
                 }
                 if let Some(kind) = selection.text() {
-                    self.clips.asked = Some(selection.id);
+                    self.clips.asked = Some((selection.id, false));
                     ui.read_clipboard(kind, LIMIT, TIMEOUT);
+                } else if let Some(kind) = selection.image() {
+                    self.clips.asked = Some((selection.id, true));
+                    ui.read_clipboard(kind, IMAGE_LIMIT, TIMEOUT);
                 }
             }
             Event::Cleared => self.clips.asked = None,
             Event::Content(content) => {
-                // Only the whole text, and only of the selection asked
-                // for: a part of it, or one that already went, is none.
-                if self.clips.asked != Some(content.selection) || content.end != End::Whole {
+                let Some((asked_id, is_image)) = self.clips.asked else {
+                    return;
+                };
+                // Only the whole payload, and only of the selection asked for.
+                if asked_id != content.selection || content.end != End::Whole {
                     return;
                 }
                 self.clips.asked = None;
-                if let Ok(text) = String::from_utf8(content.data) {
+                if is_image {
+                    let mime = content.kind;
+                    let bytes = content.data;
+                    let hash = clip::hash_bytes(&bytes);
+                    if self.clips.own_hash == Some(hash) {
+                        return;
+                    }
+                    self.clips.own_hash = None;
+                    let sender = ui.sender();
+                    let _ = std::thread::Builder::new().name("clip-img".into()).spawn(move || {
+                        if let Some((width, height, thumb)) = clip::decode_thumb(&bytes) {
+                            let _ = sender.send(Message::ClipImage {
+                                mime,
+                                bytes,
+                                width,
+                                height,
+                                thumb,
+                            });
+                        }
+                    });
+                } else if let Ok(text) = String::from_utf8(content.data) {
                     self.clipboard_copied(ui, text);
                 }
             }
@@ -132,6 +222,39 @@ impl Bar {
         let taken = self.clips.history.borrow_mut().take(text, false, now(), bounds);
         if taken {
             self.clipboard_changed(ui);
+        }
+    }
+
+    /// Image copied somewhere and decoded on a worker thread.
+    pub(super) fn clipboard_copied_image(
+        &mut self,
+        ui: &mut Ui<Self>,
+        mime: String,
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        thumb: Picture,
+    ) {
+        if !self.config.clipboard.enabled {
+            return;
+        }
+        let bounds = self.clipboard_bounds();
+        let taken = self
+            .clips
+            .history
+            .borrow_mut()
+            .take_image(mime, bytes, width, height, thumb, false, now(), bounds);
+        if taken {
+            self.clipboard_changed(ui);
+        }
+    }
+
+    /// Loaded thumbnail for a persisted image entry.
+    pub(super) fn clipboard_thumb(&mut self, ui: &mut Ui<Self>, id: u64, thumb: Picture) {
+        self.clips.history.borrow_mut().set_thumb(id, thumb);
+        if let Some(output) = self.launcher_on {
+            self.launcher.clips_changed();
+            ui.dirty(Place::Launcher(output));
         }
     }
 
@@ -157,6 +280,18 @@ impl Bar {
     /// The entry `id` on the clipboard again, and first in the history.
     /// False where there is none.
     fn clipboard_put(&mut self, ui: &mut Ui<Self>, id: u64) -> bool {
+        let image = self.clips.history.borrow().image_bytes(id);
+        if let Some((mime, bytes)) = image {
+            let mut history = self.clips.history.borrow_mut();
+            if history.first(id, now()).is_none() {
+                return false;
+            }
+            drop(history);
+            self.clips.own_hash = Some(clip::hash_bytes(&bytes));
+            ui.set_clipboard(Clip::default().with(&mime, bytes));
+            self.clipboard_changed(ui);
+            return true;
+        }
         let text = self
             .clips
             .history
@@ -170,9 +305,45 @@ impl Bar {
         true
     }
 
-    fn clipboard_pause(&mut self, ui: &mut Ui<Self>, paused: bool) {
+    /// Synthesizes Ctrl+V (or Ctrl+Shift+V for terminals) via `wtype` after
+    /// the launcher closes and focus returns to the previous window.
+    fn clipboard_paste_focused(&self, ui: &mut Ui<Self>) {
+        let terminal = self
+            .niri
+            .windows
+            .values()
+            .find(|w| w.is_focused)
+            .and_then(|w| w.app_id.as_deref())
+            .is_some_and(is_terminal);
+        let _ = ui
+            .handle()
+            .insert_source(Timer::from_duration(PASTE_DELAY), move |_, _, _| {
+                let mut cmd = std::process::Command::new("wtype");
+                if terminal {
+                    cmd.args(["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]);
+                } else {
+                    cmd.args(["-M", "ctrl", "-k", "v", "-m", "ctrl"]);
+                }
+                if let Err(error) = cmd
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                {
+                    tracing::warn!(%error, "direct paste failed (is wtype installed?)");
+                }
+                TimeoutAction::Drop
+            });
+    }
+
+    pub(super) fn clipboard_pause(&mut self, ui: &mut Ui<Self>, paused: bool) {
         self.clips.history.borrow_mut().paused = paused;
         self.clipboard_changed(ui);
+        self.changed(ui);
+    }
+
+    pub(super) fn clipboard_paused(&self) -> bool {
+        self.clips.history.borrow().paused
     }
 
     /// What a row of the launcher asked for.
@@ -181,6 +352,12 @@ impl Bar {
             ClipDo::Use(id) => {
                 self.clipboard_put(ui, id);
                 self.launcher_close(ui);
+            }
+            ClipDo::Paste(id) => {
+                if self.clipboard_put(ui, id) {
+                    self.launcher_close(ui);
+                    self.clipboard_paste_focused(ui);
+                }
             }
             ClipDo::Pin(id) => {
                 self.clips.history.borrow_mut().pin(id);
@@ -215,7 +392,12 @@ impl Bar {
                         json!({
                             "n": at + 1,
                             "line": clip::line(&entry.text),
-                            "bytes": entry.text.len(),
+                            "bytes": entry.image.as_ref().map_or(entry.text.len(), |img| img.bytes),
+                            "image": entry.image.as_ref().map(|img| json!({
+                                "mime": img.mime,
+                                "width": img.width,
+                                "height": img.height,
+                            })),
                             "at": entry.at,
                         })
                     })

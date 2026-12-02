@@ -83,6 +83,16 @@ pub enum Message {
     SessionCan(crate::power_actions::Can),
     /// A screenshot saved, or the recorder ended.
     Shot(shot::Said),
+    /// A copied image decoded on a worker thread.
+    ClipImage {
+        mime: String,
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+        thumb: yokoso_ui::picture::Picture,
+    },
+    /// A persisted clipboard image's thumbnail decoded on startup.
+    ClipThumb(u64, yokoso_ui::picture::Picture),
 }
 
 /// What its parts send when used.
@@ -139,6 +149,9 @@ pub enum Msg {
     Session,
     /// The launcher, from its part.
     Launcher,
+    /// Clipboard bar button: opens `/clip `, middle-click toggles pause.
+    Clipboard,
+    ClipboardPause,
     HistoryFold(String),
     HistoryQuiet(String),
     HistoryRemove(u32),
@@ -1660,6 +1673,14 @@ impl Bar {
                 self.close(ui);
                 self.launcher_ask(ui, &[]);
             }
+            Msg::Clipboard => {
+                self.close(ui);
+                self.launcher_ask(ui, &["open".into(), "/clip ".into()]);
+            }
+            Msg::ClipboardPause => {
+                let paused = self.clipboard_paused();
+                self.clipboard_pause(ui, !paused);
+            }
             Msg::Quiet => {
                 self.quiet_until = None;
                 self.quiet_gen = self.quiet_gen.wrapping_add(1);
@@ -2170,6 +2191,7 @@ impl Bar {
                     .tooltip("Launcher"),
             ),
             Module::Layout => keyboard::view(&self.niri, pad),
+            Module::Clipboard => Some(clipboard::part(self.clipboard_paused(), &self.theme, round)),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
@@ -2391,6 +2413,7 @@ impl Shell for Bar {
             Message::Listed(_) => "launcher",
             Message::SessionCan(_) => "session",
             Message::Shot(_) => "capture",
+            Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2400,6 +2423,14 @@ impl Shell for Bar {
             Message::Logind(said) => self.logind_said(ui, said),
             Message::Notes(said) => self.notified(ui, said),
             Message::Shot(said) => self.shot_said(ui, said),
+            Message::ClipImage {
+                mime,
+                bytes,
+                width,
+                height,
+                thumb,
+            } => self.clipboard_copied_image(ui, mime, bytes, width, height, thumb),
+            Message::ClipThumb(id, thumb) => self.clipboard_thumb(ui, id, thumb),
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
                 if before.is_some_and(|before| (before - level).abs() > 0.001) {

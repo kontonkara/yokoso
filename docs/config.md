@@ -17,7 +17,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.height` | number | `40` | Bar height in logical pixels. |
 | `bar.margin` | number | `8` | Gap between the bar and screen edges in logical pixels. |
 | `bar.screens` | string[] | `[]` | Outputs to show the bar on, by connector or description. Empty shows on the main screen (built-in, else first). |
-| `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `media`, `clock`, `privacy`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `session`. |
+| `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `media`, `clock`, `privacy`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `clipboard`, `session`. |
 | `bar.center` | module[] | `["clock"]` | Modules in the center. |
 | `bar.right` | module[] | `["privacy", "tray", "layout", "network", "sound", "battery", "control", "notifications"]` | Modules on the right. |
 | `bar.hover_switch` | bool | `true` | When a bar panel is open, hovering another module with a panel switches to it. |

@@ -39,6 +39,9 @@ pub struct Selection {
     pub own: bool,
 }
 
+/// Image MIME types watched by clipboard history, best first.
+pub const IMAGE: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
+
 impl Selection {
     pub fn has(&self, kind: &str) -> bool {
         self.kinds.iter().any(|offered| offered == kind)
@@ -47,6 +50,11 @@ impl Selection {
     /// The kind to read its text as, where it has text.
     pub fn text(&self) -> Option<&'static str> {
         TEXT.into_iter().find(|kind| self.has(kind))
+    }
+
+    /// The kind to read its image as, where it offers an image.
+    pub fn image(&self) -> Option<&'static str> {
+        IMAGE.into_iter().find(|kind| self.has(kind))
     }
 }
 

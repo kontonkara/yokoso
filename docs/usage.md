@@ -19,6 +19,7 @@ The bar sits at the top or bottom of your screen (`bar.position`) and renders th
 | `power` | Shows current power profile. Click cycles to the next profile. |
 | `control` | Click toggles the control center. |
 | `notifications` | Bell with unread count and quiet state. Click opens notification history; middle-click toggles quiet mode (Do Not Disturb). |
+| `clipboard` | Optional clipboard shortcut. Click opens the launcher in `/clip` mode; middle-click pauses or resumes clipboard recording. |
 | `session` | Power button that opens the session menu. |
 
 Right-clicking empty space on the bar opens a context menu with quick access to bar settings. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
@@ -52,7 +53,7 @@ Built-in modes are available via tabs or slash prefixes:
 | Files | `/file` | Search files under `launcher.files` (default `$HOME`). |
 | Settings | `/set` | Jump directly to any yokoso setting key. |
 | Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
-| Clipboard | `/clip` | Browse, search, copy, pause, or clear clipboard text history. |
+| Clipboard | `/clip` | Browse, search, copy (`Enter`), direct-paste (`Ctrl+Enter`), pin (`Ctrl+P`), delete (`Shift+Enter`), pause, or clear text and image clipboard history. |
 
 Type `? <query>` to search the web using `launcher.web`. You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
 

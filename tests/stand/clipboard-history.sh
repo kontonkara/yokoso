@@ -124,3 +124,19 @@ sleep 1
 printf 'zyxw secret' | wl-copy --sensitive
 sleep 1
 [ "$(clip count)" = 1 ] || fail "the secret went in: $(clip first)"
+
+# Copying a PNG image records it with dimensions and shows a thumbnail in /clip.
+magick -size 32x24 xc:'#f3a17a' png:- | wl-copy -t image/png
+for _ in $(seq 30); do
+	[ "$(clip count)" = 2 ] && break
+	sleep 0.1
+done
+[ "$(clip count)" = 2 ] || fail "image copy was not recorded: $(clip first)"
+[ "$("$binary" msg clipboard list | jq -r '.[0].image | "\(.mime) \(.width)x\(.height)"')" = "image/png 32x24" ] ||
+	fail "image metadata wrong: $("$binary" msg clipboard list)"
+"$binary" launcher open "/clip "
+until_shown 1
+sleep 0.5
+shot image-clip
+wtype -k Escape
+until_shown 0
