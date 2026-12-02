@@ -1444,11 +1444,13 @@ impl<M: Clone> Tree<M> {
         }
         // What the pointer drags, over all that.
         self.paint_drag(&all, frame, theme);
-        frame.clip(outer);
-        // Tooltips last, over everything; unless they show elsewhere.
+        // Tooltips last, over everything and unclipped by any enclosing panel;
+        // unless they show on a separate surface.
         if self.tips_apart {
+            frame.clip(outer);
             return;
         }
+        frame.clip(None);
         let view = frame.view();
         let bounds = Rect::new(0.0, 0.0, view.width, view.height);
         for node in self.nodes.iter().filter(|node| node.role == Role::Tooltip) {
@@ -1459,6 +1461,7 @@ impl<M: Clone> Tree<M> {
                 kinds::paint_tooltip(node.rect, bounds, state, paragraph, frame, theme);
             }
         }
+        frame.clip(outer);
     }
 }
 
