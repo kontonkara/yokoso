@@ -37,6 +37,7 @@ mod ppd;
 mod probe;
 mod probe_clipboard;
 mod pw;
+mod qr;
 mod rfkill;
 mod search;
 mod settings;

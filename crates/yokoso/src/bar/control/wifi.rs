@@ -46,6 +46,8 @@ pub struct State {
     reveal: bool,
     /// The Wi-Fi asked on or off, until it is.
     wanted: Option<bool>,
+    /// Generated QR code for sharing the currently connected Wi-Fi network.
+    qr: Option<(String, yokoso_ui::picture::Picture)>,
 }
 
 impl State {
@@ -68,6 +70,7 @@ impl State {
         self.open = ssid;
         self.draft.clear();
         self.reveal = false;
+        self.qr = None;
     }
 }
 
@@ -85,6 +88,7 @@ pub enum Msg {
     Cancel,
     Disconnect,
     Forget(String),
+    Qr(String),
     Vpn(String, bool),
 }
 
@@ -101,6 +105,7 @@ impl std::fmt::Debug for Msg {
             Msg::Cancel => "Cancel",
             Msg::Disconnect => "Disconnect",
             Msg::Forget(_) => "Forget",
+            Msg::Qr(_) => "Qr",
             Msg::Vpn(..) => "Vpn",
         })
     }
@@ -110,6 +115,8 @@ impl std::fmt::Debug for Msg {
 pub enum Heard {
     /// The Wi-Fi as it is now.
     Now(Wifi),
+    /// Generated Wi-Fi QR code picture for `ssid`.
+    Qr(String, Option<yokoso_ui::picture::Picture>),
 }
 
 /// `msg` as an element sends it.
@@ -141,19 +148,25 @@ pub fn start(ui: &mut Ui<Bar>, bar: &mut Bar) {
 /// Takes in what the thread said. A network asking for its password
 /// unfolds its row.
 pub fn heard(bar: &mut Bar, _ui: &mut Ui<Bar>, heard: Heard) {
-    let Heard::Now(wifi) = heard;
     let state = &mut bar.control.wifi;
-    if let Some(trying) = &wifi.trying
-        && matches!(trying.step, Step::Password { .. })
-        && state.open.as_deref() != Some(trying.ssid.as_str())
-    {
-        state.fold(Some(trying.ssid.clone()));
+    match heard {
+        Heard::Now(wifi) => {
+            if let Some(trying) = &wifi.trying
+                && matches!(trying.step, Step::Password { .. })
+                && state.open.as_deref() != Some(trying.ssid.as_str())
+            {
+                state.fold(Some(trying.ssid.clone()));
+            }
+            state.wifi = wifi;
+        }
+        Heard::Qr(ssid, pic) => {
+            state.qr = pic.map(|pic| (ssid, pic));
+        }
     }
-    state.wifi = wifi;
 }
 
 /// Does what its controls ask.
-pub fn update(bar: &mut Bar, _ui: &mut Ui<Bar>, msg: &Msg) {
+pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
     let state = &mut bar.control.wifi;
     match msg {
         Msg::Enable(on) => {
@@ -184,10 +197,45 @@ pub fn update(bar: &mut Bar, _ui: &mut Ui<Bar>, msg: &Msg) {
             state.wifi.trying = None;
             state.ask(Ask::Cancel);
         }
-        Msg::Disconnect => state.ask(Ask::Disconnect),
+        Msg::Disconnect => {
+            state.qr = None;
+            state.ask(Ask::Disconnect);
+        }
         Msg::Forget(ssid) => {
             state.ask(Ask::Forget(ssid.clone()));
             state.fold(None);
+        }
+        Msg::Qr(ssid) => {
+            if state.qr.as_ref().is_some_and(|(s, _)| s == ssid) {
+                state.qr = None;
+            } else {
+                let secured = state
+                    .wifi
+                    .points
+                    .iter()
+                    .find(|p| p.ssid == *ssid)
+                    .is_some_and(|p| p.security.secured());
+                let ssid = ssid.clone();
+                let sender = ui.sender();
+                std::thread::spawn(move || {
+                    let psk = if secured {
+                        std::process::Command::new("nmcli")
+                            .args(["-s", "-g", "802-11-wireless-security.psk", "connection", "show", &ssid])
+                            .stdin(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .output()
+                            .ok()
+                            .filter(|out| out.status.success())
+                            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                    } else {
+                        None
+                    };
+                    let payload = crate::qr::wifi_payload(&ssid, psk.as_deref());
+                    let pic = crate::qr::render(&payload, 176);
+                    let _ = sender.send(Message::Control(super::Heard::Wifi(Heard::Qr(ssid, pic))));
+                });
+            }
         }
         Msg::Vpn(name, on) => state.ask(Ask::Vpn(name.clone(), *on)),
     }
@@ -423,6 +471,23 @@ fn view(bar: &Bar) -> El<Sent> {
             });
         }
     }
+    if let Some((ssid, pic)) = &state.qr {
+        all.push(
+            El::column(
+                6.0,
+                vec![
+                    El::picture(pic.clone())
+                        .width(Size::Fixed(176.0))
+                        .height(Size::Fixed(176.0))
+                        .key("wifi:qr"),
+                    El::text(format!("Scan to join {ssid}"), Type::Small).ink(faint),
+                ],
+            )
+            .align(Align::Center)
+            .width(Size::Fill(1.0))
+            .padding(Edges::xy(0.0, 8.0)),
+        );
+    }
     if !state.wifi.vpns.is_empty() {
         all.push(
             El::row(0.0, vec![El::text("VPN", Type::Label).ink(faint).key("wifi:vpn-label")])
@@ -541,6 +606,15 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
             actions
         }
         Fold::Active => vec![
+            button(
+                if state.qr.as_ref().is_some_and(|(s, _)| s == ssid) {
+                    "Hide QR"
+                } else {
+                    "QR"
+                },
+                ButtonStyle::Text,
+                Some(Msg::Qr(ssid.clone())),
+            ),
             El::spacer().width(Size::Fill(1.0)),
             forget(),
             button("Disconnect", ButtonStyle::Tonal, Some(Msg::Disconnect)),
