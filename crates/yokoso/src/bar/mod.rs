@@ -204,12 +204,24 @@ pub enum Place {
 }
 
 /// Each bar's elements, and the description they were last built from.
-#[derive(Default)]
 struct Surface {
     tree: Tree<Msg>,
     built: u64,
     /// The active workspace's frame as it shows: x, y, width, height.
     frame: Option<[Spring; 4]>,
+    /// Auto-hide reveal progress: 0 hidden off-edge, 1 fully visible.
+    reveal: Spring,
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self {
+            tree: Tree::default(),
+            built: 0,
+            frame: None,
+            reveal: Spring::new(1.0),
+        }
+    }
 }
 
 pub struct Bar {
@@ -220,6 +232,12 @@ pub struct Bar {
     theme: Theme,
     /// Put away by `msg bar hide`.
     hidden: bool,
+    /// Outputs whose auto-hidden bar currently has the pointer over it.
+    auto_hide_hover: std::collections::HashSet<OutputId>,
+    /// Outputs whose auto-hidden bar is currently revealed.
+    auto_hide_shown: std::collections::HashSet<OutputId>,
+    /// Pending hide timers per output when the pointer leaves an auto-hidden bar.
+    auto_hide_timers: HashMap<OutputId, yokoso_ui::calloop::RegistrationToken>,
     surfaces: HashMap<Place, Surface>,
     /// Counts changes to what the bar says: a bar built under an older count
     /// is built anew.
@@ -349,6 +367,9 @@ impl Bar {
             config_error: None,
             theme,
             hidden: false,
+            auto_hide_hover: std::collections::HashSet::new(),
+            auto_hide_shown: std::collections::HashSet::new(),
+            auto_hide_timers: HashMap::new(),
             surfaces: HashMap::new(),
             generation: 0,
             time,
@@ -592,10 +613,12 @@ impl Bar {
                             bar.position,
                             bar.height,
                             bar.margin,
+                            bar.auto_hide,
                             bar.screens.clone(),
                             config.wallpaper.backdrop,
                         )
                     };
+                    let auto_hide_changed = config.bar.auto_hide != self.config.bar.auto_hide;
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
                     }
@@ -612,6 +635,19 @@ impl Bar {
                         self.config.wallpaper.path.clone(),
                     );
                     self.config = config;
+                    if auto_hide_changed {
+                        self.auto_hide_hover.clear();
+                        self.auto_hide_shown.clear();
+                        for (_, token) in self.auto_hide_timers.drain() {
+                            ui.handle().remove(token);
+                        }
+                        let target = if self.config.bar.auto_hide { 0.0 } else { 1.0 };
+                        for (place, surface) in &mut self.surfaces {
+                            if matches!(place, Place::Screen(_)) {
+                                surface.reveal.to(target);
+                            }
+                        }
+                    }
                     self.night_config(ui);
                     self.idle_count(ui);
                     self.clipboard_apply(ui);
@@ -638,6 +674,13 @@ impl Bar {
     /// a window's edges as it would float on a screen.
     fn rect(&self, place: Place, view: &View) -> Rect {
         match place {
+            Place::Screen(_) if self.config.bar.auto_hide => {
+                let y = match self.config.bar.position {
+                    Edge::Top => self.config.bar.margin,
+                    Edge::Bottom => 0.0,
+                };
+                Rect::new(0.0, y, view.width, self.config.bar.height)
+            }
             Place::Screen(_)
             | Place::Popup(_)
             | Place::Tip(_)
@@ -653,6 +696,58 @@ impl Bar {
                 let margin = self.config.bar.margin;
                 Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
             }
+        }
+    }
+
+    fn bar_revealed(&self, output: OutputId) -> bool {
+        !self.config.bar.auto_hide
+            || self.window
+            || self
+                .popup
+                .as_ref()
+                .is_some_and(|open| open.panel.open && open.output == output)
+            || self.auto_hide_shown.contains(&output)
+    }
+
+    fn reveal_bar(&mut self, ui: &mut Ui<Self>, output: OutputId, show: bool) {
+        if let Some(token) = self.auto_hide_timers.remove(&output) {
+            ui.handle().remove(token);
+        }
+        if show {
+            self.auto_hide_shown.insert(output);
+        } else {
+            self.auto_hide_shown.remove(&output);
+        }
+        let target = if self.bar_revealed(output) { 1.0 } else { 0.0 };
+        if let Some(surface) = self.surfaces.get_mut(&Place::Screen(output)) {
+            surface.reveal.to(target);
+        }
+        ui.dirty(Place::Screen(output));
+    }
+
+    fn schedule_auto_hide(&mut self, ui: &mut Ui<Self>, output: OutputId) {
+        if !self.config.bar.auto_hide {
+            return;
+        }
+        if let Some(token) = self.auto_hide_timers.remove(&output) {
+            ui.handle().remove(token);
+        }
+        if let Ok(token) =
+            ui.handle()
+                .insert_source(Timer::from_duration(Duration::from_millis(400)), move |_, _, app| {
+                    app.shell.auto_hide_timers.remove(&output);
+                    let popup_open = app
+                        .shell
+                        .popup
+                        .as_ref()
+                        .is_some_and(|open| open.panel.open && open.output == output);
+                    if !app.shell.auto_hide_hover.contains(&output) && !popup_open {
+                        app.shell.reveal_bar(&mut app.ui, output, false);
+                    }
+                    TimeoutAction::Drop
+                })
+        {
+            self.auto_hide_timers.insert(output, token);
         }
     }
 
@@ -756,7 +851,12 @@ impl Bar {
             Some(address) => tree.rect_of(("tray", address)),
             None => tree.rect_of(key),
         }?;
-        Some(Rect::new(bar.x + rect.x, bar.y + rect.y, rect.w, rect.h))
+        let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
+            rect.y
+        } else {
+            bar.y + rect.y
+        };
+        Some(Rect::new(bar.x + rect.x, y, rect.w, rect.h))
     }
 
     /// The tooltip strip as the bar on `output` wants it: there while a
@@ -2480,9 +2580,23 @@ impl Shell for Bar {
             return vec![(Place::Window, Spec::Window(spec))];
         }
         let margin = bar.margin.round() as i32;
-        let (edge, margins) = match bar.position {
-            Edge::Top => (Anchor::TOP, (margin, margin, 0, margin)),
-            Edge::Bottom => (Anchor::BOTTOM, (0, margin, margin, margin)),
+        let (edge, margins, height, exclusive_zone) = if bar.auto_hide {
+            let edge = match bar.position {
+                Edge::Top => Anchor::TOP,
+                Edge::Bottom => Anchor::BOTTOM,
+            };
+            (
+                edge,
+                (0, margin, 0, margin),
+                (bar.height + bar.margin).round() as u32,
+                0,
+            )
+        } else {
+            let (edge, margins) = match bar.position {
+                Edge::Top => (Anchor::TOP, (margin, margin, 0, margin)),
+                Edge::Bottom => (Anchor::BOTTOM, (0, margin, margin, margin)),
+            };
+            (edge, margins, bar.height.round() as u32, bar.height.round() as i32)
         };
         let mut all: Vec<(Place, Spec)> = chosen(outputs, &bar.screens)
             .into_iter()
@@ -2491,9 +2605,9 @@ impl Shell for Bar {
                     output: output.id,
                     layer: Layer::Top,
                     anchor: edge | Anchor::LEFT | Anchor::RIGHT,
-                    size: (0, bar.height.round() as u32),
+                    size: (0, height),
                     margin: margins,
-                    exclusive_zone: bar.height.round() as i32,
+                    exclusive_zone,
                     keyboard: KeyboardInteractivity::None,
                     namespace: "yokoso-bar".into(),
                     through: false,
@@ -2594,6 +2708,23 @@ impl Shell for Bar {
         if let Place::Popup(output) = key {
             self.popup_input(ui, output, input);
             return;
+        }
+        if let Place::Screen(output) = key
+            && self.config.bar.auto_hide
+        {
+            match input {
+                Input::PointerEnter { .. } | Input::PointerMove { .. } => {
+                    self.auto_hide_hover.insert(output);
+                    if !self.auto_hide_shown.contains(&output) || self.auto_hide_timers.contains_key(&output) {
+                        self.reveal_bar(ui, output, true);
+                    }
+                }
+                Input::PointerLeave => {
+                    self.auto_hide_hover.remove(&output);
+                    self.schedule_auto_hide(ui, output);
+                }
+                _ => {}
+            }
         }
         let Some(surface) = self.surfaces.get_mut(&key) else {
             return;
@@ -2711,11 +2842,19 @@ impl Shell for Bar {
                 None => false,
             };
         }
+        let reveal_target = match key {
+            Place::Screen(output) => Some(if self.bar_revealed(output) { 1.0 } else { 0.0 }),
+            _ => None,
+        };
         let Some(surface) = self.surfaces.get_mut(&key) else {
             return false;
         };
         let dt = time.dt as f32;
         let mut moving = surface.tree.update(dt, time.now, &self.theme);
+        if let Some(target) = reveal_target {
+            surface.reveal.to(target);
+            moving |= surface.reveal.step(dt, &self.theme.motion.feel(Part::Panels));
+        }
         if let Some(frame) = &mut surface.frame {
             let feel = self.theme.motion.feel(Part::Micro);
             for spring in frame {
@@ -2824,7 +2963,14 @@ impl Shell for Bar {
         let content = fresh.then(|| self.view(key));
         let active = self.active_workspace(key);
         let generation = self.generation;
-        let surface = self.surfaces.entry(key).or_default();
+        let initial_reveal = match key {
+            Place::Screen(output) if self.config.bar.auto_hide && !self.bar_revealed(output) => 0.0,
+            _ => 1.0,
+        };
+        let surface = self.surfaces.entry(key).or_insert_with(|| Surface {
+            reveal: Spring::new(initial_reveal),
+            ..Surface::default()
+        });
         if let Some(content) = content {
             surface.tree.set(content);
             surface.built = generation;
@@ -2913,17 +3059,37 @@ impl Shell for Bar {
             }
             return;
         }
-        let view = frame.view();
-        let rect = self.rect(key, &view);
-        frame.fill(rect, theme.sizes.radius, theme.colors.surface_container);
         let Some(surface) = self.surfaces.get(&key) else {
             return;
         };
+        let reveal = match key {
+            Place::Screen(_) if self.config.bar.auto_hide => surface.reveal.value.clamp(0.0, 1.0),
+            _ => 1.0,
+        };
+        if reveal <= 0.001 {
+            return;
+        }
+        let view = frame.view();
+        let rect = self.rect(key, &view);
+        if reveal < 0.999 {
+            let travel = self.config.bar.height + self.config.bar.margin;
+            let dy = match self.config.bar.position {
+                Edge::Top => -(1.0 - reveal) * travel,
+                Edge::Bottom => (1.0 - reveal) * travel,
+            };
+            frame.set_offset(0.0, dy);
+            frame.alpha(reveal);
+        }
+        frame.fill(rect, theme.sizes.radius, theme.colors.surface_container);
         surface.tree.paint(frame, theme);
         if let Some(springs) = &surface.frame {
             let [x, y, w, h] = springs.map(|spring| spring.value);
             let at = Rect::new(x, y, w, h);
             frame.ring(at, (h / 2.0).min(theme.sizes.radius), 1.5, theme.colors.primary);
+        }
+        if reveal < 0.999 {
+            frame.set_offset(0.0, 0.0);
+            frame.alpha(1.0);
         }
     }
 
@@ -2938,6 +3104,15 @@ impl Shell for Bar {
     fn input_region(&self, key: Place) -> Option<Vec<Rect>> {
         match key {
             Place::Toasts(_) => Some(self.toasts.rects()),
+            Place::Screen(output) if self.config.bar.auto_hide && !self.bar_revealed(output) => {
+                let width = self.screens.borrow().get(&output).map_or(10_000.0, |(_, w, _)| *w);
+                let strip_h = self.config.bar.height + self.config.bar.margin;
+                let y = match self.config.bar.position {
+                    Edge::Top => 0.0,
+                    Edge::Bottom => (strip_h - 2.0).max(0.0),
+                };
+                Some(vec![Rect::new(0.0, y, width, 2.0)])
+            }
             _ => None,
         }
     }

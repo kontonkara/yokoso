@@ -199,6 +199,9 @@ impl Bar {
             }
         }
         ui.dirty(Place::Popup(output));
+        if self.config.bar.auto_hide {
+            self.reveal_bar(ui, output, true);
+        }
         self.changed(ui);
     }
 
@@ -208,14 +211,18 @@ impl Bar {
             ui.handle().remove(token);
         }
         let Some(open) = &mut self.popup else { return };
+        let output = open.output;
         if open.panel.open {
             let to = open.panel.content_rect();
             open.panel.toggle(open.button, to);
         }
-        let place = Place::Popup(open.output);
+        let place = Place::Popup(output);
         self.generation += 1;
         ui.dirty_all();
         ui.dirty(place);
+        if self.config.bar.auto_hide && !self.auto_hide_hover.contains(&output) {
+            self.schedule_auto_hide(ui, output);
+        }
         let _ = ui.handle().insert_source(
             Timer::from_duration(Duration::from_millis(50)),
             move |_, _, app| match &app.shell.popup {
@@ -284,7 +291,12 @@ impl Bar {
             }
             let hovering = matches!(input, Input::PointerMove { .. } | Input::PointerEnter { .. });
             if let Some(surface) = self.surfaces.get_mut(&beneath) {
-                let response = surface.tree.input(&popup::shifted(input, bar.x, bar.y));
+                let shift_y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
+                    0.0
+                } else {
+                    bar.y
+                };
+                let response = surface.tree.input(&popup::shifted(input, bar.x, shift_y));
                 if response.redraw {
                     ui.dirty(beneath);
                 }

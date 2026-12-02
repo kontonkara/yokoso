@@ -167,6 +167,7 @@ impl crate::ipc::Answer for Bar {
             Some("dump") => Ok(json!({
                 "config_error": self.config_error,
                 "hidden": self.hidden,
+                "auto_hide": self.config.bar.auto_hide,
                 "theme": {
                     "dark": self.theme.palette.dark,
                     "base16": self.theme.palette.base16.is_some(),

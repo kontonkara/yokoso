@@ -54,6 +54,8 @@ pub struct Bar {
     pub right: Vec<Module>,
     /// With a panel open, the pointer on another part opens that one's.
     pub hover_switch: bool,
+    /// Hide the bar until the pointer reaches its screen edge or a panel opens.
+    pub auto_hide: bool,
     /// How a panel opens: out of its part, or down from the bar's edge.
     pub panels: Panels,
     pub clock: Clock,
@@ -86,6 +88,7 @@ impl Default for Bar {
                 Module::Notifications,
             ],
             hover_switch: true,
+            auto_hide: false,
             panels: Panels::default(),
             clock: Clock::default(),
             tray: Tray::default(),

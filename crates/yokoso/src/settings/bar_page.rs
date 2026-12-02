@@ -11,6 +11,7 @@ pub const POSITION: Key = &["bar", "position"];
 pub const HEIGHT: Key = &["bar", "height"];
 pub const MARGIN: Key = &["bar", "margin"];
 pub const SCREENS: Key = &["bar", "screens"];
+pub const AUTO_HIDE: Key = &["bar", "auto_hide"];
 pub const HOVER: Key = &["bar", "hover_switch"];
 pub const PANELS: Key = &["bar", "panels"];
 pub const CLOCK_FORMAT: Key = &["bar", "clock", "format"];
@@ -261,6 +262,12 @@ impl Settings {
                         "Margin",
                         "How far it floats from the screen's edges.",
                         number(MARGIN, bar.margin, 0.0, 32.0, 1.0),
+                    ),
+                    self.setting(
+                        AUTO_HIDE,
+                        "Auto-hide",
+                        "Hide the bar until the pointer touches its screen edge.",
+                        toggle(AUTO_HIDE, bar.auto_hide),
                     ),
                     self.setting_below(SCREENS, "Screens", "None chosen: the main one alone.", self.screens()),
                 ],
@@ -603,6 +610,7 @@ impl Settings {
             POSITION,
             HEIGHT,
             MARGIN,
+            AUTO_HIDE,
             SCREENS,
             HOVER,
             PANELS,
