@@ -610,6 +610,10 @@ impl Shell for Lock {
                     ui.dirty_all();
                 }
             }
+            Input::Press { .. } if Some(key) != self.field_on() && !self.unlocking => {
+                self.input = Some(key);
+                ui.dirty_all();
+            }
             Input::Press { button: 0x110, x, y } if Some(key) == self.field_on() && !self.unlocking => {
                 if self.eye_rect.get().is_some_and(|r| r.contains(*x, *y)) {
                     self.reveal = !self.reveal;
