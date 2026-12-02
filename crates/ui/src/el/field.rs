@@ -26,7 +26,7 @@ fn style(theme: &Theme) -> Style {
     Style {
         size: theme.sizes.body,
         weight: 400.0,
-        family: None,
+        family: theme.font.clone(),
         tabular: false,
     }
 }
@@ -74,7 +74,7 @@ pub fn paragraphs<M>(field: &FieldEl<M>, text: &mut Text, theme: &Theme, scale: 
             &Style {
                 size: theme.sizes.small,
                 weight: 500.0,
-                family: None,
+                family: theme.font.clone(),
                 tabular: false,
             },
             scale,

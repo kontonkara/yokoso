@@ -227,7 +227,7 @@ impl Toasts {
             let rect = toast.rect();
             frame.alpha(shown);
             frame.shadow(rect, radius, 12.0, colors.shadow.alpha(0.35));
-            frame.fill(rect, radius, colors.surface_container_high);
+            frame.fill(rect, radius, colors.surface_container_high.alpha(theme.opacity));
             if toast.critical {
                 frame.ring(rect, radius, 1.5, colors.error);
             }

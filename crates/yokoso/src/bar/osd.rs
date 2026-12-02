@@ -142,7 +142,7 @@ impl Osd {
         let pill = yokoso_ui::Rect::new(PAD, PAD + rise, WIDTH, HEIGHT);
         frame.alpha(shown);
         frame.shadow(pill, HEIGHT / 2.0, 12.0, colors.shadow.alpha(0.35));
-        frame.fill(pill, HEIGHT / 2.0, colors.surface_container_high);
+        frame.fill(pill, HEIGHT / 2.0, colors.surface_container_high.alpha(theme.opacity));
         let base = frame.offset();
         frame.set_offset(base.0 + pill.x, base.1 + pill.y);
         self.tree.paint(frame, theme);

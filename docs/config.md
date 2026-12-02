@@ -286,6 +286,9 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | `look.theme` | `"dark"` \| `"light"` | `"dark"` | Theme polarity for Material 3 (base16 schemes determine their own polarity). |
 | `look.accent` | string | unset | Accent color as `"#rrggbb"` or a base16 slot (`"base08"`–`"base0F"`). Unset uses `base09` (Stylix) or peach (Material). |
 | `look.density` | `"compact"` \| `"normal"` \| `"comfortable"` | `"normal"` | UI spacing and sizing density across panels, controls, and typography. |
+| `look.font` | string | `""` | Font family name across the shell. Empty uses the system sans-serif. |
+| `look.radius` | number | `8` | Corner radius in logical pixels (`0` to `24`) for bars, panels, and toasts. |
+| `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. |
 
 ## `[motion]`
 

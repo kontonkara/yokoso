@@ -31,7 +31,7 @@ fn style(theme: &Theme, weight: f32) -> Style {
     Style {
         size: theme.sizes.small,
         weight,
-        family: None,
+        family: theme.font.clone(),
         tabular: true,
     }
 }

@@ -126,7 +126,9 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (!text.trim().is_empty()).then(|| toml::Value::String(text.trim().into()))
         }
         None if ON_CLICK.iter().any(|(click, _)| *click == key) => Some(toml::Value::Array(words())),
-        None if key == super::session_page::HELPER => Some(toml::Value::String(text.trim().into())),
+        None if key == super::session_page::HELPER || key == super::LOOK_FONT => {
+            Some(toml::Value::String(text.trim().into()))
+        }
         None => time_ok(text).then(|| toml::Value::String(text.into())),
     }
 }
@@ -146,6 +148,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == ON_CLICK[2].0 => bar.sound.on_click.join(" "),
         None if key == ON_CLICK[3].0 => bar.privacy.on_click.join(" "),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
+        None if key == super::LOOK_FONT => config.look.font.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
         None if key == super::wallpaper_page::COLOR => config.wallpaper.color.clone(),
         None if key == super::shot_page::FOLDER => config.shot.folder.clone(),

@@ -55,7 +55,7 @@ fn style(theme: &Theme) -> Style {
     Style {
         size: theme.sizes.body,
         weight: 400.0,
-        family: None,
+        family: theme.font.clone(),
         tabular: true,
     }
 }

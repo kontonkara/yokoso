@@ -3311,7 +3311,11 @@ impl Shell for Bar {
             frame.set_offset(0.0, dy);
             frame.alpha(reveal);
         }
-        frame.fill(rect, theme.sizes.radius, theme.colors.surface_container);
+        frame.fill(
+            rect,
+            theme.sizes.radius,
+            theme.colors.surface_container.alpha(theme.opacity),
+        );
         surface.tree.paint(frame, theme);
         if let Some(springs) = &surface.frame {
             let [x, y, w, h] = springs.map(|spring| spring.value);

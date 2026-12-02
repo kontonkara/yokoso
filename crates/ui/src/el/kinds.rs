@@ -121,7 +121,7 @@ pub fn style(text: &TextEl, theme: &Theme) -> Style {
     Style {
         size,
         weight: text.weight,
-        family: None,
+        family: theme.font.clone(),
         tabular: text.tabular,
     }
 }
@@ -142,7 +142,7 @@ fn label_style(theme: &Theme) -> Style {
     Style {
         size: theme.sizes.body,
         weight: 500.0,
-        family: None,
+        family: theme.font.clone(),
         tabular: false,
     }
 }
@@ -230,7 +230,7 @@ pub fn paragraphs<M>(
         let small = Style {
             size: theme.sizes.small,
             weight: 400.0,
-            family: None,
+            family: theme.font.clone(),
             tabular: false,
         };
         return vec![
@@ -244,7 +244,7 @@ pub fn paragraphs<M>(
             &Style {
                 size: theme.sizes.body,
                 weight: 400.0,
-                family: None,
+                family: theme.font.clone(),
                 tabular: false,
             },
             scale,
@@ -256,7 +256,7 @@ pub fn paragraphs<M>(
             &Style {
                 size: theme.sizes.small,
                 weight: 400.0,
-                family: None,
+                family: theme.font.clone(),
                 tabular: false,
             },
             scale,
@@ -269,7 +269,7 @@ pub fn paragraphs<M>(
             &Style {
                 size: theme.sizes.label,
                 weight: 500.0,
-                family: None,
+                family: theme.font.clone(),
                 tabular: true,
             },
             scale,
@@ -424,7 +424,7 @@ fn tile_title(theme: &Theme) -> Style {
     Style {
         size: theme.sizes.body,
         weight: 600.0,
-        family: None,
+        family: theme.font.clone(),
         tabular: false,
     }
 }

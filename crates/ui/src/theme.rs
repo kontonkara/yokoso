@@ -295,6 +295,10 @@ pub struct Theme {
     pub density: Density,
     pub sizes: Sizes,
     pub motion: Motion,
+    /// Optional font family name; None uses the system sans-serif.
+    pub font: Option<String>,
+    /// Surface background opacity (0.3 to 1.0).
+    pub opacity: f32,
 }
 
 impl Default for Theme {
@@ -311,6 +315,8 @@ impl Theme {
             palette,
             density,
             motion,
+            font: None,
+            opacity: 1.0,
         }
     }
 

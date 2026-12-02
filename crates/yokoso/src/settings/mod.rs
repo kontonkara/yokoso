@@ -273,6 +273,9 @@ pub enum Msg {
 const PALETTE: Key = &["look", "palette"];
 const THEME: Key = &["look", "theme"];
 const DENSITY: Key = &["look", "density"];
+pub const LOOK_FONT: Key = &["look", "font"];
+const LOOK_RADIUS: Key = &["look", "radius"];
+const LOOK_OPACITY: Key = &["look", "opacity"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
@@ -1278,6 +1281,42 @@ impl Settings {
                             &word(&config.look.density),
                         ),
                     ),
+                    self.setting(
+                        LOOK_FONT,
+                        "Font",
+                        "Font family name; empty uses the system sans-serif.",
+                        self.typed_field(LOOK_FONT, None, "System sans-serif", Size::Fixed(220.0)),
+                    ),
+                    self.setting(
+                        LOOK_RADIUS,
+                        "Corner radius",
+                        "Logical pixels for bars, panels, and toasts.",
+                        El::slider(
+                            config.look.radius,
+                            0.0,
+                            24.0,
+                            1.0,
+                            Some(|value: f32| Msg::Set(LOOK_RADIUS, toml::Value::Integer(value.round() as i64))),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
+                    self.setting(
+                        LOOK_OPACITY,
+                        "Surface opacity",
+                        "Background opacity for bars, panels, toasts, and OSD.",
+                        El::slider(
+                            (config.look.opacity * 100.0).round(),
+                            30.0,
+                            100.0,
+                            5.0,
+                            Some(|value: f32| {
+                                Msg::Set(LOOK_OPACITY, toml::Value::Float((value.round() / 100.0).into()))
+                            }),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
                     self.setting_below(
                         ACCENT,
                         "Accent",
@@ -1829,6 +1868,8 @@ impl Settings {
             PALETTE,
             THEME,
             DENSITY,
+            LOOK_RADIUS,
+            LOOK_OPACITY,
             ACCENT,
             PRESET,
             SPEED,

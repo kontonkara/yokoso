@@ -290,7 +290,7 @@ impl<M: Clone> Panel<M> {
         let radius = theme.sizes.radius;
         frame.alpha(shown);
         frame.shadow(shape, radius, 16.0, colors.shadow.alpha(0.4));
-        frame.fill(shape, radius, colors.surface_container_high);
+        frame.fill(shape, radius, colors.surface_container_high.alpha(theme.opacity));
         frame.clip(Some(shape));
         frame.alpha(shown * self.content.value.clamp(0.0, 1.0));
         self.tree.paint(frame, theme);

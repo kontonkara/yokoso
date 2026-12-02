@@ -377,8 +377,8 @@ pub struct Debug {
     pub overlay: bool,
 }
 
-/// How the shell looks: whose colors, dark or light, the accent, and spacing density.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+/// How the shell looks: whose colors, dark or light, accent, density, font, radius, and opacity.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Look {
     pub palette: Source,
@@ -390,6 +390,26 @@ pub struct Look {
     pub accent: Option<Accent>,
     /// Spacing and sizing density across the UI: `compact`, `normal`, or `comfortable`.
     pub density: Pack,
+    /// Font family name; empty uses the system sans-serif.
+    pub font: String,
+    /// Corner radius in logical pixels (0 to 24).
+    pub radius: f32,
+    /// Surface background opacity (0.3 to 1.0).
+    pub opacity: f32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            palette: Source::default(),
+            theme: Shade::default(),
+            accent: None,
+            density: Pack::default(),
+            font: String::new(),
+            radius: 8.0,
+            opacity: 1.0,
+        }
+    }
 }
 
 /// UI spacing density.
@@ -594,7 +614,14 @@ impl Config {
             Pack::Normal => Density::Normal,
             Pack::Comfortable => Density::Comfortable,
         };
-        Theme::new(palette, density, motion)
+        let mut theme = Theme::new(palette, density, motion);
+        let font = self.look.font.trim();
+        theme.font = (!font.is_empty()).then(|| font.to_owned());
+        let radius = self.look.radius.clamp(0.0, 24.0);
+        theme.sizes.radius = radius;
+        theme.sizes.radius_inner = (radius * 0.5).clamp(0.0, 12.0);
+        theme.opacity = self.look.opacity.clamp(0.3, 1.0);
+        theme
     }
 }
 fn color_out<S: serde::Serializer>(color: &Color, serializer: S) -> Result<S::Ok, S::Error> {
