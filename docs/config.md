@@ -349,6 +349,18 @@ Settings for the `yokoso probe` diagnostic surface.
 | `probe.accent` | string | `"#f3a17a"` | Test card accent color (`"#rrggbb"`). |
 | `probe.radius` | number | `8` | Test card corner radius in logical pixels. |
 
+## `[sounds]`
+
+Optional UI feedback sounds played via `pw-play`. When individual sound paths are empty, standard freedesktop stereo sound theme files are used if installed.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `sounds.enabled` | bool | `false` | Enable UI feedback sounds on notifications, screenshots, and timer completion. |
+| `sounds.volume` | number | `0.6` | Playback volume (`0.0` to `1.0`). |
+| `sounds.notification` | string | `""` | Custom audio file path for notifications. |
+| `sounds.screenshot` | string | `""` | Custom audio file path for screenshots. |
+| `sounds.timer` | string | `""` | Custom audio file path for calendar timer completion. |
+
 ## `[debug]`
 
 | Key | Type | Default | Description |

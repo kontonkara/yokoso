@@ -132,6 +132,7 @@ impl Bar {
         };
         let note = match said {
             shot::Said::Saved(path, picture) => {
+                crate::sfx::play(&self.config.sounds, crate::sfx::Cue::Screenshot);
                 self.shot.last = Some(path.clone());
                 self.config
                     .shot

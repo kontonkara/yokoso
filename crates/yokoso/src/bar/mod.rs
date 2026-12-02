@@ -623,6 +623,7 @@ impl Bar {
             .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, app| {
                 let done = app.shell.cal_timer.tick_done(std::time::Instant::now());
                 if let Some(label) = done {
+                    crate::sfx::play(&app.shell.config.sounds, crate::sfx::Cue::Timer);
                     let mut note =
                         app.shell
                             .shot
@@ -1200,6 +1201,9 @@ impl Bar {
 
     /// A toast for the notification `id`: shown, or waiting its turn.
     fn toast(&mut self, ui: &mut Ui<Self>, notification: notify::Notification) {
+        if notification.app != "Timer" && notification.app != "Capture" {
+            crate::sfx::play(&self.config.sounds, crate::sfx::Cue::Notification);
+        }
         let id = notification.id;
         let critical = notification.urgency == notify::Urgency::Critical;
         self.toast_notes.insert(id, notification);

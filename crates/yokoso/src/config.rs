@@ -30,6 +30,7 @@ pub struct Config {
     pub session: Session,
     pub shot: Shot,
     pub clipboard: Clipboard,
+    pub sounds: Sounds,
     pub look: Look,
     pub motion: Moves,
     pub probe: Probe,
@@ -101,6 +102,34 @@ impl Default for Bar {
             wheel: Wheel::default(),
             workspaces: Workspaces::default(),
             scripts: Vec::new(),
+        }
+    }
+}
+
+/// Optional UI feedback sounds played via `pw-play`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sounds {
+    /// Enable UI feedback sounds.
+    pub enabled: bool,
+    /// Playback volume (0.0 to 1.0).
+    pub volume: f32,
+    /// Custom sound file for notifications (empty uses freedesktop fallback).
+    pub notification: String,
+    /// Custom sound file for screenshots (empty uses freedesktop fallback).
+    pub screenshot: String,
+    /// Custom sound file for calendar timer completion (empty uses freedesktop fallback).
+    pub timer: String,
+}
+
+impl Default for Sounds {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            volume: 0.6,
+            notification: String::new(),
+            screenshot: String::new(),
+            timer: String::new(),
         }
     }
 }

@@ -41,6 +41,7 @@ mod qr;
 mod rfkill;
 mod search;
 mod settings;
+mod sfx;
 mod shot;
 mod sni;
 mod units;
