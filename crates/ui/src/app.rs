@@ -15,7 +15,13 @@ use smithay_client_toolkit::{
             globals::registry_queue_init,
             protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
         },
-        protocols::wp::presentation_time::client::wp_presentation_feedback,
+        protocols::{
+            ext::background_effect::v1::client::{
+                ext_background_effect_manager_v1::{self, ExtBackgroundEffectManagerV1},
+                ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1,
+            },
+            wp::presentation_time::client::wp_presentation_feedback,
+        },
     },
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
@@ -181,6 +187,13 @@ pub trait Shell: Sized + 'static {
     /// for all of it. What is outside goes to what is beneath, as the gaps
     /// between toasts.
     fn input_region(&self, _key: Self::Key) -> Option<Vec<Rect>> {
+        None
+    }
+
+    /// Regions of `key` (logical pixels) behind which the compositor should
+    /// apply background blur (`ext-background-effect-v1`), when supported.
+    /// `None` or empty disables blur on this surface.
+    fn blur_region(&self, _key: Self::Key) -> Option<Vec<Rect>> {
         None
     }
 
@@ -387,6 +400,9 @@ struct Surface<K> {
     cpu: f64,
     /// Where it takes the pointer, as last set: None for all of it.
     input: Option<Vec<Rect>>,
+    /// Active compositor background-effect handle and last applied blur rects.
+    blur_surface: Option<ExtBackgroundEffectSurfaceV1>,
+    blur: Option<Vec<Rect>>,
     /// What each of the last few frames drew, buffer pixels, newest last.
     history: Vec<Rect>,
     /// The buffer size the last frame was drawn at.
@@ -454,6 +470,8 @@ pub struct Ui<S: Shell> {
     /// The outputs' colours, where the compositor lets them be set.
     pub(crate) gamma: crate::gamma::Gamma,
     presentation: Option<PresentationTimeState>,
+    bg_effect: Option<ExtBackgroundEffectManagerV1>,
+    blur_supported: bool,
     gpu: Gpu,
     painter: Painter,
     text: Text,
@@ -744,6 +762,8 @@ impl<S: Shell> Ui<S> {
             refresh: None,
             fps: 0.0,
             input: None,
+            blur_surface: None,
+            blur: None,
             history: Vec::new(),
             drawn: (0, 0),
             wake_at: None,
@@ -753,6 +773,9 @@ impl<S: Shell> Ui<S> {
     }
 
     fn drop_surface(&mut self, surface: Surface<S::Key>) {
+        if let Some(blur) = surface.blur_surface {
+            blur.destroy();
+        }
         if let Some(target) = surface.target {
             self.gpu.drop_target(target);
         }
@@ -912,6 +935,37 @@ impl<S: Shell> Ui<S> {
             }
             surface.input = input;
         }
+        // Compositor background blur (`ext-background-effect-v1`), only when
+        // supported and only when the quantized blur region actually changed.
+        if self.blur_supported
+            && let Some(mgr) = &self.bg_effect
+        {
+            let blur = shell.blur_region(key).filter(|rects| !rects.is_empty());
+            if blur != surface.blur {
+                match &blur {
+                    Some(rects) => {
+                        if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
+                            for rect in rects {
+                                let zoomed = |v: f32| (v * self.zoom).round() as i32;
+                                region.add(zoomed(rect.x), zoomed(rect.y), zoomed(rect.w), zoomed(rect.h));
+                            }
+                            let wl = surface.wl().clone();
+                            let bs = surface
+                                .blur_surface
+                                .get_or_insert_with(|| mgr.get_background_effect(&wl, &self.qh, ()));
+                            bs.set_blur_region(Some(region.wl_region()));
+                        }
+                    }
+                    None => {
+                        if let Some(bs) = surface.blur_surface.take() {
+                            bs.set_blur_region(None);
+                            bs.destroy();
+                        }
+                    }
+                }
+                surface.blur = blur;
+            }
+        }
         if let Some(scaled) = &surface.scaled {
             scaled
                 .viewport
@@ -1040,6 +1094,8 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         scaling: Scaling::bind(&globals, &qh),
         gamma: crate::gamma::Gamma::bind(&globals, &qh),
         presentation: Some(PresentationTimeState::bind(&globals, &qh)),
+        bg_effect: globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()).ok(),
+        blur_supported: false,
         qh,
         gpu,
         painter,
@@ -1171,6 +1227,40 @@ impl<S: Shell> ProvidesRegistryState for App<S> {
 
 smithay_client_toolkit::delegate_registry!(@<S: Shell> App<S>);
 smithay_client_toolkit::delegate_dispatch2!(@<S: Shell> App<S>);
+
+impl<S: Shell> smithay_client_toolkit::reexports::client::Dispatch<ExtBackgroundEffectManagerV1, ()> for App<S> {
+    fn event(
+        state: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        event: ext_background_effect_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_background_effect_manager_v1::Event::Capabilities { flags } = event {
+            let supported = matches!(
+                flags,
+                WEnum::Value(bits) if bits.contains(ext_background_effect_manager_v1::Capability::Blur)
+            );
+            if supported != state.ui.blur_supported {
+                state.ui.blur_supported = supported;
+                state.ui.dirty_all();
+            }
+        }
+    }
+}
+
+impl<S: Shell> smithay_client_toolkit::reexports::client::Dispatch<ExtBackgroundEffectSurfaceV1, ()> for App<S> {
+    fn event(
+        _: &mut Self,
+        _: &ExtBackgroundEffectSurfaceV1,
+        _: <ExtBackgroundEffectSurfaceV1 as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
 
 impl<S: Shell> PresentationTimeHandler for App<S> {
     fn presentation_time_state(&mut self) -> &mut PresentationTimeState {

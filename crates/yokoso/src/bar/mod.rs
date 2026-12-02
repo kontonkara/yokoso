@@ -3368,6 +3368,43 @@ impl Shell for Bar {
         }
     }
 
+    fn blur_region(&self, key: Place) -> Option<Vec<Rect>> {
+        // Never request compositor blur when disabled or on opaque surfaces
+        // (avoids wasting GPU work on low-power iGPUs).
+        if !self.config.look.blur || self.theme.opacity >= 0.999 {
+            return None;
+        }
+        match key {
+            Place::Screen(output) => {
+                let surface = self.surfaces.get(&key)?;
+                if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.99) {
+                    return None;
+                }
+                let (_, width, _) = self.screens.borrow().get(&output).cloned()?;
+                let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
+                    self.config.bar.margin
+                } else {
+                    0.0
+                };
+                let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
+                Some(vec![Rect::new(0.0, y, bar_w, self.config.bar.height)])
+            }
+            Place::Popup(_) => {
+                let open = self
+                    .popup
+                    .as_ref()
+                    .filter(|open| open.panel.open && open.panel.visible())?;
+                let shape = open.panel.shape();
+                (shape.w >= 4.0 && shape.h >= 4.0).then(|| vec![shape])
+            }
+            Place::Toasts(_) => (!self.toasts.moving())
+                .then(|| self.toasts.rects())
+                .filter(|r| !r.is_empty()),
+            Place::Osd(_) => (!self.osd.gone()).then(|| vec![Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT)]),
+            _ => None,
+        }
+    }
+
     fn wake(&self, key: Place) -> Option<Duration> {
         if let Place::Auth(_) = key {
             return self.auth.wake();

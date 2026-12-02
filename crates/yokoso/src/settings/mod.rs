@@ -276,6 +276,7 @@ const DENSITY: Key = &["look", "density"];
 pub const LOOK_FONT: Key = &["look", "font"];
 const LOOK_RADIUS: Key = &["look", "radius"];
 const LOOK_OPACITY: Key = &["look", "opacity"];
+const LOOK_BLUR: Key = &["look", "blur"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
@@ -1321,6 +1322,16 @@ impl Settings {
                         .show_value()
                         .width(Size::Fixed(220.0)),
                     ),
+                    self.setting(
+                        LOOK_BLUR,
+                        "Background blur",
+                        "Blur behind translucent surfaces when supported by the compositor.",
+                        El::toggle(
+                            config.look.blur,
+                            false,
+                            Some(Msg::Set(LOOK_BLUR, toml::Value::Boolean(!config.look.blur))),
+                        ),
+                    ),
                     self.setting_below(
                         ACCENT,
                         "Accent",
@@ -1930,6 +1941,7 @@ impl Settings {
             DENSITY,
             LOOK_RADIUS,
             LOOK_OPACITY,
+            LOOK_BLUR,
             ACCENT,
             PRESET,
             SPEED,

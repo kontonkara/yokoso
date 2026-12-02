@@ -291,6 +291,7 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | `look.font` | string | `""` | Font family name across the shell. Empty uses the system sans-serif. |
 | `look.radius` | number | `8` | Corner radius in logical pixels (`0` to `24`) for bars, panels, and toasts. |
 | `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. |
+| `look.blur` | bool | `false` | Request compositor background blur (`ext-background-effect-v1`) behind translucent surfaces when `look.opacity < 1.0`. |
 
 ## `[motion]`
 

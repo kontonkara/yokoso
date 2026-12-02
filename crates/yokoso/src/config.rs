@@ -396,6 +396,9 @@ pub struct Look {
     pub radius: f32,
     /// Surface background opacity (0.3 to 1.0).
     pub opacity: f32,
+    /// Request compositor background blur (`ext-background-effect-v1`) behind
+    /// translucent surfaces when `opacity < 1.0` and the compositor supports it.
+    pub blur: bool,
 }
 
 impl Default for Look {
@@ -408,6 +411,7 @@ impl Default for Look {
             font: String::new(),
             radius: 8.0,
             opacity: 1.0,
+            blur: false,
         }
     }
 }
