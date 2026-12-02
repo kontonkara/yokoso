@@ -85,37 +85,47 @@ pub fn file_url_path(url: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Decodes local cover art on a worker thread and sends the square thumbnail.
+/// Decodes local (`file://`) or remote (`http(s)://`) cover art on a worker
+/// thread and sends the square thumbnail.
 pub fn load_art(url: String, send: impl Fn(String, Option<Picture>) + Send + 'static) {
-    let Some(path) = file_url_path(&url) else {
+    let remote = url.starts_with("https://") || url.starts_with("http://");
+    let local = if remote { None } else { file_url_path(&url) };
+    if !remote && local.is_none() {
         return;
-    };
+    }
     let _ = std::thread::Builder::new().name("media-art".into()).spawn(move || {
-        let picture = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| Picture::decode(&bytes).ok())
-            .and_then(|pic| {
-                let side = ART_PX;
-                let (w, h) = (pic.width.max(1), pic.height.max(1));
-                let scale = (side as f32 / w as f32).max(side as f32 / h as f32);
-                let sw = ((w as f32 * scale).round() as u32).max(side);
-                let sh = ((h as f32 * scale).round() as u32).max(side);
-                let x = (sw - side) / 2;
-                let y = (sh - side) / 2;
-                resample::scaled(&pic, (sw, sh), (x, y, side, side)).or(Some(pic))
-            });
+        let bytes = if let Some(path) = local {
+            std::fs::read(&path).ok()
+        } else {
+            std::process::Command::new("curl")
+                .args(["-fsSL", "--max-time", "5", "--max-filesize", "2097152", &url])
+                .output()
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| out.stdout)
+        };
+        let picture = bytes.and_then(|bytes| Picture::decode(&bytes).ok()).and_then(|pic| {
+            let side = ART_PX;
+            let (w, h) = (pic.width.max(1), pic.height.max(1));
+            let scale = (side as f32 / w as f32).max(side as f32 / h as f32);
+            let sw = ((w as f32 * scale).round() as u32).max(side);
+            let sh = ((h as f32 * scale).round() as u32).max(side);
+            let x = (sw - side) / 2;
+            let y = (sh - side) / 2;
+            resample::scaled(&pic, (sw, sh), (x, y, side, side)).or(Some(pic))
+        });
         send(url, picture);
     });
 }
 
 /// Popup dimensions for the current player list and active player.
 pub fn popup_size(players_count: usize, has_length: bool) -> (f32, f32) {
-    let mut height = 160.0;
+    let mut height = 172.0;
     if players_count > 1 {
-        height += 36.0;
+        height += 40.0;
     }
     if has_length {
-        height += 48.0;
+        height += 56.0;
     }
     (WIDTH, height)
 }
@@ -229,10 +239,15 @@ pub fn popup_view(
     } else {
         &active.title
     };
-    let subtitle = match (active.artist.is_empty(), active.album.is_empty()) {
-        (false, false) => format!("{} \u{b7} {}", active.artist, active.album),
+    let album = if active.album.eq_ignore_ascii_case(&active.title) {
+        ""
+    } else {
+        active.album.as_str()
+    };
+    let subtitle = match (active.artist.is_empty(), album.is_empty()) {
+        (false, false) => format!("{} \u{b7} {album}", active.artist),
         (false, true) => active.artist.clone(),
-        (true, false) => active.album.clone(),
+        (true, false) => album.to_owned(),
         (true, true) => String::new(),
     };
     let mut info = Vec::new();
