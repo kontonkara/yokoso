@@ -73,6 +73,8 @@ pub enum Msg {
     /// Airplane mode, and keeping the session awake: switched.
     Airplane,
     Awake,
+    /// User-defined `[[control.custom]]` tile pressed, by its id.
+    Custom(String),
     Wifi(wifi::Msg),
     Bluetooth(bluetooth::Msg),
     Sound(sound::Msg),
@@ -81,12 +83,21 @@ pub enum Msg {
     Probe(probe::Msg),
 }
 
+/// Parsed state of a user-defined `[[control.custom]]` tile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomState {
+    pub on: bool,
+    pub line: String,
+}
+
 /// What the pages' services send, each from a thread of its own.
 // A page not written yet hears nothing.
 #[allow(dead_code)]
 pub enum Heard {
     /// What logind gave to keep the session awake by, or nothing.
     Awake(Option<zbus::OwnedFd>),
+    /// Refreshed state of a user-defined `[[control.custom]]` tile.
+    Custom(String, CustomState),
     Wifi(wifi::Heard),
     Bluetooth(bluetooth::Heard),
     Sound(sound::Heard),
@@ -112,6 +123,9 @@ pub struct Control {
     /// whether it was asked for, and not yet given.
     awake: Option<zbus::OwnedFd>,
     awake_asked: bool,
+    /// Latest polled state and pending click flags for `[[control.custom]]`.
+    custom: std::collections::HashMap<String, CustomState>,
+    custom_pending: std::collections::HashSet<String>,
 }
 
 impl Control {
@@ -168,6 +182,10 @@ pub fn heard(bar: &mut Bar, ui: &mut Ui<Bar>, heard: Heard) {
             bar.control.awake_asked = false;
             bar.control.awake = if bar.idle.awake { held } else { None };
         }
+        Heard::Custom(id, state) => {
+            bar.control.custom_pending.remove(&id);
+            bar.control.custom.insert(id, state);
+        }
         Heard::Wifi(heard) => wifi::heard(bar, ui, heard),
         Heard::Bluetooth(heard) => bluetooth::heard(bar, ui, heard),
         Heard::Sound(heard) => sound::heard(bar, ui, heard),
@@ -207,6 +225,10 @@ pub fn act(bar: &mut Bar, ui: &mut Ui<Bar>, output: Option<OutputId>, msg: &Msg)
         }
         Msg::Awake => {
             set_awake(bar, ui, !bar.idle.awake);
+            return;
+        }
+        Msg::Custom(id) => {
+            click_custom(bar, ui, id);
             return;
         }
         Msg::Wifi(msg) => wifi::update(bar, ui, msg),
@@ -390,6 +412,89 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
     if let Some(open) = &mut bar.popup {
         open.panel.slide_from(side);
     }
+    if page.is_none() {
+        poll_custom(bar, ui);
+    }
+}
+
+fn parse_custom_state(ok: bool, stdout: &str) -> CustomState {
+    let trimmed = stdout.trim();
+    if trimmed.starts_with('{')
+        && let Ok(val) = serde_json::from_str::<Value>(trimmed)
+        && let Some(obj) = val.as_object()
+    {
+        let on = obj.get("on").and_then(Value::as_bool).unwrap_or(ok);
+        let line = obj
+            .get("line")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| if on { "On" } else { "Off" }.to_owned(), str::to_owned);
+        return CustomState { on, line };
+    }
+    let line = trimmed
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| if ok { "On" } else { "Off" }.to_owned(), str::to_owned);
+    CustomState { on: ok, line }
+}
+
+fn run_custom_state(cmd: &str) -> CustomState {
+    let out = std::process::Command::new("sh")
+        .args(["-c", cmd])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    match out {
+        Ok(out) => parse_custom_state(out.status.success(), &String::from_utf8_lossy(&out.stdout)),
+        Err(_) => CustomState {
+            on: false,
+            line: "Off".into(),
+        },
+    }
+}
+
+fn poll_custom(bar: &Bar, ui: &Ui<Bar>) {
+    for tile in &bar.config.control.custom {
+        if tile.id.is_empty() || tile.state.trim().is_empty() {
+            continue;
+        }
+        let id = tile.id.clone();
+        let cmd = tile.state.clone();
+        let sender = ui.sender();
+        std::thread::spawn(move || {
+            let state = run_custom_state(&cmd);
+            let _ = sender.send(Message::Control(Heard::Custom(id, state)));
+        });
+    }
+}
+
+fn click_custom(bar: &mut Bar, ui: &mut Ui<Bar>, id: &str) {
+    let Some(tile) = bar.config.control.custom.iter().find(|t| t.id == id).cloned() else {
+        return;
+    };
+    if tile.on_click.trim().is_empty() {
+        return;
+    }
+    bar.control.custom_pending.insert(tile.id.clone());
+    refresh(bar, ui);
+    let sender = ui.sender();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("sh")
+            .args(["-c", &tile.on_click])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        let state = if tile.state.trim().is_empty() {
+            CustomState::default()
+        } else {
+            run_custom_state(&tile.state)
+        };
+        let _ = sender.send(Message::Control(Heard::Custom(tile.id, state)));
+    });
 }
 
 /// To `page`, or back to the tiles, where it is open.
@@ -448,17 +553,53 @@ pub fn width(bar: &Bar) -> f32 {
 
 /// A tile as it shows: its place in the config, its look, and its page.
 struct Shown {
-    id: &'static str,
+    id: String,
     icon: &'static str,
-    title: &'static str,
+    title: String,
     tile: Tile,
     /// The page its arrow opens, once that is written.
     page: Option<&'static str>,
 }
 
-/// The tiles the config asks for, in its order.
+/// The tiles the config asks for, in its order, followed by any custom tiles
+/// not explicitly listed in `control.tiles`.
 fn tiles(bar: &Bar) -> Vec<Shown> {
-    bar.config.control.tiles.iter().filter_map(|id| tile(bar, id)).collect()
+    let mut out: Vec<Shown> = bar.config.control.tiles.iter().filter_map(|id| tile(bar, id)).collect();
+    for custom in &bar.config.control.custom {
+        if !custom.id.is_empty()
+            && !bar.config.control.tiles.iter().any(|id| id == &custom.id)
+            && let Some(shown) = custom_tile(bar, custom)
+        {
+            out.push(shown);
+        }
+    }
+    out
+}
+
+fn custom_tile(bar: &Bar, custom: &crate::config::CustomTile) -> Option<Shown> {
+    if custom.id.is_empty() {
+        return None;
+    }
+    let state = bar.control.custom.get(&custom.id);
+    let on = state.is_some_and(|s| s.on);
+    let line = state.map(|s| s.line.clone()).unwrap_or_default();
+    let title = if custom.title.is_empty() {
+        custom.id.clone()
+    } else {
+        custom.title.clone()
+    };
+    Some(Shown {
+        id: custom.id.clone(),
+        icon: crate::modes::icon(&custom.icon).unwrap_or("tune"),
+        title,
+        tile: Tile {
+            on,
+            pending: bar.control.custom_pending.contains(&custom.id),
+            line,
+            press: (!custom.on_click.trim().is_empty()).then(|| Sent::Control(Msg::Custom(custom.id.clone()))),
+        },
+        page: None,
+    })
 }
 
 fn tile(bar: &Bar, id: &str) -> Option<Shown> {
@@ -482,9 +623,9 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             tile.press = Some(Sent::Control(Msg::Page(id)));
         }
         Shown {
-            id,
+            id: id.into(),
             icon,
-            title,
+            title: title.into(),
             tile,
             page: page.map(|page| page.id),
         }
@@ -512,9 +653,9 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
         "power" => paged("power", "bolt", "Power", None),
         "probe" if page("probe").is_some() => paged("probe", "tune", "Probe", None),
         "airplane" => Shown {
-            id: "airplane",
+            id: "airplane".into(),
             icon: "airplane",
-            title: "Airplane",
+            title: "Airplane".into(),
             tile: Tile {
                 on: bar.airplane,
                 pending: bar.control.airplane_asked.is_some_and(|wanted| wanted != bar.airplane),
@@ -524,9 +665,9 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             page: None,
         },
         "awake" => Shown {
-            id: "awake",
+            id: "awake".into(),
             icon: "eye",
-            title: "Keep awake",
+            title: "Keep awake".into(),
             tile: Tile {
                 on: bar.idle.awake,
                 pending: false,
@@ -535,7 +676,15 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             },
             page: None,
         },
-        _ => return None,
+        other => {
+            return bar
+                .config
+                .control
+                .custom
+                .iter()
+                .find(|c| c.id == other)
+                .and_then(|c| custom_tile(bar, c));
+        }
     })
 }
 
@@ -659,7 +808,7 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
     let mut tiles = tiles(bar).into_iter().map(|shown| {
         El::tile(TileEl {
             icon: shown.icon,
-            title: shown.title.into(),
+            title: shown.title,
             subtitle: shown.tile.line,
             on: shown.tile.on,
             pending: shown.tile.pending,
@@ -752,7 +901,7 @@ pub fn dump(bar: &Bar) -> Value {
             "pending": shown.tile.pending,
             "line": shown.tile.line,
             "page": shown.page,
-            "rect": spot(open.and_then(|(open, _)| open.panel.tree.rect_of(("control:tile", shown.id)))),
+            "rect": spot(open.and_then(|(open, _)| open.panel.tree.rect_of(("control:tile", shown.id.as_str())))),
         })).collect::<Vec<_>>(),
         "pages": pages().iter().map(|page| (page.id.to_owned(), (page.dump)(bar))).collect::<serde_json::Map<_, _>>(),
     })
@@ -761,6 +910,31 @@ pub fn dump(bar: &Bar) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_custom_tile_states() {
+        assert_eq!(
+            parse_custom_state(true, ""),
+            CustomState {
+                on: true,
+                line: "On".into(),
+            }
+        );
+        assert_eq!(
+            parse_custom_state(false, "Disconnected\nmore"),
+            CustomState {
+                on: false,
+                line: "Disconnected".into(),
+            }
+        );
+        assert_eq!(
+            parse_custom_state(false, r#"{"on": true, "line": "Active"}"#),
+            CustomState {
+                on: true,
+                line: "Active".into(),
+            }
+        );
+    }
 
     #[test]
     fn a_page_not_written_is_not_among_the_pages() {

@@ -881,6 +881,7 @@ mod tests {
         full.notifications.rules.push(Rule::default());
         full.launcher.modes.push(Custom::default());
         full.bar.scripts.push(BarScript::default());
+        full.control.custom.push(CustomTile::default());
         full.wallpaper.outputs.insert(
             "<screen>".into(),
             crate::wallpaper::Screen {
@@ -1051,15 +1052,35 @@ impl Default for Polkit {
     }
 }
 
+/// A user-defined quick-toggle tile in `[[control.custom]]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct CustomTile {
+    /// Unique identifier for the tile (may be placed in `control.tiles`;
+    /// appended automatically if omitted).
+    pub id: String,
+    /// Display title on the tile.
+    pub title: String,
+    /// Built-in icon name (defaults to `"tune"`).
+    pub icon: String,
+    /// Shell command whose exit status (`0` = on) and stdout (first line or
+    /// JSON `{"on", "line"}`) determine the tile state.
+    pub state: String,
+    /// Shell command run when the tile is clicked.
+    pub on_click: String,
+}
+
 /// The control center.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Control {
     /// Its tiles, in the order shown: wifi, bluetooth, airplane, night,
-    /// power, awake.
+    /// power, awake, or custom tile ids.
     pub tiles: Vec<String>,
     /// How wide it is.
     pub width: f32,
+    /// User-defined shell-backed quick tiles.
+    pub custom: Vec<CustomTile>,
 }
 
 impl Default for Control {
@@ -1069,6 +1090,7 @@ impl Default for Control {
                 .map(String::from)
                 .to_vec(),
             width: 400.0,
+            custom: Vec::new(),
         }
     }
 }

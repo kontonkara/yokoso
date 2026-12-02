@@ -210,6 +210,18 @@ icon = "file"
 | `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order. |
 | `control.width` | number | `400` | Control center panel width in logical pixels. |
 
+### `[[control.custom]]`
+
+User-defined shell-backed quick tiles for the control center. Tiles not explicitly listed in `control.tiles` are appended automatically.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `control.custom.id` | string | `""` | Unique tile identifier. |
+| `control.custom.title` | string | `""` | Display title shown on the tile. |
+| `control.custom.icon` | string | `""` | Built-in icon name (defaults to `"tune"`). |
+| `control.custom.state` | string | `""` | Shell command whose exit status (`0` = on) and stdout (first line or JSON `{"on", "line"}`) set the tile state. |
+| `control.custom.on_click` | string | `""` | Shell command run on click, then refreshes `state`. |
+
 ## `[idle]`
 
 Seconds of inactivity before each step (`0` disables that step). Media playback or the "Keep awake" tile holds all steps back.
