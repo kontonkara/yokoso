@@ -20,6 +20,7 @@ The bar sits at the top or bottom of your screen (`bar.position`) and renders th
 | `control` | Click toggles the control center. |
 | `notifications` | Bell with unread count and quiet state. Click opens notification history; middle-click toggles quiet mode (Do Not Disturb). |
 | `clipboard` | Optional clipboard shortcut. Click opens the launcher in `/clip` mode; middle-click pauses or resumes clipboard recording. |
+| `units` | Optional failed systemd units indicator (system and user). Hidden when no units are failed; hover lists failed units, click copies the list. |
 | `session` | Power button that opens the session menu. |
 
 Right-clicking empty space on the bar opens a context menu with quick access to bar settings. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.

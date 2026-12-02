@@ -42,6 +42,7 @@ mod search;
 mod settings;
 mod shot;
 mod sni;
+mod units;
 mod upower;
 mod wallpaper;
 

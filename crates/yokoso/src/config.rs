@@ -185,6 +185,8 @@ pub enum Module {
     Notifications,
     /// Clipboard history shortcut: opens the launcher's clipboard mode.
     Clipboard,
+    /// Failed systemd units indicator (hidden when none are failed).
+    Units,
     /// A power button: the session menu opens from it.
     Session,
 }

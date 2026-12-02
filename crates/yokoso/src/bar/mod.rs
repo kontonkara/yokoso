@@ -93,6 +93,8 @@ pub enum Message {
     },
     /// A persisted clipboard image's thumbnail decoded on startup.
     ClipThumb(u64, yokoso_ui::picture::Picture),
+    /// Failed systemd units (system and user).
+    Units(Vec<String>),
 }
 
 /// What its parts send when used.
@@ -152,6 +154,8 @@ pub enum Msg {
     /// Clipboard bar button: opens `/clip `, middle-click toggles pause.
     Clipboard,
     ClipboardPause,
+    /// Copy the list of failed systemd units to the clipboard.
+    CopyUnits,
     HistoryFold(String),
     HistoryQuiet(String),
     HistoryUnquiet(String),
@@ -296,6 +300,7 @@ pub struct Bar {
     quiet_apps_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     ws_icons: HashMap<String, Option<yokoso_ui::picture::Picture>>,
     ws_lookup: Option<crate::icon_theme::Lookup>,
+    units: Vec<String>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -392,6 +397,7 @@ impl Bar {
             quiet_apps_timer: None,
             ws_icons: HashMap::new(),
             ws_lookup: None,
+            units: Vec::new(),
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -433,6 +439,8 @@ impl Bar {
         bar.notes_asks = Some(notify::listen(move |said| sender.send(Message::Notes(said)).is_ok()));
         let sender = ui.sender();
         crate::backlight::listen(move |level| sender.send(Message::Brightness(level)).is_ok());
+        let sender = ui.sender();
+        crate::units::listen(move |failed| sender.send(Message::Units(failed)).is_ok());
         let sender = ui.sender();
         bar.media_asks = Some(mpris::listen(move |playing| {
             sender.send(Message::Media(playing)).is_ok()
@@ -1806,6 +1814,11 @@ impl Bar {
                 let paused = self.clipboard_paused();
                 self.clipboard_pause(ui, !paused);
             }
+            Msg::CopyUnits => {
+                if !self.units.is_empty() {
+                    ui.copy(self.units.join("\n"));
+                }
+            }
             Msg::Quiet => {
                 self.quiet_until = None;
                 self.quiet_gen = self.quiet_gen.wrapping_add(1);
@@ -2351,6 +2364,23 @@ impl Bar {
             ),
             Module::Layout => keyboard::view(&self.niri, pad),
             Module::Clipboard => Some(clipboard::part(self.clipboard_paused(), &self.theme, round)),
+            Module::Units => (!self.units.is_empty()).then(|| {
+                let tip = format!("Failed units: {}", self.units.join(", "));
+                El::press(
+                    4.0,
+                    vec![
+                        El::icon("alert").ink(yokoso_ui::el::Ink::Error),
+                        El::text(self.units.len().to_string(), Type::Body)
+                            .ink(yokoso_ui::el::Ink::Error)
+                            .tabular(),
+                    ],
+                    Some(Msg::CopyUnits),
+                )
+                .key("units")
+                .padding(pad)
+                .height(Size::Fill(1.0))
+                .tooltip(tip)
+            }),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
@@ -2580,6 +2610,7 @@ impl Shell for Bar {
             Message::SessionCan(_) => "session",
             Message::Shot(_) => "capture",
             Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
+            Message::Units(_) => "units",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2597,6 +2628,12 @@ impl Shell for Bar {
                 thumb,
             } => self.clipboard_copied_image(ui, mime, bytes, width, height, thumb),
             Message::ClipThumb(id, thumb) => self.clipboard_thumb(ui, id, thumb),
+            Message::Units(failed) => {
+                if failed != self.units {
+                    self.units = failed;
+                    self.changed(ui);
+                }
+            }
             Message::Brightness(level) => {
                 let before = self.brightness.replace(level);
                 if before.is_some_and(|before| (before - level).abs() > 0.001) {
