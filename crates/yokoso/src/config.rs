@@ -792,6 +792,12 @@ mod tests {
 
         let mut full = Config::default();
         full.look.accent = Some(Accent::Slot(9));
+        full.idle.battery = IdleBattery {
+            dim: Some(0),
+            lock: Some(0),
+            screens_off: Some(0),
+            suspend: Some(0),
+        };
         full.notifications.rules.push(Rule::default());
         full.launcher.modes.push(Custom::default());
         full.wallpaper.outputs.insert(
@@ -1292,6 +1298,46 @@ pub struct Idle {
     pub lock_before_sleep: bool,
     /// Hold back idle steps while a media player is playing.
     pub playing_holds: bool,
+    /// Optional timeout overrides applied while discharging on battery.
+    pub battery: IdleBattery,
+}
+
+/// `[idle.battery]`: timeout overrides while running on battery power.
+/// Unset fields inherit the AC values from `[idle]`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdleBattery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dim: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screens_off: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suspend: Option<u32>,
+}
+
+impl Idle {
+    /// Returns the effective idle config for the current power source.
+    pub fn effective(&self, on_battery: bool) -> Self {
+        if !on_battery {
+            return self.clone();
+        }
+        let mut out = self.clone();
+        if let Some(v) = self.battery.dim {
+            out.dim = v;
+        }
+        if let Some(v) = self.battery.lock {
+            out.lock = v;
+        }
+        if let Some(v) = self.battery.screens_off {
+            out.screens_off = v;
+        }
+        if let Some(v) = self.battery.suspend {
+            out.suspend = v;
+        }
+        out
+    }
 }
 
 impl Default for Idle {
@@ -1306,6 +1352,7 @@ impl Default for Idle {
             lock_command: vec!["yokoso".into(), "lock".into()],
             lock_before_sleep: true,
             playing_holds: true,
+            battery: IdleBattery::default(),
         }
     }
 }

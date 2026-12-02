@@ -205,6 +205,17 @@ Seconds of inactivity before each step (`0` disables that step). Media playback 
 | `idle.lock_before_sleep` | bool | `true` | Lock the session before system suspend. |
 | `idle.playing_holds` | bool | `true` | Prevent idle steps while an MPRIS media player is playing. |
 
+### `[idle.battery]`
+
+Optional timeout overrides applied while discharging on battery power. Unset fields inherit the AC values from `[idle]`.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `idle.battery.dim` | integer | inherited | Seconds before dimming screens on battery (`0` disables). |
+| `idle.battery.lock` | integer | inherited | Seconds before locking on battery (`0` disables). |
+| `idle.battery.screens_off` | integer | inherited | Seconds before turning monitors off on battery (`0` disables). |
+| `idle.battery.suspend` | integer | inherited | Seconds before suspending on battery (`0` disables). |
+
 ## `[session]`
 
 | Key | Type | Default | Description |

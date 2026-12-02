@@ -2665,8 +2665,12 @@ impl Shell for Bar {
             }
             Message::Power(power) => {
                 if power != self.power {
+                    let was_battery = self.on_battery();
                     let seen = battery::looks(&power) != battery::looks(&self.power);
                     self.power = power;
+                    if self.on_battery() != was_battery {
+                        self.idle_count(ui);
+                    }
                     self.check_low_battery(ui);
                     self.changed_if(ui, seen);
                 }

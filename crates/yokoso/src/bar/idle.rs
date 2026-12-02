@@ -24,13 +24,21 @@ impl Bar {
         self.idle_count(ui);
     }
 
+    pub(super) fn on_battery(&self) -> bool {
+        matches!(
+            self.power,
+            crate::upower::Power::Battery(b) if b.charge == crate::upower::Charge::Discharging
+        )
+    }
+
     /// The compositor's timers as the steps are wanted now: where that has
     /// changed all are set anew, and count from now.
     pub(super) fn idle_count(&mut self, ui: &mut Ui<Self>) {
         if self.window {
             return;
         }
-        let wanted = self.idle.wanted(&self.config.idle);
+        let effective = self.config.idle.effective(self.on_battery());
+        let wanted = self.idle.wanted(&effective);
         if wanted == self.idle.watched {
             return;
         }
