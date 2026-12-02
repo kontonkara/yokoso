@@ -126,7 +126,7 @@ impl Control {
 /// The words the pages are asked for by, written yet or not.
 const IDS: [&str; 5] = ["wifi", "bluetooth", "sound", "power", "night"];
 /// A slider's row, a page's head, and a tile: how tall each is.
-const ROW: f32 = 44.0;
+const ROW: f32 = 34.0;
 const HEAD: f32 = 36.0;
 /// A page's way back is drawn this large, its arrow easy to hit.
 const BACK: f32 = 24.0;
