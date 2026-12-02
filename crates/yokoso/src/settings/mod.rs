@@ -280,6 +280,8 @@ const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
 const MODE: Key = &["motion", "mode"];
+const SOUNDS_ENABLED: Key = &["sounds", "enabled"];
+const SOUNDS_VOLUME: Key = &["sounds", "volume"];
 const OSD_POSITION: Key = &["osd", "position"];
 const OSD_DURATION: Key = &["osd", "duration"];
 const OSD_HIDDEN: Key = &["osd", "hidden"];
@@ -1374,6 +1376,37 @@ impl Settings {
                     ),
                 ],
             ),
+            self.group(
+                "Sounds",
+                vec![
+                    self.setting(
+                        SOUNDS_ENABLED,
+                        "UI sounds",
+                        "Play feedback sounds via pw-play on notifications, screenshots, and timer completion.",
+                        El::toggle(
+                            config.sounds.enabled,
+                            false,
+                            Some(Msg::Set(SOUNDS_ENABLED, toml::Value::Boolean(!config.sounds.enabled))),
+                        ),
+                    ),
+                    self.setting(
+                        SOUNDS_VOLUME,
+                        "Volume",
+                        "Feedback sound volume in percent.",
+                        El::slider(
+                            (config.sounds.volume * 100.0).round(),
+                            0.0,
+                            100.0,
+                            5.0,
+                            Some(|value: f32| {
+                                Msg::Set(SOUNDS_VOLUME, toml::Value::Float((value.round() / 100.0).into()))
+                            }),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
+                ],
+            ),
         ]
     }
 
@@ -1901,6 +1934,8 @@ impl Settings {
             PRESET,
             SPEED,
             MODE,
+            SOUNDS_ENABLED,
+            SOUNDS_VOLUME,
             OSD_POSITION,
             OSD_DURATION,
             OSD_HIDDEN,
