@@ -58,8 +58,6 @@ pub enum Message {
     Niri(niri::Event),
     /// What `qalc` made of what the launcher asked of it.
     Qalc(String, Option<String>),
-    /// The files under the launcher's folder, listed.
-    Files(std::sync::Arc<Vec<std::path::PathBuf>>),
     /// The lines a mode of the launcher made of scripts listed.
     Listed(crate::modes::Listed),
     Power(upower::Power),
@@ -2106,7 +2104,6 @@ impl Bar {
         };
         self.launcher.terminal = self.config.launcher.terminal.clone();
         self.launcher.web = self.config.launcher.web.clone();
-        self.launcher.files_root = self.config.launcher.files.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
         self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
         self.launcher.wallpapers = crate::wallpaper::resolve_folder(&self.config.wallpaper)
@@ -2193,6 +2190,10 @@ impl Bar {
                 crate::niri::act(json!({ "FocusWindow": { "id": id } }));
                 self.launcher_close(ui);
             }
+            launcher::Done::CloseWindow(id) => {
+                crate::niri::act(json!({ "CloseWindow": { "id": id } }));
+                ui.dirty(key);
+            }
             launcher::Done::Answer(answer) => {
                 if let Some(reply) = self.launcher.take_dmenu() {
                     dmenu_answer(&reply, answer.as_deref());
@@ -2226,18 +2227,10 @@ impl Bar {
         self.launcher_threads(ui);
     }
 
-    /// What the launcher wants done on threads of their own: the files
-    /// listed, `qalc` asked; the answers come back as messages, the launcher
-    /// never waiting on them.
+    /// What the launcher wants done on threads of their own: `qalc` asked,
+    /// script mode lists, wallpaper thumbnails; the answers come back as
+    /// messages, the launcher never waiting on them.
     fn launcher_threads(&mut self, ui: &mut Ui<Self>) {
-        if self.launcher.take_files() {
-            let root = crate::files::root(&self.launcher.files_root);
-            let sender = ui.sender();
-            let _ = std::thread::Builder::new().name("files".into()).spawn(move || {
-                let files = crate::files::list(&root);
-                let _ = sender.send(Message::Files(std::sync::Arc::new(files)));
-            });
-        }
         if let Some(asked) = self.launcher.take_qalc() {
             let sender = ui.sender();
             let _ = std::thread::Builder::new().name("qalc".into()).spawn(move || {
@@ -2667,7 +2660,6 @@ impl Shell for Bar {
             Message::Notes(_) => "notifications",
             Message::Brightness(_) => "brightness",
             Message::Qalc(..) => "launcher",
-            Message::Files(_) => "launcher",
             Message::Wallpaper(_) => "wallpaper",
             Message::Control(_) => "control",
             Message::Polkit(_) => "polkit",
@@ -2845,12 +2837,6 @@ impl Shell for Bar {
                 }
             }
             Message::SessionCan(can) => self.session_can(ui, can),
-            Message::Files(files) => {
-                self.launcher.files_listed(files);
-                if let Some(output) = self.launcher_on {
-                    ui.dirty(Place::Launcher(output));
-                }
-            }
             Message::Qalc(asked, answer) => {
                 self.launcher.qalc_answered(asked, answer);
                 if let Some(output) = self.launcher_on {

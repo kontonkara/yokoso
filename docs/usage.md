@@ -43,21 +43,18 @@ Open with `yokoso control toggle` or by clicking the control module on the bar.
 
 Open with `yokoso launcher toggle` or click the launcher button on the bar.
 
-Built-in modes are available via tabs or slash prefixes:
+Default search finds desktop applications, evaluates math expressions inline, and lists matching open windows. Type `> <cmd>` to run a shell command, `? <query>` to search the web using `launcher.web`, or `/` to browse specialized slash-modes (press `Tab` or `Return` to enter a mode, `BackSpace` on an empty query to return to default search):
 
 | Mode | Prefix | Purpose |
 | --- | --- | --- |
-| Apps | `/apps` | Fuzzy search desktop applications and actions, ranked by recent usage. |
-| Windows | `/win` | Switch focus to open niri windows. |
-| Calc | `/calc` | Evaluate arithmetic expressions; Enter copies the result. |
-| Emoji | `/emoji` | Search and copy emoji. |
-| Files | `/file` | Search files under `launcher.files` (default `$HOME`). |
-| Settings | `/set` | Jump directly to any yokoso setting key. |
+| Windows | `/win` | Switch focus to open niri windows (`Shift+Return` closes the selected window). |
+| Calc | `/calc` | Evaluate math expressions and conversions; `Return` copies the result. |
+| Emoji | `/emoji` | Search and type/copy emoji (`Shift+Return` copies without typing). |
 | Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
-| Clipboard | `/clip` | Browse, search, copy (`Enter`), direct-paste (`Ctrl+Enter`), pin (`Ctrl+P`), delete (`Shift+Enter`), pause, or clear text and image clipboard history. |
+| Clipboard | `/clip` | Browse, search, copy (`Return`), direct-paste (`Ctrl+Return`), pin (`Ctrl+P`), delete (`Shift+Return`), pause, or clear text and image clipboard history. |
 | Wallpapers | `/wall` | Browse and apply wallpapers from `wallpaper.folder` (or the current wallpaper's directory) with smooth cross-fade. |
 
-Type `? <query>` to search the web using `launcher.web`. You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
+You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
 
 ### dmenu mode
 

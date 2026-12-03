@@ -92,29 +92,23 @@ first=$(niri msg -j windows | jq '[.[] | select(.is_focused | not)][0].id')
 "$binary" launcher
 until_shown 1
 sleep 0.5
-# A lone slash: the modes.
+# A lone slash: the six built-in slash-modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Apps,mode:Windows,mode:Calc,mode:Emoji,mode:Files,mode:Settings,mode:Capture,mode:Clipboard,mode:Wallpaper" ] || fail "a slash lists $(launcher 'hits | join(",")')"
-# A prefix and a space: to its mode, the rest left to type.
-wtype "win "
-sleep 0.4
-[ "$(launcher mode)" = Windows ] && [ "$(launcher query)" = "" ] || fail "/win went to $(launcher mode) with $(launcher query)"
-[ "$(launcher 'hits | length')" = 2 ] || fail "two windows, found $(launcher hits)"
-shot windows
-# Tab and Ctrl+1: the tabs.
+[ "$(launcher 'hits | join(",")')" = "mode:Windows,mode:Calc,mode:Emoji,mode:Capture,mode:Clipboard,mode:Wallpaper" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+# Tab on a highlighted mode enters it; Backspace on empty query exits back to Apps.
 wtype -k Tab
 sleep 0.3
-[ "$(launcher mode)" = Calc ] || fail "Tab went to $(launcher mode)"
-wtype -M shift -k Tab -m shift
+[ "$(launcher mode)" = Windows ] && [ "$(launcher query)" = "" ] || fail "Tab went to $(launcher mode) with $(launcher query)"
+[ "$(launcher 'hits | length')" = 2 ] || fail "two windows, found $(launcher hits)"
+shot windows
+wtype -k BackSpace
 sleep 0.3
-[ "$(launcher mode)" = Windows ] || fail "Shift+Tab went to $(launcher mode)"
-wtype -M ctrl 1 -m ctrl
-sleep 0.3
-[ "$(launcher mode)" = Apps ] || fail "Ctrl+1 went to $(launcher mode)"
-wtype -M ctrl 2 -m ctrl
-sleep 0.3
-[ "$(launcher mode)" = Windows ] || fail "Ctrl+2 went to $(launcher mode)"
+[ "$(launcher mode)" = Apps ] && [ "$(launcher query)" = "" ] || fail "BackSpace left $(launcher mode) with $(launcher query)"
+# A prefix and a space: to its mode, the rest left to type.
+wtype "/win "
+sleep 0.4
+[ "$(launcher mode)" = Windows ] && [ "$(launcher query)" = "" ] || fail "/win went to $(launcher mode) with $(launcher query)"
 # The window not in front, gone to: the focused one is last.
 [ "$(launcher 'hits[0]')" = "window:$first" ] || fail "the first window is $(launcher 'hits[0]'), not $first"
 wtype -k Return
@@ -148,7 +142,7 @@ shot sum
 wtype -k Return
 until_shown 0
 [ "$(wl-paste --no-newline)" = 8 ] || fail "copied $(wl-paste --no-newline)"
-# Its own tab, by its prefix: only the sum there.
+# Dedicated /calc mode: only math/conversions there.
 "$binary" launcher open "/calc sqrt(16) ^ 2"
 until_shown 1
 sleep 0.3
@@ -175,54 +169,7 @@ sleep 0.3
 wtype -k Escape
 until_shown 0
 
-# Files: under the folder set, found by name once listed; folders too.
-mkdir -p "$out/files/notes/zyxw-old" "$out/files/.hidden"
-: >"$out/files/notes/zyxw-plan.md"
-: >"$out/files/zyxw-report.ods"
-: >"$out/files/.hidden/zyxw-secret"
-printf '[launcher]\nfiles = "%s"\n' "$out/files" >"$XDG_CONFIG_HOME/yokoso/config.toml"
-sleep 1
-"$binary" launcher open "/file zyxw"
-until_shown 1
-for _ in $(seq 30); do
-	[ "$(launcher 'hits | length')" -ge 3 ] && break
-	sleep 0.1
-done
-[ "$(launcher mode)" = Files ] || fail "/file went to $(launcher mode)"
-[ "$(launcher 'hits | map(sub(".*/"; "")) | join(",")')" = "zyxw-report.ods,zyxw-old,zyxw-plan.md" ] ||
-	fail "files found: $(launcher hits)"
-sleep 0.4
-shot files
-wtype -k Escape
-until_shown 0
-
-# The shell's own settings: by their names, under the applications too;
-# Return opens the settings window at the one chosen, marked.
-"$binary" launcher open "height"
-until_shown 1
-sleep 0.3
-launcher hits | grep -q '"setting:bar.height"' || fail "under the applications, no setting: $(launcher hits)"
-wtype -k Escape
-until_shown 0
-"$binary" launcher open "/set height"
-until_shown 1
-sleep 0.3
-[ "$(launcher mode)" = Settings ] && [ "$(launcher 'hits[0]')" = "setting:bar.height" ] ||
-	fail "/set height went to $(launcher mode) with $(launcher hits)"
-shot settings
-wtype -k Return
-until_shown 0
-for _ in $(seq 50); do
-	[ "$("$binary" msg --settings dump 2>/dev/null | jq -r .marked)" = bar.height ] && break
-	sleep 0.1
-done
-[ "$("$binary" msg --settings dump | jq -r '"\(.page) \(.marked)"')" = "bar bar.height" ] ||
-	fail "the settings window is at $("$binary" msg --settings dump | jq -r '"\(.page) \(.marked)"')"
-wtype -k Escape
-sleep 0.5
-
-# Typed on after a turn: a prefix, Tab, a tab's digit all leave the keys
-# with the search.
+# Typed on after entering a mode and exiting via BackSpace: keys stay with the search.
 "$binary" launcher open
 until_shown 1
 sleep 0.4
@@ -232,18 +179,15 @@ wtype "party"
 sleep 0.3
 [ "$(launcher mode)" = Emoji ] && [ "$(launcher query)" = party ] ||
 	fail "typed after /emoji, it is in $(launcher mode) with $(launcher query)"
-wtype -k Tab
+wtype -M ctrl a -m ctrl -k BackSpace
+sleep 0.2
+wtype -k BackSpace
 sleep 0.3
-wtype "s"
-sleep 0.3
-[ "$(launcher mode)" = Files ] && [ "$(launcher query)" = partys ] ||
-	fail "typed after Tab, it is in $(launcher mode) with $(launcher query)"
-wtype -M ctrl 3 -m ctrl
-sleep 0.3
-wtype -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace -k BackSpace "1+1"
+[ "$(launcher mode)" = Apps ] || fail "BackSpace on empty did not exit mode: $(launcher mode)"
+wtype "/calc 1+1"
 sleep 0.3
 [ "$(launcher mode)" = Calc ] && [ "$(launcher query)" = 1+1 ] ||
-	fail "typed after Ctrl+3, it is in $(launcher mode) with $(launcher query)"
+	fail "typed /calc 1+1, it is in $(launcher mode) with $(launcher query)"
 wtype -k Escape
 until_shown 0
 

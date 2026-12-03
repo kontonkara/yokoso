@@ -26,16 +26,12 @@ const BYTES: u64 = 4 << 20;
 pub const SETTLE: Duration = Duration::from_millis(200);
 
 /// The words the launcher's own modes are typed and named by: taken.
-pub const TAKEN: [&str; 15] = [
+pub const TAKEN: [&str; 11] = [
     "apps",
     "win",
     "windows",
     "calc",
     "emoji",
-    "file",
-    "files",
-    "set",
-    "settings",
     "shot",
     "capture",
     "clip",
@@ -43,10 +39,9 @@ pub const TAKEN: [&str; 15] = [
     "wall",
     "wallpaper",
 ];
-/// A name's letters, at most, and as many modes: their tabs, shown by
-/// their icons but for the one chosen, fit beside the launcher's own.
+/// A name's letters, at most, and how many custom modes are allowed.
 const NAME_MOST: usize = 16;
-const MODES_MOST: usize = 5;
+const MODES_MOST: usize = 12;
 
 /// One of the shell's own icons, by its name.
 pub fn icon(name: &str) -> Option<&'static str> {
@@ -391,9 +386,9 @@ mod tests {
         };
         assert_eq!(check(&[icon("play")]), Ok(()));
         assert!(check(&[icon("zyxw-no-icon")]).unwrap_err().contains("no icon"));
-        let many: Vec<Custom> = (0..6).map(|at| mode(&format!("mode-{at}"))).collect();
-        assert_eq!(check(&many[..5]), Ok(()));
-        assert!(check(&many).unwrap_err().contains("5 at most"));
+        let many: Vec<Custom> = (0..13).map(|at| mode(&format!("mode-{at}"))).collect();
+        assert_eq!(check(&many[..12]), Ok(()));
+        assert!(check(&many).unwrap_err().contains("12 at most"));
     }
 
     fn row(text: &str, sub: &str, value: &str) -> Line {
