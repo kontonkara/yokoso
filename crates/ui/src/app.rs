@@ -197,6 +197,12 @@ pub trait Shell: Sized + 'static {
         None
     }
 
+    /// Regions of `key` (logical pixels) that are completely opaque so the
+    /// compositor can cull occluded content underneath. `None` means transparent.
+    fn opaque_region(&self, _key: Self::Key) -> Option<Vec<Rect>> {
+        None
+    }
+
     /// After a frame of `key`: how long until it wants another though nothing
     /// moves, as a caret that blinks. None for never.
     fn wake(&self, _key: Self::Key) -> Option<std::time::Duration> {
@@ -400,9 +406,12 @@ struct Surface<K> {
     cpu: f64,
     /// Where it takes the pointer, as last set: None for all of it.
     input: Option<Vec<Rect>>,
-    /// Active compositor background-effect handle and last applied blur rects.
+    /// Quantized opaque region rects `[x, y, w, h]` last sent to the compositor.
+    opaque: Option<Vec<[i32; 4]>>,
+    /// Active compositor background-effect handle and last quantized blur rects
+    /// `[x, y, w, h, r]`.
     blur_surface: Option<ExtBackgroundEffectSurfaceV1>,
-    blur: Option<Vec<(Rect, f32)>>,
+    blur: Option<Vec<[i32; 5]>>,
     /// What each of the last few frames drew, buffer pixels, newest last.
     history: Vec<Rect>,
     /// The buffer size the last frame was drawn at.
@@ -762,6 +771,7 @@ impl<S: Shell> Ui<S> {
             refresh: None,
             fps: 0.0,
             input: None,
+            opaque: None,
             blur_surface: None,
             blur: None,
             history: Vec::new(),
@@ -935,18 +945,57 @@ impl<S: Shell> Ui<S> {
             }
             surface.input = input;
         }
+        // Opaque region, only when quantized rects changed.
+        let opaque = shell.opaque_region(key).and_then(|rects| {
+            let quantized: Vec<[i32; 4]> = rects
+                .into_iter()
+                .filter_map(|r| {
+                    let x = (r.x * self.zoom).ceil() as i32;
+                    let y = (r.y * self.zoom).ceil() as i32;
+                    let right = ((r.x + r.w) * self.zoom).floor() as i32;
+                    let bottom = ((r.y + r.h) * self.zoom).floor() as i32;
+                    let w = right - x;
+                    let h = bottom - y;
+                    (w > 0 && h > 0).then_some([x, y, w, h])
+                })
+                .collect();
+            (!quantized.is_empty()).then_some(quantized)
+        });
+        if opaque != surface.opaque {
+            match &opaque {
+                Some(rects) => {
+                    if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
+                        for &[x, y, w, h] in rects {
+                            region.add(x, y, w, h);
+                        }
+                        surface.wl().set_opaque_region(Some(region.wl_region()));
+                    }
+                }
+                None => surface.wl().set_opaque_region(None),
+            }
+            surface.opaque = opaque;
+        }
         // Compositor background blur (`ext-background-effect-v1`), only when
-        // supported and only when the quantized blur region actually changed.
+        // supported and only when the quantized integer-pixel blur region
+        // actually changed (avoiding redundant commits on sub-pixel spring tails).
         if self.blur_supported
             && let Some(mgr) = &self.bg_effect
         {
-            let blur = shell.blur_region(key).filter(|rects| !rects.is_empty());
+            let blur = shell.blur_region(key).and_then(|rects| {
+                let quantized: Vec<[i32; 5]> = rects
+                    .into_iter()
+                    .filter_map(|(rect, radius)| quantize_blur_rect(rect, radius, self.zoom))
+                    .collect();
+                (!quantized.is_empty()).then_some(quantized)
+            });
             if blur != surface.blur {
                 match &blur {
                     Some(rects) => {
                         if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
-                            for &(rect, radius) in rects {
-                                add_rounded_rect(&region, rect, radius, self.zoom);
+                            for &[x, y, w, h, r] in rects {
+                                for [sx, sy, sw, sh] in rounded_rect_strips(x, y, w, h, r) {
+                                    region.add(sx, sy, sw, sh);
+                                }
                             }
                             let wl = surface.wl().clone();
                             let bs = surface
@@ -1558,39 +1607,68 @@ impl<S: Shell> App<S> {
     }
 }
 
-/// Approximates a rounded rectangle (inset by 1px so stepped corners stay
-/// strictly inside the painted SDF edge) in a Wayland `wl_region`.
-fn add_rounded_rect(region: &smithay_client_toolkit::compositor::Region, rect: Rect, radius: f32, zoom: f32) {
+/// Quantizes a logical blur rect + corner radius to integer surface coordinates
+/// inset by 1px so stepped corners stay strictly inside the painted SDF edge.
+fn quantize_blur_rect(rect: Rect, radius: f32, zoom: f32) -> Option<[i32; 5]> {
     let x = (rect.x * zoom).round() as i32 + 1;
     let y = (rect.y * zoom).round() as i32 + 1;
     let w = (rect.w * zoom).round() as i32 - 2;
     let h = (rect.h * zoom).round() as i32 - 2;
     if w <= 0 || h <= 0 {
-        return;
+        return None;
     }
     let r = ((radius * zoom).round() as i32).clamp(0, (w / 2).min(h / 2));
-    if r <= 1 {
-        region.add(x, y, w, h);
-        return;
+    Some([x, y, w, h, r])
+}
+
+/// Approximates a quantized rounded rectangle as non-overlapping horizontal
+/// strips, merging consecutive rows with equal inset to minimize `wl_region`
+/// rectangle count.
+fn rounded_rect_strips(x: i32, y: i32, w: i32, h: i32, r: i32) -> Vec<[i32; 4]> {
+    if w <= 0 || h <= 0 {
+        return Vec::new();
     }
-    if h > 2 * r {
-        region.add(x, y + r, w, h - 2 * r);
+    let r = r.clamp(0, (w / 2).min(h / 2));
+    if r <= 1 {
+        return vec![[x, y, w, h]];
     }
     let rf = r as f32;
+    let mut runs: Vec<(i32, i32, i32)> = Vec::new();
     for row in 0..r {
         let dy = rf - row as f32;
         let dx = (rf - (rf * rf - dy * dy).max(0.0).sqrt()).ceil() as i32;
-        let sw = w - 2 * dx;
-        if sw > 0 {
-            region.add(x + dx, y + row, sw, 1);
-            region.add(x + dx, y + h - 1 - row, sw, 1);
+        if let Some(last) = runs.last_mut()
+            && last.2 == dx
+        {
+            last.1 = row + 1;
+        } else {
+            runs.push((row, row + 1, dx));
         }
     }
+    // Absorb any trailing zero-inset rows directly into the middle band.
+    let mut mid_inset = r;
+    if let Some(&(start, _, 0)) = runs.last() {
+        mid_inset = start;
+        runs.pop();
+    }
+    let mut out = Vec::with_capacity(runs.len() * 2 + 1);
+    if h > 2 * mid_inset {
+        out.push([x, y + mid_inset, w, h - 2 * mid_inset]);
+    }
+    for (start, end, dx) in runs {
+        let sw = w - 2 * dx;
+        let sh = end - start;
+        if sw > 0 && sh > 0 {
+            out.push([x + dx, y + start, sw, sh]);
+            out.push([x + dx, y + h - end, sw, sh]);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::frame_time;
+    use super::{Rect, frame_time, quantize_blur_rect, rounded_rect_strips};
 
     #[test]
     fn frames_land_on_the_next_vblank() {
@@ -1604,5 +1682,30 @@ mod tests {
         // Long idle: plain now.
         assert_eq!(frame_time(20.0, Some(10.0), Some(period)), 20.0);
         assert_eq!(frame_time(5.0, None, None), 5.0);
+    }
+
+    #[test]
+    fn subpixel_blur_changes_quantize_identically() {
+        let a = quantize_blur_rect(Rect::new(10.02, 20.04, 300.01, 200.03), 8.0, 1.0);
+        let b = quantize_blur_rect(Rect::new(10.04, 19.98, 299.97, 200.02), 8.0, 1.0);
+        assert_eq!(a, b);
+        assert_eq!(a, Some([11, 21, 298, 198, 8]));
+    }
+
+    #[test]
+    fn rounded_strips_merge_equal_rows_and_cover_height() {
+        let strips = rounded_rect_strips(10, 20, 300, 52, 26);
+        assert!(
+            strips.len() < 2 * 26 + 1,
+            "expected merged strips, got {}",
+            strips.len()
+        );
+        let covered_rows: i32 = strips.iter().map(|s| s[3]).sum();
+        assert!((48..=52).contains(&covered_rows));
+        for &[sx, sy, sw, sh] in &strips {
+            assert!(sx >= 10 && sx + sw <= 310);
+            assert!(sy >= 20 && sy + sh <= 72);
+            assert!(sw > 0 && sh > 0);
+        }
     }
 }
