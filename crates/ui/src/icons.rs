@@ -243,6 +243,11 @@ const SET: &[(&str, &str)] = &[
     ),
     // An arrow round and back: restarting.
     ("restart", r#"<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15"/>"#),
+    // A gamepad: game mode.
+    (
+        "gamepad",
+        r#"<path d="M6.5 8.5h11a3.5 3.5 0 0 1 3.4 4.3l-.9 3.6a2.3 2.3 0 0 1-4 .9l-1.5-1.8h-5L8 17.3a2.3 2.3 0 0 1-4-.9l-.9-3.6A3.5 3.5 0 0 1 6.5 8.5zM8 11v3M6.5 12.5h3"/><circle cx="15.5" cy="11.5" r="0.9" fill="black" stroke="none"/><circle cx="17.5" cy="13.5" r="0.9" fill="black" stroke="none"/>"#,
+    ),
     // Capture: an area's corners, a window, a recording's dot in its ring.
     (
         "area",

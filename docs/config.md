@@ -224,7 +224,7 @@ icon = "file"
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order. |
+| `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order (`wifi`, `bluetooth`, `airplane`, `night`, `power`, `awake`, `game`, or custom tile IDs). |
 | `control.width` | number | `400` | Control center panel width in logical pixels. |
 | `control.size` | `"large"` \| `"small"` | `"large"` | Tile layout: `large` (2 wide tiles per row with status lines) or `small` (3 compact tiles per row). |
 
@@ -239,6 +239,18 @@ User-defined shell-backed quick tiles for the control center. Tiles not explicit
 | `control.custom.icon` | string | `""` | Built-in icon name (defaults to `"tune"`). |
 | `control.custom.state` | string | `""` | Shell command whose exit status (`0` = on) and stdout (first line or JSON `{"on", "line"}`) set the tile state. |
 | `control.custom.on_click` | string | `""` | Shell command run on click, then refreshes `state`. |
+
+## `[game]`
+
+Low-overhead game mode triggered manually via the `game` control center tile, `yokoso msg game`, or automatically while a fullscreen window is focused.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `game.fullscreen` | bool | `false` | Automatically engage game mode while a focused fullscreen window is open. |
+| `game.disable_blur` | bool | `true` | Disable compositor background blur while game mode is active. |
+| `game.disable_animations` | bool | `true` | Switch shell motion to instant (`off`) while game mode is active. |
+| `game.quiet` | bool | `true` | Silence non-critical notification toasts while game mode is active. |
+| `game.awake` | bool | `true` | Hold back idle timers while game mode is active (restored on exit if not manually enabled). |
 
 ## `[idle]`
 

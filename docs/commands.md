@@ -50,6 +50,7 @@ The shell listens on `$XDG_RUNTIME_DIR/yokoso-<WAYLAND_DISPLAY>.sock` (one JSON 
 - `yokoso msg control wifi …` / `bluetooth …` / `sound …` / `power …` — query or operate control center subsystems.
 - `yokoso msg night [state|on|off|toggle|try|temperature <kelvin>]` — inspect or adjust night light.
 - `yokoso msg idle [awake [on|off|toggle]]` — inspect idle state or toggle Keep awake.
+- `yokoso msg game [state|on|off|toggle]` — inspect or toggle game mode (disables blur/animations, silences toasts, keeps awake per `[game]`).
 
 ### Session, Wallpaper, Screenshots, Clipboard
 

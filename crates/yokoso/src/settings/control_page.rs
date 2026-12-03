@@ -8,6 +8,11 @@ use super::{Key, Msg, Settings, word};
 pub const TILES: Key = &["control", "tiles"];
 pub const WIDTH: Key = &["control", "width"];
 pub const SIZE: Key = &["control", "size"];
+pub const GAME_FULLSCREEN: Key = &["game", "fullscreen"];
+pub const GAME_BLUR: Key = &["game", "disable_blur"];
+pub const GAME_ANIMATIONS: Key = &["game", "disable_animations"];
+pub const GAME_QUIET: Key = &["game", "quiet"];
+pub const GAME_AWAKE: Key = &["game", "awake"];
 pub const TEMPERATURE: Key = &["night", "temperature"];
 pub const MODE: Key = &["night", "mode"];
 pub const FROM: Key = &["night", "from"];
@@ -15,13 +20,14 @@ pub const UNTIL: Key = &["night", "until"];
 pub const FADE: Key = &["night", "fade"];
 
 /// The tiles there are, by their config's word, their name and icon.
-pub const KINDS: [(&str, &str, &str); 6] = [
+pub const KINDS: [(&str, &str, &str); 7] = [
     ("wifi", "Wi-Fi", "wifi"),
     ("bluetooth", "Bluetooth", "bluetooth"),
     ("airplane", "Airplane", "airplane"),
     ("night", "Night light", "moon"),
     ("power", "Power", "bolt"),
     ("awake", "Keep awake", "eye"),
+    ("game", "Game mode", "gamepad"),
 ];
 
 /// `item` moved from where it is in `tiles` to `place` among the others.
@@ -44,7 +50,9 @@ fn minutes(time: &str) -> Option<u32> {
 impl Settings {
     pub(super) fn control_page(&self) -> Vec<El<Msg>> {
         let control = &self.store.config.control;
+        let game = &self.store.config.game;
         let night = &self.store.config.night;
+        let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
         // When it is a schedule, its stretch of the day on a bar of its hours.
         let mut when = vec![self.setting(
             MODE,
@@ -137,6 +145,41 @@ impl Settings {
                 .into_iter()
                 .chain(when)
                 .collect(),
+            ),
+            self.group(
+                "Game mode",
+                vec![
+                    self.setting(
+                        GAME_FULLSCREEN,
+                        "Auto on fullscreen",
+                        "Engage game mode automatically while a fullscreen window is focused.",
+                        toggle(GAME_FULLSCREEN, game.fullscreen),
+                    ),
+                    self.setting(
+                        GAME_BLUR,
+                        "Disable blur",
+                        "Turn off compositor background blur while game mode is active.",
+                        toggle(GAME_BLUR, game.disable_blur),
+                    ),
+                    self.setting(
+                        GAME_ANIMATIONS,
+                        "Disable animations",
+                        "Make shell transitions instant while game mode is active.",
+                        toggle(GAME_ANIMATIONS, game.disable_animations),
+                    ),
+                    self.setting(
+                        GAME_QUIET,
+                        "Silence notifications",
+                        "Suppress non-critical notification toasts while game mode is active.",
+                        toggle(GAME_QUIET, game.quiet),
+                    ),
+                    self.setting(
+                        GAME_AWAKE,
+                        "Keep awake",
+                        "Hold back idle dimming, locking, and screen off while game mode is active.",
+                        toggle(GAME_AWAKE, game.awake),
+                    ),
+                ],
             ),
         ]
     }

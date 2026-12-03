@@ -270,6 +270,12 @@ pub struct Bar {
     theme: Theme,
     /// Put away by `msg bar hide`.
     hidden: bool,
+    /// Game mode toggled manually via Control Center or IPC.
+    game_manual: bool,
+    /// Game mode engaged automatically by a focused fullscreen window.
+    game_auto: bool,
+    /// Whether game mode itself enabled Keep Awake (so exiting restores it).
+    game_held_awake: bool,
     /// Outputs whose auto-hidden bar currently has the pointer over it.
     auto_hide_hover: std::collections::HashSet<OutputId>,
     /// Outputs whose auto-hidden bar is currently revealed.
@@ -420,6 +426,9 @@ impl Bar {
             config_error: None,
             theme,
             hidden: false,
+            game_manual: false,
+            game_auto: false,
+            game_held_awake: false,
             auto_hide_hover: std::collections::HashSet::new(),
             auto_hide_shown: std::collections::HashSet::new(),
             auto_hide_timers: HashMap::new(),
@@ -857,6 +866,7 @@ impl Bar {
                     }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
+                    self.sync_game(ui);
                     self.changed(ui);
                 }
             }
@@ -1126,7 +1136,8 @@ impl Bar {
                 let quiet = self.notes.quiet
                     || self.is_app_quiet(&notification.app)
                     || notes::within(&now, &settings.quiet_from, &settings.quiet_until)
-                    || (settings.quiet_sharing && !self.niri.active_casts().is_empty());
+                    || (settings.quiet_sharing && !self.niri.active_casts().is_empty())
+                    || (self.game_active() && self.config.game.quiet);
                 let (fate, command) = notes::fate(&notification, &settings.rules, quiet);
                 if let Some((program, args)) = command.as_deref().and_then(<[String]>::split_first) {
                     run_with(
@@ -2224,6 +2235,62 @@ impl Bar {
             .collect()
     }
 
+    pub(super) fn game_active(&self) -> bool {
+        self.game_manual || self.game_auto
+    }
+
+    pub(super) fn set_game_manual(&mut self, ui: &mut Ui<Self>, on: bool) {
+        self.game_manual = on;
+        self.sync_game(ui);
+        control::refresh(self, ui);
+    }
+
+    fn has_fullscreen_window(&self) -> bool {
+        let screens = self.screens.borrow();
+        self.niri.has_fullscreen(|name| {
+            screens
+                .values()
+                .find(|(known, _, _)| known == name)
+                .map(|&(_, w, h)| (w, h))
+        })
+    }
+
+    fn sync_game(&mut self, ui: &mut Ui<Self>) {
+        let was_active = self.game_active();
+        self.game_auto = self.config.game.fullscreen && self.has_fullscreen_window();
+        let active = self.game_active();
+        let base_mode = match self.config.motion.mode {
+            crate::config::Pace::Normal => yokoso_ui::motion::Mode::Normal,
+            crate::config::Pace::Reduced => yokoso_ui::motion::Mode::Reduced,
+            crate::config::Pace::Off => yokoso_ui::motion::Mode::Off,
+        };
+        let wanted_mode = if active && self.config.game.disable_animations {
+            yokoso_ui::motion::Mode::Off
+        } else {
+            base_mode
+        };
+        let motion_changed = self.theme.motion.mode != wanted_mode;
+        self.theme.motion.mode = wanted_mode;
+        if active && self.config.game.awake {
+            if !self.idle.awake {
+                self.game_held_awake = true;
+                control::set_awake(self, ui, true);
+            }
+        } else if self.game_held_awake {
+            self.game_held_awake = false;
+            if self.idle.awake {
+                control::set_awake(self, ui, false);
+            }
+        }
+        if active != was_active || motion_changed {
+            self.changed(ui);
+        }
+    }
+
+    fn blur_suppressed(&self) -> bool {
+        self.game_active() && self.config.game.disable_blur
+    }
+
     fn any_blur(&self) -> bool {
         self.config.look.blur
             || self.config.look.toast_blur
@@ -2232,6 +2299,9 @@ impl Bar {
     }
 
     fn bar_alpha(&self) -> f32 {
+        if self.blur_suppressed() {
+            return 1.0;
+        }
         if self.config.look.bar_blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
             self.theme.opacity
         } else {
@@ -2240,6 +2310,9 @@ impl Bar {
     }
 
     fn panel_alpha(&self) -> f32 {
+        if self.blur_suppressed() {
+            return 1.0;
+        }
         if self.config.look.blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
             self.theme.opacity
         } else {
@@ -2248,6 +2321,9 @@ impl Bar {
     }
 
     fn toast_alpha(&self) -> f32 {
+        if self.blur_suppressed() {
+            return 1.0;
+        }
         if self.config.look.toast_blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
             self.theme.opacity
         } else {
@@ -3117,6 +3193,7 @@ impl Shell for Bar {
                 let layouts = self.niri.layouts.clone();
                 if self.niri.apply(event) {
                     self.refresh_ws_icons();
+                    self.sync_game(ui);
                     if let Some(output) = self.launcher_on {
                         let windows = self.launcher_windows();
                         self.launcher.set_windows(windows);
@@ -3931,8 +4008,8 @@ impl Shell for Bar {
     }
 
     fn blur_region(&self, key: Place) -> Option<Vec<(Rect, f32)>> {
-        // Never request compositor blur on opaque surfaces.
-        if self.theme.opacity >= 0.999 {
+        // Never request compositor blur on opaque surfaces or while game mode suppresses blur.
+        if self.theme.opacity >= 0.999 || self.blur_suppressed() {
             return None;
         }
         let radius = self.theme.sizes.radius;

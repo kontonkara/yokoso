@@ -24,6 +24,20 @@ impl crate::ipc::Answer for Bar {
             // The lock screen is a process of its own: only started here.
             Some("lock") => crate::lock::spawn().map(|()| json!(null)),
             Some("idle") => self.idle_ask(ui, &words[1..]),
+            Some("game") => {
+                match words.get(1).map(String::as_str) {
+                    Some("on") => self.set_game_manual(ui, true),
+                    Some("off") => self.set_game_manual(ui, false),
+                    Some("toggle") => self.set_game_manual(ui, !self.game_manual),
+                    Some("state") | None => {}
+                    Some(other) => return Err(format!("on, off, toggle or state, not {other}")),
+                }
+                Ok(json!({
+                    "active": self.game_active(),
+                    "manual": self.game_manual,
+                    "auto": self.game_auto,
+                }))
+            }
             Some("session") => self.session_answer(ui, &words[1..]),
             Some("shot") => self.shot_ask(ui, &words[1..]),
             Some("clipboard") => self.clipboard_ask(ui, &words[1..]),
@@ -186,6 +200,11 @@ impl crate::ipc::Answer for Bar {
                 "mixer": control::sound::dump(self),
                 "night": self.night_dump(ui),
                 "control": control::dump(self),
+                "game": {
+                    "active": self.game_active(),
+                    "manual": self.game_manual,
+                    "auto": self.game_auto,
+                },
                 "idle": self.idle.dump(&self.config.idle),
                 "session": self.session.dump(),
                 "shot": self.shot_dump(),

@@ -26,6 +26,7 @@ pub struct Config {
     pub night: Night,
     pub lock: Lock,
     pub control: Control,
+    pub game: Game,
     pub idle: Idle,
     pub session: Session,
     pub shot: Shot,
@@ -1326,6 +1327,34 @@ impl Default for Control {
             width: 400.0,
             size: TileSize::Large,
             custom: Vec::new(),
+        }
+    }
+}
+
+/// `[game]`: low-overhead game mode (manual tile/IPC or automatic on fullscreen).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Game {
+    /// Automatically enable game mode while a fullscreen window is focused.
+    pub fullscreen: bool,
+    /// Disable compositor background blur while game mode is active.
+    pub disable_blur: bool,
+    /// Disable shell animations (`motion.mode = off`) while game mode is active.
+    pub disable_animations: bool,
+    /// Silence non-critical notification toasts while game mode is active.
+    pub quiet: bool,
+    /// Keep the session awake (hold back idle timers) while game mode is active.
+    pub awake: bool,
+}
+
+impl Default for Game {
+    fn default() -> Self {
+        Self {
+            fullscreen: false,
+            disable_blur: true,
+            disable_animations: true,
+            quiet: true,
+            awake: true,
         }
     }
 }

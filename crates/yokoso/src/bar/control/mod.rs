@@ -70,9 +70,10 @@ pub enum Msg {
     Mute,
     /// The backlight, a share of its most.
     Brightness(f32),
-    /// Airplane mode, and keeping the session awake: switched.
+    /// Airplane mode, keeping the session awake, and game mode: switched.
     Airplane,
     Awake,
+    Game,
     /// User-defined `[[control.custom]]` tile pressed, by its id.
     Custom(String),
     Wifi(wifi::Msg),
@@ -225,6 +226,10 @@ pub fn act(bar: &mut Bar, ui: &mut Ui<Bar>, output: Option<OutputId>, msg: &Msg)
         }
         Msg::Awake => {
             set_awake(bar, ui, !bar.idle.awake);
+            return;
+        }
+        Msg::Game => {
+            bar.set_game_manual(ui, !bar.game_manual);
             return;
         }
         Msg::Custom(id) => {
@@ -530,6 +535,7 @@ pub struct Seen {
     mix: crate::pw::mixer::Mix,
     brightness: Option<f32>,
     airplane: bool,
+    game: bool,
     net: nm::Net,
     power: crate::upower::Power,
 }
@@ -542,6 +548,7 @@ pub fn seen(bar: &Bar) -> Option<Seen> {
         mix: bar.control.sound.mix.clone(),
         brightness: bar.brightness,
         airplane: bar.airplane,
+        game: bar.game_active(),
         net: bar.net.clone(),
         power: bar.power,
     })
@@ -677,6 +684,28 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             },
             page: None,
         },
+        "game" => {
+            let active = bar.game_active();
+            let line = if bar.game_manual {
+                "On".into()
+            } else if bar.game_auto {
+                "Fullscreen".into()
+            } else {
+                "Off".into()
+            };
+            Shown {
+                id: "game".into(),
+                icon: "gamepad",
+                title: "Game mode".into(),
+                tile: Tile {
+                    on: active,
+                    pending: false,
+                    line,
+                    press: Some(Sent::Control(Msg::Game)),
+                },
+                page: None,
+            }
+        }
         other => {
             return bar
                 .config

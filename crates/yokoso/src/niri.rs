@@ -110,6 +110,7 @@ pub struct Layout {
     /// Its column and its place in the column, from 1; none when floating.
     pub pos_in_scrolling_layout: Option<(u32, u32)>,
     pub tile_size: (f64, f64),
+    pub window_size: (i32, i32),
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -338,6 +339,26 @@ impl State {
             }
         }
         out
+    }
+
+    /// Whether a focused non-floating window fills its active output (fullscreen).
+    pub fn has_fullscreen(&self, output_size: impl Fn(&str) -> Option<(f32, f32)>) -> bool {
+        self.windows.values().any(|w| {
+            if !w.is_focused || w.is_floating {
+                return false;
+            }
+            let Some(ws) = w.workspace_id.and_then(|id| self.workspaces.get(&id)) else {
+                return false;
+            };
+            if !ws.is_active {
+                return false;
+            }
+            let Some((ow, oh)) = ws.output.as_deref().and_then(&output_size) else {
+                return false;
+            };
+            let (ww, wh) = w.layout.window_size;
+            ww >= ow.round() as i32 - 1 && wh >= oh.round() as i32 - 1
+        })
     }
 
     /// What of it shows, its words on resting aside: windows without their
