@@ -188,6 +188,11 @@ impl<M: Clone> Panel<M> {
         Rect::new(self.x.value, self.y.value, self.w.value.max(0.0), self.h.value.max(0.0))
     }
 
+    /// Its settled destination rectangle.
+    pub fn target(&self) -> Rect {
+        self.to
+    }
+
     pub fn visible(&self) -> bool {
         self.shape.value > 0.0 || self.shape.is_moving()
     }

@@ -164,6 +164,7 @@ impl Bar {
         );
         // What it grows out of and goes back into, as the config has it.
         let button = popup::origin(self.config.bar.panels, button, to, top);
+        let bounds = popup::tight_box(button.union(&to), (width, height));
         match &mut self.popup {
             Some(open)
                 if open.output == output && open.panel.open && open.shows.same(&shows) && open.shows == shows =>
@@ -172,16 +173,20 @@ impl Bar {
                 return;
             }
             Some(open) if open.output == output => {
-                // The same panel showing something else stays where it is;
-                // another one goes over to its own part.
+                // The same panel showing something else stays in its tight box;
+                // a different panel opens cleanly from its own bar button.
                 if !open.shows.same(&shows) || !open.panel.open {
-                    open.panel.retarget(button, to);
+                    let mut panel = crate::panel::Panel::default();
+                    panel.toggle(button, to);
+                    open.panel = panel;
                 } else {
                     open.panel.retarget(open.button, to);
                 }
                 open.button = button;
+                open.bounds = bounds;
                 open.shows = shows;
                 open.stale = true;
+                ui.refresh_surfaces();
             }
             _ => {
                 let mut panel = crate::panel::Panel::default();
@@ -191,6 +196,7 @@ impl Bar {
                     shows,
                     panel,
                     button,
+                    bounds,
                     stale: true,
                     pointer: None,
                     on_bar: false,
@@ -244,6 +250,8 @@ impl Bar {
         let beneath = Place::Screen(output);
         let Some(bar) = self.bar_on_screen(output) else { return };
         let Some(open) = &mut self.popup else { return };
+        let shifted = popup::shifted(input, -open.bounds.x, -open.bounds.y);
+        let input = &shifted;
         if let Some(at) = popup::at(input) {
             open.pointer = Some(at);
         }

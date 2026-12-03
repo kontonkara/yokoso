@@ -78,13 +78,59 @@ pub struct Popup {
     pub output: OutputId,
     pub shows: Shows,
     pub panel: Panel<Msg>,
-    /// The part it grows from, and where it is, on the layer.
+    /// The part it grows from, and where it is, on the screen.
     pub button: Rect,
+    /// Tight surface bounding box on screen (card + shadow margin) so the
+    /// compositor only blurs the popup area instead of the full screen.
+    pub bounds: Rect,
     /// Its content is to be built anew before the next layout.
     pub stale: bool,
     /// Where the pointer was last on its layer, and whether over the bar.
     pub pointer: Option<(f32, f32)>,
     pub on_bar: bool,
+}
+
+/// Room around a panel card for its SDF shadow (`blur = 16`, grows by `2 * blur`).
+pub const SHADOW_PAD: f32 = 32.0;
+
+/// Tight integer-aligned surface box on screen covering `content` plus shadow
+/// padding, clamped to `screen`.
+pub fn tight_box(content: Rect, screen: (f32, f32)) -> Rect {
+    let x = (content.x - SHADOW_PAD).max(0.0).floor();
+    let y = (content.y - SHADOW_PAD).max(0.0).floor();
+    let right = (content.x + content.w + SHADOW_PAD).min(screen.0).ceil();
+    let bottom = (content.y + content.h + SHADOW_PAD).min(screen.1).ceil();
+    Rect::new(x, y, (right - x).max(1.0), (bottom - y).max(1.0))
+}
+
+/// Non-overlapping rectangles covering `band` minus `hole`, used for fullscreen
+/// click-catcher input regions so clicks on the card go straight to the card.
+pub fn outside_rects(band: Rect, hole: Rect) -> Vec<Rect> {
+    if band.is_empty() {
+        return Vec::new();
+    }
+    let cut = band.intersect(&hole);
+    if cut.is_empty() {
+        return vec![band];
+    }
+    let mut out = Vec::with_capacity(4);
+    let top_h = cut.y - band.y;
+    if top_h > 0.0 {
+        out.push(Rect::new(band.x, band.y, band.w, top_h));
+    }
+    let bot_h = band.bottom() - cut.bottom();
+    if bot_h > 0.0 {
+        out.push(Rect::new(band.x, cut.bottom(), band.w, bot_h));
+    }
+    let left_w = cut.x - band.x;
+    if left_w > 0.0 && cut.h > 0.0 {
+        out.push(Rect::new(band.x, cut.y, left_w, cut.h));
+    }
+    let right_w = band.right() - cut.right();
+    if right_w > 0.0 && cut.h > 0.0 {
+        out.push(Rect::new(cut.right(), cut.y, right_w, cut.h));
+    }
+    out
 }
 
 pub const MENU_WIDTH: f32 = 260.0;
@@ -282,5 +328,24 @@ mod tests {
             8.0,
         );
         assert_eq!(above.y, 852.0 - 6.0 - 300.0);
+    }
+
+    #[test]
+    fn tight_box_pads_and_clamps_to_screen() {
+        let b = tight_box(Rect::new(10.0, 40.0, 300.0, 200.0), (2560.0, 1440.0));
+        assert_eq!(b, Rect::new(0.0, 8.0, 342.0, 264.0));
+    }
+
+    #[test]
+    fn outside_rects_punches_hole_without_overlap() {
+        let band = Rect::new(0.0, 40.0, 1000.0, 960.0);
+        let hole = Rect::new(200.0, 100.0, 300.0, 400.0);
+        let rects = outside_rects(band, hole);
+        assert_eq!(rects.len(), 4);
+        let total: f32 = rects.iter().map(|r| r.w * r.h).sum();
+        assert_eq!(total, band.w * band.h - hole.w * hole.h);
+        for r in &rects {
+            assert!(r.intersect(&hole).is_empty());
+        }
     }
 }

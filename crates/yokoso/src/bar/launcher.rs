@@ -367,7 +367,7 @@ fn url_words(words: &str) -> String {
 impl Launcher {
     /// Where it opens on a screen `width` by `height`: its search line,
     /// and all of it, a little above the middle.
-    fn rects(width: f32, height: f32) -> (Rect, Rect) {
+    pub(super) fn rects(width: f32, height: f32) -> (Rect, Rect) {
         let tall = SEARCH + TABS + ROWS as f32 * ROW + 2.0 * PAD;
         let x = ((width - WIDTH) / 2.0).max(0.0);
         let y = ((height - tall) * 0.4).max(0.0);
