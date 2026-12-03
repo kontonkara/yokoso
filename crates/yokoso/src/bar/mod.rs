@@ -28,6 +28,7 @@ mod session;
 mod sound;
 mod toasts;
 mod tray;
+mod units;
 mod workspaces;
 
 use std::{cell::RefCell, collections::HashMap, time::Duration};
@@ -97,7 +98,11 @@ pub enum Message {
     /// A persisted clipboard image's thumbnail decoded on startup.
     ClipThumb(u64, yokoso_ui::picture::Picture),
     /// Failed systemd units (system and user).
-    Units(Vec<String>),
+    Units(Vec<crate::units::FailedUnit>),
+    /// Journal lines fetched for a failed unit.
+    UnitLogs(String, String),
+    /// Result of restarting or clearing a failed unit.
+    UnitError(String, Option<String>),
     /// Output from a user-defined bar script module.
     ScriptOutput(String, Option<scripts::Output>),
     /// A decoded wallpaper preview thumbnail for `/wall` mode.
@@ -171,6 +176,12 @@ pub enum Msg {
     /// Clipboard bar button: opens `/clip `, middle-click toggles pause.
     Clipboard,
     ClipboardPause,
+    /// Failed systemd units popup and actions.
+    UnitsPopup,
+    UnitRestart(usize),
+    UnitClear(usize),
+    UnitClearAll,
+    UnitLogs(usize),
     /// Copy the list of failed systemd units to the clipboard.
     CopyUnits,
     /// User-defined bar script module click / right-click.
@@ -355,7 +366,10 @@ pub struct Bar {
     quiet_apps_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     ws_icons: HashMap<String, Option<yokoso_ui::picture::Picture>>,
     ws_lookup: Option<crate::icon_theme::Lookup>,
-    units: Vec<String>,
+    units: Vec<crate::units::FailedUnit>,
+    unit_logs: HashMap<String, String>,
+    unit_logs_open: std::collections::HashSet<String>,
+    unit_errors: HashMap<String, String>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -461,6 +475,9 @@ impl Bar {
             ws_icons: HashMap::new(),
             ws_lookup: None,
             units: Vec::new(),
+            unit_logs: HashMap::new(),
+            unit_logs_open: std::collections::HashSet::new(),
+            unit_errors: HashMap::new(),
             script_outputs: HashMap::new(),
             script_timers: Vec::new(),
             cal_timer: calendar::TimerState::default(),
@@ -1924,9 +1941,73 @@ impl Bar {
                     niri::act(json!({ "StopCast": { "session_id": session_id } }));
                 }
             }
+            Msg::UnitsPopup => {
+                if let Some(output) = output
+                    && !self.units.is_empty()
+                {
+                    self.show(ui, output, popup::Shows::Units);
+                }
+            }
+            Msg::UnitRestart(at) => {
+                if let Some(unit) = self.units.get(*at).cloned() {
+                    let key = unit.key();
+                    self.unit_errors.remove(&key);
+                    let sender = ui.sender();
+                    let _ = std::thread::Builder::new().name("unit-restart".into()).spawn(move || {
+                        let err = crate::units::restart(&unit).err();
+                        let _ = sender.send(Message::UnitError(key, err));
+                    });
+                }
+            }
+            Msg::UnitClear(at) => {
+                if let Some(unit) = self.units.get(*at).cloned() {
+                    let key = unit.key();
+                    self.unit_errors.remove(&key);
+                    let sender = ui.sender();
+                    let _ = std::thread::Builder::new().name("unit-clear".into()).spawn(move || {
+                        let err = crate::units::clear(&unit).err();
+                        let _ = sender.send(Message::UnitError(key, err));
+                    });
+                }
+            }
+            Msg::UnitClearAll => {
+                let all = self.units.clone();
+                if let Some(first) = all.first().map(crate::units::FailedUnit::key) {
+                    self.unit_errors.clear();
+                    let sender = ui.sender();
+                    let _ = std::thread::Builder::new()
+                        .name("unit-clear-all".into())
+                        .spawn(move || {
+                            let err = crate::units::clear_all(&all).err();
+                            let _ = sender.send(Message::UnitError(first, err));
+                        });
+                }
+            }
+            Msg::UnitLogs(at) => {
+                if let Some(unit) = self.units.get(*at).cloned() {
+                    let key = unit.key();
+                    if !self.unit_logs_open.remove(&key) {
+                        self.unit_logs_open.insert(key.clone());
+                        if !self.unit_logs.contains_key(&key) {
+                            let sender = ui.sender();
+                            let _ = std::thread::Builder::new().name("unit-logs".into()).spawn(move || {
+                                let text = crate::units::journal(&unit);
+                                let _ = sender.send(Message::UnitLogs(key, text));
+                            });
+                        }
+                    }
+                    if let Some(open) = &mut self.popup
+                        && matches!(open.shows, popup::Shows::Units)
+                    {
+                        open.stale = true;
+                        ui.dirty(Place::Popup(open.output));
+                    }
+                }
+            }
             Msg::CopyUnits => {
                 if !self.units.is_empty() {
-                    ui.copy(self.units.join("\n"));
+                    let names: Vec<String> = self.units.iter().map(crate::units::FailedUnit::key).collect();
+                    ui.copy(names.join("\n"));
                 }
             }
             Msg::ScriptClick(name) => self.run_script_action(ui, name, false),
@@ -2417,23 +2498,12 @@ impl Bar {
             ),
             Module::Layout => keyboard::view(&self.niri, pad),
             Module::Clipboard => Some(clipboard::part(self.clipboard_paused(), &self.theme, round)),
-            Module::Units => (!self.units.is_empty()).then(|| {
-                let tip = format!("Failed units: {}", self.units.join(", "));
-                El::press(
-                    4.0,
-                    vec![
-                        El::icon("alert").ink(yokoso_ui::el::Ink::Error),
-                        El::text(self.units.len().to_string(), Type::Body)
-                            .ink(yokoso_ui::el::Ink::Error)
-                            .tabular(),
-                    ],
-                    Some(Msg::CopyUnits),
-                )
-                .key("units")
-                .padding(pad)
-                .height(Size::Fill(1.0))
-                .tooltip(tip)
-            }),
+            Module::Units => units::part(
+                &self.units,
+                self.open_part().as_deref() == Some("units"),
+                &self.theme,
+                pad,
+            ),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
@@ -2693,7 +2763,7 @@ impl Shell for Bar {
             Message::SessionCan(_) => "session",
             Message::Shot(_) => "capture",
             Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
-            Message::Units(_) => "units",
+            Message::Units(_) | Message::UnitLogs(..) | Message::UnitError(..) => "units",
             Message::ScriptOutput(_, _) => "script",
             Message::WallThumb(_, _) => "wall-thumb",
             Message::RefreshSurfaces | Message::ResizePopup(..) => "layout",
@@ -2717,7 +2787,49 @@ impl Shell for Bar {
             Message::Units(failed) => {
                 if failed != self.units {
                     self.units = failed;
+                    let keep: std::collections::HashSet<String> =
+                        self.units.iter().map(crate::units::FailedUnit::key).collect();
+                    self.unit_logs.retain(|k, _| keep.contains(k));
+                    self.unit_logs_open.retain(|k| keep.contains(k));
+                    self.unit_errors.retain(|k, _| keep.contains(k));
+                    let showing_units = self
+                        .popup
+                        .as_ref()
+                        .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::Units));
+                    if showing_units {
+                        if self.units.is_empty() {
+                            self.close(ui);
+                        } else if let Some(open) = &mut self.popup {
+                            open.stale = true;
+                            ui.dirty(Place::Popup(open.output));
+                        }
+                    }
                     self.changed(ui);
+                }
+            }
+            Message::UnitLogs(key, text) => {
+                self.unit_logs.insert(key, text);
+                if let Some(open) = &mut self.popup
+                    && matches!(open.shows, popup::Shows::Units)
+                {
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
+                }
+            }
+            Message::UnitError(key, err) => {
+                match err {
+                    Some(msg) => {
+                        self.unit_errors.insert(key, msg);
+                    }
+                    None => {
+                        self.unit_errors.remove(&key);
+                    }
+                }
+                if let Some(open) = &mut self.popup
+                    && matches!(open.shows, popup::Shows::Units)
+                {
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
                 }
             }
             Message::ScriptOutput(name, output) => {
@@ -3427,6 +3539,13 @@ impl Shell for Bar {
                             &self.theme,
                         )
                     }
+                    popup::Shows::Units => units::view(
+                        &self.units,
+                        &self.unit_logs_open,
+                        &self.unit_logs,
+                        &self.unit_errors,
+                        &self.theme,
+                    ),
                     popup::Shows::Control { page, .. } => control::view(self, *page),
                 });
             if let Some(open) = &mut self.popup {

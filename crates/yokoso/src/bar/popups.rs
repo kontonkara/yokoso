@@ -9,7 +9,7 @@ use yokoso_ui::{
     input::Input,
 };
 
-use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup};
+use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, units};
 use crate::{config::Edge, mpris, sni};
 
 impl Bar {
@@ -48,6 +48,7 @@ impl Bar {
             popup::Shows::Media => (media::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Menu { .. } => (popup::MENU_WIDTH, INITIAL_HEIGHT),
             popup::Shows::History => (history::WIDTH, INITIAL_HEIGHT),
+            popup::Shows::Units => (units::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Control { .. } => (control::width(self), INITIAL_HEIGHT),
         }
     }

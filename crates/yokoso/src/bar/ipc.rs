@@ -258,6 +258,9 @@ impl crate::ipc::Answer for Bar {
                             "depth": trail.len(),
                         }),
                         popup::Shows::Control { page, .. } => json!({ "control": page }),
+                        popup::Shows::Units => json!({
+                            "units": self.units.iter().map(crate::units::FailedUnit::key).collect::<Vec<_>>(),
+                        }),
                         popup::Shows::Media => json!({
                             "media": self.active_media().map(|p| json!({
                                 "name": p.name,

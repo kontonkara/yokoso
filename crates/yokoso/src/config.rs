@@ -82,6 +82,7 @@ impl Default for Bar {
             center: vec![Module::Clock],
             right: vec![
                 Module::Privacy,
+                Module::Units,
                 Module::Tray,
                 Module::Layout,
                 Module::Network,

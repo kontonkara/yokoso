@@ -10,7 +10,7 @@ The bar sits at the top or bottom of your screen (`bar.position`, with optional 
 | `workspaces` | Shows niri workspaces and window columns (or app icons with `bar.workspaces.apps = true`). Click switches workspace; scroll wheel cycles workspaces. |
 | `media` | Shows current MPRIS track. Click opens the media player popup (cover art, seek slider, player switcher, shuffle/repeat); right-click toggles play/pause; middle-click skips to the next track; scroll wheel switches previous/next track. |
 | `clock` | Click opens the calendar popup (with a built-in Pomodoro/countdown timer); scroll wheel changes months. |
-| `privacy` | Appears when microphone, camera, or screen sharing is active. Click mutes the microphone; scroll wheel adjusts mic gain; middle-click runs `bar.privacy.on_click`. |
+| `privacy` | Appears in red when microphone, camera, or screen sharing is active. Click mutes/unmutes microphone (dimmed when muted) or stops PipeWire screen casts; scroll adjusts mic gain; middle-click opens the sound mixer (or runs `bar.privacy.on_click`). |
 | `tray` | StatusNotifierItem icons. Click activates; right-click opens the item menu. Supports optional collapsed drawer (`bar.tray.drawer`). |
 | `layout` | Shows current keyboard layout. Click or scroll wheel switches layout. |
 | `network` | Shows Wi-Fi, Ethernet, VPN, or airplane mode. Click opens the Wi-Fi page in the control center (or runs `bar.network.on_click`). |
@@ -20,7 +20,7 @@ The bar sits at the top or bottom of your screen (`bar.position`, with optional 
 | `control` | Click toggles the control center. |
 | `notifications` | Bell with unread count and quiet state. Click opens notification history; middle-click toggles quiet mode (Do Not Disturb). |
 | `clipboard` | Optional clipboard shortcut. Click opens the launcher in `/clip` mode; middle-click pauses or resumes clipboard recording. |
-| `units` | Optional failed systemd units indicator (system and user). Hidden when no units are failed; hover lists failed units, click copies the list. |
+| `units` | Failed systemd units indicator (system and user). Hidden when no units are failed; click opens the failed units popup (restart, clear, inline journal logs); middle-click copies the list. |
 | `session` | Power button that opens the session menu. |
 
 Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
