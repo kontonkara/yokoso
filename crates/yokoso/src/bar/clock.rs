@@ -17,6 +17,16 @@ pub fn check(format: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Effective strftime format: `%H:%M:%S` when `seconds` is enabled and the
+/// default `%H:%M` format is unchanged.
+pub fn format_of(config: &Clock) -> &str {
+    if config.seconds && config.format == "%H:%M" {
+        "%H:%M:%S"
+    } else {
+        &config.format
+    }
+}
+
 /// What it says at `now`: the time, and the date when it shows one.
 pub fn says<Tz: TimeZone>(now: &DateTime<Tz>, config: &Clock) -> (String, Option<String>)
 where
@@ -28,7 +38,7 @@ where
         out
     };
     let date = config.date.then(|| written(&config.date_format));
-    (written(&config.format), date)
+    (written(format_of(config)), date)
 }
 
 /// Whether `format` shows seconds, and so changes every second.
@@ -54,7 +64,7 @@ fn ticks_seconds(format: &str) -> bool {
 pub fn next_change<Tz: TimeZone>(now: &DateTime<Tz>, config: &Clock) -> Duration {
     let into_second = Duration::from_nanos(u64::from(now.nanosecond() % 1_000_000_000));
     let second = Duration::from_secs(1) - into_second;
-    if ticks_seconds(&config.format) || (config.date && ticks_seconds(&config.date_format)) {
+    if ticks_seconds(format_of(config)) || (config.date && ticks_seconds(&config.date_format)) {
         return second;
     }
     second + Duration::from_secs(u64::from(59 - now.second().min(59)))
@@ -82,6 +92,10 @@ mod tests {
     fn it_says_the_time_and_the_date_as_asked() {
         let mut config = Clock::default();
         assert_eq!(says(&at(9, 5, 0, 0), &config), ("09:05".into(), None));
+        config.seconds = true;
+        assert_eq!(says(&at(9, 5, 7, 0), &config), ("09:05:07".into(), None));
+        assert_eq!(next_change(&at(9, 5, 7, 250), &config), Duration::from_millis(750));
+        config.seconds = false;
         config.date = true;
         assert_eq!(says(&at(9, 5, 0, 0), &config).1.as_deref(), Some("Wed 25 Nov"));
     }

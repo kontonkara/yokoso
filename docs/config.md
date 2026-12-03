@@ -14,6 +14,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bar.position` | `"top"` \| `"bottom"` | `"top"` | Screen edge the bar attaches to. |
+| `bar.look` | `"whole"` \| `"islands"` \| `"capsules"` | `"whole"` | Bar surface grouping: one continuous strip, separate left/center/right islands, or per-module capsules. |
 | `bar.height` | number | `40` | Bar height in logical pixels. |
 | `bar.margin` | number | `8` | Gap between the bar and screen edges in logical pixels. |
 | `bar.screens` | string[] | `[]` | Outputs to show the bar on, by connector or description. Empty shows on the main screen (built-in, else first). |
@@ -29,8 +30,10 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bar.clock.format` | string | `"%H:%M"` | `strftime` format for the time. |
+| `bar.clock.seconds` | bool | `false` | Show seconds when using the default `%H:%M` format. |
 | `bar.clock.date` | bool | `false` | Show the date beside the time. |
 | `bar.clock.date_format` | string | `"%a %-d %b"` | `strftime` format for the date. |
+| `bar.clock.week_numbers` | bool | `true` | Show ISO week numbers in the calendar popup. |
 
 ### `[bar.tray]`
 
@@ -46,6 +49,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bar.battery.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the power page. |
+| `bar.battery.label` | bool | `true` | Show charge percentage beside the battery icon. |
 
 ### `[bar.network]`
 
@@ -53,6 +57,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | --- | --- | --- | --- |
 | `bar.network.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the Wi-Fi page. |
 | `bar.network.vpn` | string[] | `[]` | NetworkManager connection names to treat as VPN tunnels. |
+| `bar.network.label` | bool | `false` | Show connected Wi-Fi SSID or link name beside the network icon. |
 
 ### `[bar.sound]`
 
@@ -61,6 +66,13 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.sound.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the sound page. |
 | `bar.sound.step` | number | `5` | Volume change per scroll wheel notch, in percent. |
 | `bar.sound.max` | number | `100` | Maximum volume reachable via scroll and mixer (up to `150` percent). |
+| `bar.sound.label` | bool | `false` | Always show volume percentage beside the speaker icon. |
+
+### `[bar.media]`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bar.media.max_chars` | integer | `32` | Maximum track title characters shown on the bar (`10` to `80`). |
 
 ### `[bar.privacy]`
 
@@ -84,6 +96,9 @@ Scroll-wheel actions on empty space in the left, center, and right thirds of the
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bar.workspaces.apps` | bool | `false` | Show application icons instead of abstract blocks for windows on the workspace map. |
+| `bar.workspaces.labels` | `"none"` \| `"numbers"` \| `"roman"` \| `"names"` | `"none"` | Optional workspace label shown beside window tiles: none, index numbers, roman numerals, or workspace names. |
+| `bar.workspaces.shape` | `"round"` \| `"pill"` \| `"bar"` | `"round"` | Active workspace indicator shape: rounded frame, full pill, or bottom accent underline. |
+| `bar.workspaces.empty` | bool | `true` | Keep empty inactive workspaces visible on the bar. |
 
 ### `[[bar.scripts]]`
 
@@ -211,6 +226,7 @@ icon = "file"
 | --- | --- | --- | --- |
 | `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order. |
 | `control.width` | number | `400` | Control center panel width in logical pixels. |
+| `control.size` | `"large"` \| `"small"` | `"large"` | Tile layout: `large` (2 wide tiles per row with status lines) or `small` (3 compact tiles per row). |
 
 ### `[[control.custom]]`
 

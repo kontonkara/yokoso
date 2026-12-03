@@ -19,7 +19,9 @@ const GAP: f32 = 2.0;
 const PAD: f32 = 12.0;
 /// The panel's size: just its grid, so the arrows above stand over its last
 /// two columns; the header, the day names, six weeks, plus the timer footer.
-pub const WIDTH: f32 = WEEK + 7.0 * CELL + 2.0 * PAD;
+pub fn width(week_numbers: bool) -> f32 {
+    (if week_numbers { WEEK } else { 0.0 }) + 7.0 * CELL + 2.0 * PAD
+}
 pub const HEIGHT: f32 = CELL + NAMES + 6.0 * CELL + 7.0 * GAP + 2.0 * PAD + 48.0;
 
 /// Built-in countdown / Pomodoro timer shown at the bottom of the calendar popup.
@@ -130,7 +132,7 @@ pub fn weeks(year: i32, month: u32) -> Vec<(u32, [NaiveDate; 7])> {
 
 /// The panel's content for `shown` (year, month), `today` marked, with a
 /// compact Pomodoro / countdown timer footer.
-pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &Theme) -> El<Msg> {
+pub fn view(shown: (i32, u32), today: NaiveDate, week_numbers: bool, timer: &TimerState, theme: &Theme) -> El<Msg> {
     let (year, month) = shown;
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.38));
     let arrow = |icon: &'static str, steps: f32| {
@@ -177,7 +179,11 @@ pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &The
         .width(Size::Fixed(width))
         .height(Size::Fixed(NAMES))
     };
-    let mut names = vec![cell(String::new(), faint, WEEK)];
+    let mut names = if week_numbers {
+        vec![cell(String::new(), faint, WEEK)]
+    } else {
+        Vec::new()
+    };
     names.extend(
         ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
             .iter()
@@ -185,7 +191,11 @@ pub fn view(shown: (i32, u32), today: NaiveDate, timer: &TimerState, theme: &The
     );
     let mut rows = vec![header, El::row(0.0, names)];
     for (number, days) in weeks(year, month) {
-        let mut row = vec![cell(number.to_string(), faint, WEEK)];
+        let mut row = if week_numbers {
+            vec![cell(number.to_string(), faint, WEEK)]
+        } else {
+            Vec::new()
+        };
         for day in days {
             let ink = if day.month() == month { Ink::OnSurface } else { faint };
             let ink = if day == today {

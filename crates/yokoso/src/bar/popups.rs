@@ -44,7 +44,7 @@ impl Bar {
     pub(super) fn panel_size(&self, shows: &popup::Shows) -> (f32, f32) {
         const INITIAL_HEIGHT: f32 = 240.0;
         match shows {
-            popup::Shows::Calendar { .. } => (calendar::WIDTH, calendar::HEIGHT),
+            popup::Shows::Calendar { .. } => (calendar::width(self.config.bar.clock.week_numbers), calendar::HEIGHT),
             popup::Shows::Media => (media::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Menu { .. } => (popup::MENU_WIDTH, INITIAL_HEIGHT),
             popup::Shows::History => (history::WIDTH, INITIAL_HEIGHT),

@@ -3,7 +3,7 @@
 //! airplane mode. Its name, strength and address in words on resting.
 
 use yokoso_ui::{
-    el::{Edges, El, Ink, Size},
+    el::{Edges, El, Ink, Size, Type},
     theme::Theme,
 };
 
@@ -43,10 +43,32 @@ pub fn flying(net: &Net, airplane: bool) -> Net {
     }
 }
 
-/// What of the network shows, its words on resting aside: the icon, and
-/// whether a VPN is up. A change to the rest, as the strength from one
-/// percent to the next, draws nothing.
-pub fn looks(net: &Net, named: &[String]) -> (&'static str, bool) {
+/// Short connection name shown beside the icon when `bar.network.label` is on.
+pub fn short_label(net: &Net) -> Option<String> {
+    let Net::Up(network) = net else {
+        return None;
+    };
+    if network.airplane {
+        return None;
+    }
+    let raw = match &network.link {
+        Link::Wifi { ssid, .. } if !ssid.is_empty() => ssid.as_str(),
+        Link::Wired => "Wired",
+        Link::Other(_) if !network.name.is_empty() => network.name.as_str(),
+        _ => return None,
+    };
+    if raw.chars().count() <= 18 {
+        Some(raw.to_owned())
+    } else {
+        let kept: String = raw.chars().take(17).collect();
+        Some(format!("{}\u{2026}", kept.trim_end()))
+    }
+}
+
+/// What of the network shows, its words on resting aside: the icon, whether
+/// a VPN is up, and its short label when enabled. A change to the rest, as
+/// the strength from one percent to the next, draws nothing.
+pub fn looks(net: &Net, named: &[String], show_label: bool) -> (&'static str, bool, Option<String>) {
     let icon = match net {
         Net::Unknown => "unknown",
         Net::Up(network) if network.airplane => "airplane",
@@ -58,7 +80,8 @@ pub fn looks(net: &Net, named: &[String]) -> (&'static str, bool) {
         },
     };
     let vpn = matches!(net, Net::Up(network) if !vpns(network, named).is_empty());
-    (icon, vpn)
+    let label = show_label.then(|| short_label(net)).flatten();
+    (icon, vpn, label)
 }
 
 /// What it says on resting.
@@ -90,7 +113,14 @@ pub fn about(net: &Net, named: &[String]) -> String {
 }
 
 /// The part: always there, as no network is worth seeing too.
-pub fn view(net: &Net, named: &[String], theme: &Theme, pad: Edges, on_click: Option<Msg>) -> El<Msg> {
+pub fn view(
+    net: &Net,
+    named: &[String],
+    show_label: bool,
+    theme: &Theme,
+    pad: Edges,
+    on_click: Option<Msg>,
+) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.3));
     let mut parts = match net {
         Net::Unknown => vec![El::icon("wifi-off").ink(faint)],
@@ -114,7 +144,14 @@ pub fn view(net: &Net, named: &[String], theme: &Theme, pad: Edges, on_click: Op
     {
         parts.push(El::icon("shield").ink(Ink::Primary));
     }
-    El::press(2.0, parts, on_click)
+    let label = show_label.then(|| short_label(net)).flatten();
+    let gap = if let Some(text) = label {
+        parts.push(El::text(text, Type::Body).ink(Ink::OnSurface));
+        4.0
+    } else {
+        2.0
+    };
+    El::press(gap, parts, on_click)
         .key("network")
         .padding(pad)
         .height(Size::Fill(1.0))

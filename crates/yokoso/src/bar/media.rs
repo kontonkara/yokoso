@@ -15,9 +15,6 @@ use yokoso_ui::{
 use super::Msg;
 use crate::mpris::{LoopStatus, Playing};
 
-/// Titles longer than this many characters are cut, so the bar keeps room.
-const LONGEST: usize = 32;
-
 /// Width of the media player popup in logical pixels.
 pub const WIDTH: f32 = 340.0;
 
@@ -25,12 +22,13 @@ pub const WIDTH: f32 = 340.0;
 const ART_BOX: f32 = 64.0;
 const ART_PX: u32 = 128;
 
-/// `text` cut to `LONGEST` characters, an ellipsis where it was.
-pub fn cut(text: &str) -> String {
-    if text.chars().count() <= LONGEST {
+/// `text` cut to `max` characters, an ellipsis where it was.
+pub fn cut_to(text: &str, max: usize) -> String {
+    let max = max.clamp(10, 80);
+    if text.chars().count() <= max {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(LONGEST - 1).collect();
+    let kept: String = text.chars().take(max - 1).collect();
     format!("{}\u{2026}", kept.trim_end())
 }
 
@@ -119,7 +117,7 @@ pub fn load_art(url: String, send: impl Fn(String, Option<Picture>) + Send + 'st
 }
 
 /// The bar part; None with nothing playing or paused.
-pub fn view(player: Option<&Playing>, open: bool, theme: &Theme, pad: Edges) -> Option<El<Msg>> {
+pub fn view(player: Option<&Playing>, open: bool, max_chars: usize, theme: &Theme, pad: Edges) -> Option<El<Msg>> {
     let player = player?;
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.6));
     let (icon, ink) = if player.playing {
@@ -135,7 +133,10 @@ pub fn view(player: Option<&Playing>, open: bool, theme: &Theme, pad: Edges) -> 
     let text_ink = if player.playing { Ink::OnSurface } else { faint };
     let mut part = El::press(
         6.0,
-        vec![El::icon(icon).ink(ink), El::text(cut(title), Type::Body).ink(text_ink)],
+        vec![
+            El::icon(icon).ink(ink),
+            El::text(cut_to(title, max_chars), Type::Body).ink(text_ink),
+        ],
         Some(Msg::MediaPopup),
     )
     .selected(open)
@@ -369,10 +370,11 @@ mod tests {
 
     #[test]
     fn long_titles_are_cut_and_the_track_is_named_in_full_on_resting() {
-        assert_eq!(cut("Short"), "Short");
+        assert_eq!(cut_to("Short", 32), "Short");
         let long = "A very long title of a song that goes on and on";
-        assert_eq!(cut(long).chars().count(), LONGEST);
-        assert!(cut(long).ends_with('\u{2026}'));
+        assert_eq!(cut_to(long, 32).chars().count(), 32);
+        assert!(cut_to(long, 32).ends_with('\u{2026}'));
+        assert_eq!(cut_to(long, 16).chars().count(), 16);
         let player = Playing {
             identity: "mpv".into(),
             title: "Song".into(),

@@ -438,6 +438,23 @@ impl<M: Clone> Tree<M> {
         self.shown_rects().get(at).copied()
     }
 
+    /// The displayed rects of the direct children of the element keyed `key`.
+    pub fn child_rects_of(&self, key: impl std::hash::Hash) -> Vec<Rect> {
+        let Some(id) = self.node_of(key).map(|node| node.id) else {
+            return Vec::new();
+        };
+        let Some(parent_idx) = self.nodes.iter().position(|node| node.id == id) else {
+            return Vec::new();
+        };
+        let shown = self.shown_rects();
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.parent == Some(parent_idx))
+            .filter_map(|(idx, _)| shown.get(idx).copied())
+            .collect()
+    }
+
     /// The keys to the element keyed `key`: a field edited from now on,
     /// typed on from the end of what it holds.
     pub fn focus_key(&mut self, key: impl std::hash::Hash) {

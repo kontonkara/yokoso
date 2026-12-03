@@ -43,18 +43,23 @@ pub fn about(sound: &Sound) -> String {
 }
 
 /// The part: always there, as no sound is worth seeing too.
-pub fn view(sound: &Sound, theme: &Theme, pad: Edges, on_click: Option<Msg>) -> El<Msg> {
+pub fn view(sound: &Sound, show_label: bool, theme: &Theme, pad: Edges, on_click: Option<Msg>) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.3));
     let parts = match sound {
         Sound::Unknown | Sound::Silent => vec![El::icon("volume-x").ink(faint)],
         Sound::Out(output) => {
             let mut parts = vec![El::icon(icon(output))];
-            if output.volume > 1.0 && !output.muted {
+            if (show_label || output.volume > 1.0) && !output.muted {
+                let ink = if output.volume > 1.0 {
+                    Ink::Own(theme.colors.tertiary)
+                } else {
+                    Ink::OnSurface
+                };
                 parts.push(
                     El::text(format!("{:.0}%", output.volume * 100.0), Type::Body)
                         .weight(600.0)
                         .tabular()
-                        .ink(Ink::Own(theme.colors.tertiary)),
+                        .ink(ink),
                 );
             }
             parts

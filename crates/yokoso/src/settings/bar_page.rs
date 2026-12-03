@@ -8,19 +8,29 @@ use super::{Key, Msg, RULES, Settings, store::Store, time_ok, word};
 use crate::config::Module;
 
 pub const POSITION: Key = &["bar", "position"];
+pub const LOOK: Key = &["bar", "look"];
 pub const HEIGHT: Key = &["bar", "height"];
 pub const MARGIN: Key = &["bar", "margin"];
 pub const SCREENS: Key = &["bar", "screens"];
 pub const AUTO_HIDE: Key = &["bar", "auto_hide"];
 pub const WS_APPS: Key = &["bar", "workspaces", "apps"];
+pub const WS_LABELS: Key = &["bar", "workspaces", "labels"];
+pub const WS_SHAPE: Key = &["bar", "workspaces", "shape"];
+pub const WS_EMPTY: Key = &["bar", "workspaces", "empty"];
 pub const HOVER: Key = &["bar", "hover_switch"];
 pub const PANELS: Key = &["bar", "panels"];
 pub const CLOCK_FORMAT: Key = &["bar", "clock", "format"];
+pub const CLOCK_SECONDS: Key = &["bar", "clock", "seconds"];
 pub const DATE: Key = &["bar", "clock", "date"];
 pub const DATE_FORMAT: Key = &["bar", "clock", "date_format"];
+pub const CLOCK_WEEKS: Key = &["bar", "clock", "week_numbers"];
+pub const BATTERY_LABEL: Key = &["bar", "battery", "label"];
+pub const SOUND_LABEL: Key = &["bar", "sound", "label"];
 pub const SOUND_STEP: Key = &["bar", "sound", "step"];
 pub const SOUND_MAX: Key = &["bar", "sound", "max"];
+pub const NETWORK_LABEL: Key = &["bar", "network", "label"];
 pub const VPN: Key = &["bar", "network", "vpn"];
+pub const MEDIA_MAX_CHARS: Key = &["bar", "media", "max_chars"];
 pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
 pub const TRAY_PASSIVE: Key = &["bar", "tray", "passive"];
 pub const WHEEL_LEFT: Key = &["bar", "wheel", "left"];
@@ -281,6 +291,16 @@ impl Settings {
                         self.choice(POSITION, &[("top", "Top"), ("bottom", "Bottom")], &word(&bar.position)),
                     ),
                     self.setting(
+                        LOOK,
+                        "Style",
+                        "One continuous bar, separate left/center/right islands, or per-module capsules.",
+                        self.choice(
+                            LOOK,
+                            &[("whole", "Whole"), ("islands", "Islands"), ("capsules", "Capsules")],
+                            &word(&bar.look),
+                        ),
+                    ),
+                    self.setting(
                         HEIGHT,
                         "Height",
                         "Logical pixels.",
@@ -298,13 +318,49 @@ impl Settings {
                         "Hide the bar until the pointer touches its screen edge.",
                         toggle(AUTO_HIDE, bar.auto_hide),
                     ),
+                    self.setting_below(SCREENS, "Screens", "None chosen: the main one alone.", self.screens()),
+                ],
+            ),
+            self.group(
+                "Workspaces",
+                vec![
                     self.setting(
                         WS_APPS,
-                        "Workspace app icons",
+                        "App icons",
                         "Show application icons instead of abstract window blocks.",
                         toggle(WS_APPS, bar.workspaces.apps),
                     ),
-                    self.setting_below(SCREENS, "Screens", "None chosen: the main one alone.", self.screens()),
+                    self.setting(
+                        WS_LABELS,
+                        "Labels",
+                        "Optional workspace number, roman numeral, or name beside windows.",
+                        self.choice(
+                            WS_LABELS,
+                            &[
+                                ("none", "None"),
+                                ("numbers", "Numbers"),
+                                ("roman", "Roman"),
+                                ("names", "Names"),
+                            ],
+                            &word(&bar.workspaces.labels),
+                        ),
+                    ),
+                    self.setting(
+                        WS_SHAPE,
+                        "Active indicator",
+                        "Shape of the active workspace highlight.",
+                        self.choice(
+                            WS_SHAPE,
+                            &[("round", "Rounded"), ("pill", "Pill"), ("bar", "Underline")],
+                            &word(&bar.workspaces.shape),
+                        ),
+                    ),
+                    self.setting(
+                        WS_EMPTY,
+                        "Show empty",
+                        "Keep inactive empty workspaces visible on the bar.",
+                        toggle(WS_EMPTY, bar.workspaces.empty),
+                    ),
                 ],
             ),
             self.group(
@@ -407,12 +463,24 @@ impl Settings {
                         "As strftime has it: %H:%M, %-I:%M %p.",
                         self.typed_field(CLOCK_FORMAT, None, "%H:%M", Size::Fixed(160.0)),
                     ),
+                    self.setting(
+                        CLOCK_SECONDS,
+                        "Seconds",
+                        "Show seconds when using the default %H:%M format.",
+                        toggle(CLOCK_SECONDS, bar.clock.seconds),
+                    ),
                     self.setting(DATE, "Date", "The date beside the time.", toggle(DATE, bar.clock.date)),
                     self.setting(
                         DATE_FORMAT,
                         "Date as",
                         "As strftime has it: %a %-d %b.",
                         self.typed_field(DATE_FORMAT, None, "%a %-d %b", Size::Fixed(160.0)),
+                    ),
+                    self.setting(
+                        CLOCK_WEEKS,
+                        "Week numbers",
+                        "Show ISO week numbers in the calendar popup.",
+                        toggle(CLOCK_WEEKS, bar.clock.week_numbers),
                     ),
                 ],
             ),
@@ -430,6 +498,35 @@ impl Settings {
                         "Show passive items",
                         "Include tray icons whose status is Passive.",
                         toggle(TRAY_PASSIVE, bar.tray.passive),
+                    ),
+                ],
+            ),
+            self.group(
+                "Labels and media",
+                vec![
+                    self.setting(
+                        BATTERY_LABEL,
+                        "Battery percentage",
+                        "Show the charge percentage beside the battery icon.",
+                        toggle(BATTERY_LABEL, bar.battery.label),
+                    ),
+                    self.setting(
+                        SOUND_LABEL,
+                        "Volume percentage",
+                        "Always show the volume percentage beside the speaker icon.",
+                        toggle(SOUND_LABEL, bar.sound.label),
+                    ),
+                    self.setting(
+                        NETWORK_LABEL,
+                        "Network name",
+                        "Show the connected Wi-Fi SSID or link name beside the network icon.",
+                        toggle(NETWORK_LABEL, bar.network.label),
+                    ),
+                    self.setting(
+                        MEDIA_MAX_CHARS,
+                        "Media title length",
+                        "Maximum characters shown for the playing track on the bar.",
+                        number(MEDIA_MAX_CHARS, bar.media.max_chars as f32, 10.0, 80.0, 2.0),
                     ),
                 ],
             ),
@@ -702,14 +799,24 @@ impl Settings {
         };
         for key in [
             POSITION,
+            LOOK,
             HEIGHT,
             MARGIN,
             AUTO_HIDE,
             WS_APPS,
+            WS_LABELS,
+            WS_SHAPE,
+            WS_EMPTY,
             SCREENS,
             HOVER,
             PANELS,
+            CLOCK_SECONDS,
             DATE,
+            CLOCK_WEEKS,
+            BATTERY_LABEL,
+            SOUND_LABEL,
+            NETWORK_LABEL,
+            MEDIA_MAX_CHARS,
             SOUND_STEP,
             SOUND_MAX,
             VPN,

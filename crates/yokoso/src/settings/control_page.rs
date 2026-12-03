@@ -7,6 +7,7 @@ use super::{Key, Msg, Settings, word};
 
 pub const TILES: Key = &["control", "tiles"];
 pub const WIDTH: Key = &["control", "width"];
+pub const SIZE: Key = &["control", "size"];
 pub const TEMPERATURE: Key = &["night", "temperature"];
 pub const MODE: Key = &["night", "mode"];
 pub const FROM: Key = &["night", "from"];
@@ -85,6 +86,16 @@ impl Settings {
                         )
                         .show_value()
                         .width(Size::Fixed(220.0)),
+                    ),
+                    self.setting(
+                        SIZE,
+                        "Tile layout",
+                        "Two wide tiles per row with status text, or three compact tiles per row.",
+                        self.choice(
+                            SIZE,
+                            &[("large", "Large (2/row)"), ("small", "Small (3/row)")],
+                            &word(&control.size),
+                        ),
                     ),
                 ],
             ),

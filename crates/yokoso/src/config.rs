@@ -39,10 +39,25 @@ pub struct Config {
     pub greeter: Greeter,
 }
 
+/// Visual grouping style of the bar surface.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BarLook {
+    /// One continuous floating bar across the screen.
+    #[default]
+    Whole,
+    /// Separate floating rounded pills for left, center, and right groups.
+    Islands,
+    /// Individual rounded capsules around each bar module.
+    Capsules,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Bar {
     pub position: Edge,
+    /// Visual style of the bar: `whole`, `islands`, or `capsules`.
+    pub look: BarLook,
     /// Logical pixels: its height, and how far it floats from the edges.
     pub height: f32,
     pub margin: f32,
@@ -61,9 +76,10 @@ pub struct Bar {
     pub panels: Panels,
     pub clock: Clock,
     pub tray: Tray,
-    pub battery: Part,
+    pub battery: BatteryPart,
     pub network: Network,
     pub sound: Sound,
+    pub media: Media,
     pub privacy: Part,
     pub wheel: Wheel,
     pub workspaces: Workspaces,
@@ -75,6 +91,7 @@ impl Default for Bar {
     fn default() -> Self {
         Self {
             position: Edge::Top,
+            look: BarLook::Whole,
             height: 40.0,
             margin: 8.0,
             screens: Vec::new(),
@@ -96,9 +113,10 @@ impl Default for Bar {
             panels: Panels::default(),
             clock: Clock::default(),
             tray: Tray::default(),
-            battery: Part::default(),
+            battery: BatteryPart::default(),
             network: Network::default(),
             sound: Sound::default(),
+            media: Media::default(),
             privacy: Part::default(),
             wheel: Wheel::default(),
             workspaces: Workspaces::default(),
@@ -135,12 +153,57 @@ impl Default for Sounds {
     }
 }
 
+/// Label style shown on each workspace pill.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceLabels {
+    /// Abstract window blocks/icons only (no text labels).
+    #[default]
+    None,
+    /// Workspace index numbers (`1`, `2`, `3`, …).
+    Numbers,
+    /// Roman numerals (`I`, `II`, `III`, …).
+    Roman,
+    /// Workspace name if set, falling back to its index number.
+    Names,
+}
+
+/// Active workspace indicator shape on the bar.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceShape {
+    /// Rounded frame matching the theme corner radius.
+    #[default]
+    Round,
+    /// Full capsule pill frame.
+    Pill,
+    /// Accent underline bar along the bottom edge.
+    Bar,
+}
+
 /// `[bar.workspaces]`.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Workspaces {
     /// Show application icons instead of abstract blocks for windows.
     pub apps: bool,
+    /// Workspace label style: `none`, `numbers`, `roman`, or `names`.
+    pub labels: WorkspaceLabels,
+    /// Active workspace indicator shape: `round`, `pill`, or `bar`.
+    pub shape: WorkspaceShape,
+    /// Show empty inactive workspaces on the map.
+    pub empty: bool,
+}
+
+impl Default for Workspaces {
+    fn default() -> Self {
+        Self {
+            apps: false,
+            labels: WorkspaceLabels::None,
+            shape: WorkspaceShape::Round,
+            empty: true,
+        }
+    }
 }
 
 /// Which bar section a custom script module is placed in.
@@ -278,10 +341,14 @@ pub struct Clock {
     /// As strftime has it: "%H:%M", "%-I:%M %p".
     #[serde(deserialize_with = "strftime")]
     pub format: String,
+    /// Show seconds when using the default `%H:%M` format.
+    pub seconds: bool,
     /// The date beside the time.
     pub date: bool,
     #[serde(deserialize_with = "strftime")]
     pub date_format: String,
+    /// Show ISO week numbers in the calendar popup.
+    pub week_numbers: bool,
 }
 
 /// The system tray on the bar.
@@ -306,6 +373,24 @@ pub struct Part {
     pub on_click: Vec<String>,
 }
 
+/// `[bar.battery]`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BatteryPart {
+    pub on_click: Vec<String>,
+    /// Show charge percentage beside the battery icon.
+    pub label: bool,
+}
+
+impl Default for BatteryPart {
+    fn default() -> Self {
+        Self {
+            on_click: Vec::new(),
+            label: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Network {
@@ -313,6 +398,8 @@ pub struct Network {
     /// Connections that count as a VPN though NetworkManager doesn't call
     /// them one, by name: a tunnel brought up by hand.
     pub vpn: Vec<String>,
+    /// Show SSID or connection name beside the network icon.
+    pub label: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -324,6 +411,8 @@ pub struct Sound {
     /// How loud the wheel and the sound page go, percent: past 100, up to
     /// 150, is louder than the output is made to be.
     pub max: f32,
+    /// Always show volume percentage beside the speaker icon.
+    pub label: bool,
 }
 
 impl Default for Sound {
@@ -332,7 +421,22 @@ impl Default for Sound {
             on_click: Vec::new(),
             step: 5.0,
             max: 100.0,
+            label: false,
         }
+    }
+}
+
+/// `[bar.media]`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Media {
+    /// Maximum track title characters shown on the bar (`10` to `80`).
+    pub max_chars: usize,
+}
+
+impl Default for Media {
+    fn default() -> Self {
+        Self { max_chars: 32 }
     }
 }
 
@@ -346,8 +450,10 @@ impl Default for Clock {
     fn default() -> Self {
         Self {
             format: "%H:%M".into(),
+            seconds: false,
             date: false,
             date_format: "%a %-d %b".into(),
+            week_numbers: true,
         }
     }
 }
@@ -1161,6 +1267,17 @@ pub struct CustomTile {
     pub on_click: String,
 }
 
+/// Tile layout density inside the control center.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TileSize {
+    /// Two wide tiles per row with subtitle text.
+    #[default]
+    Large,
+    /// Three compact tiles per row.
+    Small,
+}
+
 /// The control center.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -1170,6 +1287,8 @@ pub struct Control {
     pub tiles: Vec<String>,
     /// How wide it is.
     pub width: f32,
+    /// Tile layout size: `large` (2 per row) or `small` (3 per row).
+    pub size: TileSize,
     /// User-defined shell-backed quick tiles.
     pub custom: Vec<CustomTile>,
 }
@@ -1181,6 +1300,7 @@ impl Default for Control {
                 .map(String::from)
                 .to_vec(),
             width: 400.0,
+            size: TileSize::Large,
             custom: Vec::new(),
         }
     }

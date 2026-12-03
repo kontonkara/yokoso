@@ -2506,7 +2506,13 @@ impl Bar {
             ),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
-            Module::Battery => battery::view(&self.power, &self.theme, pad, self.opens(module)),
+            Module::Battery => battery::view(
+                &self.power,
+                self.config.bar.battery.label,
+                &self.theme,
+                if self.config.bar.battery.label { pad } else { round },
+                self.opens(module),
+            ),
             Module::Power => control::power::part(self, round),
             Module::Notifications => Some(history::bell(
                 self.notes.unread,
@@ -2521,6 +2527,7 @@ impl Bar {
             Module::Media => media::view(
                 self.active_media(),
                 self.open_part().as_deref() == Some("media"),
+                self.config.bar.media.max_chars,
                 &self.theme,
                 pad,
             ),
@@ -2546,12 +2553,19 @@ impl Bar {
                 self.theme.sizes.icon,
                 self.open_part().as_deref(),
             ),
-            Module::Sound => Some(sound::view(&self.sound, &self.theme, round, self.opens(module))),
+            Module::Sound => Some(sound::view(
+                &self.sound,
+                self.config.bar.sound.label,
+                &self.theme,
+                if self.config.bar.sound.label { pad } else { round },
+                self.opens(module),
+            )),
             Module::Network => Some(network::view(
                 &network::flying(&self.net, self.airplane),
                 &self.config.bar.network.vpn,
+                self.config.bar.network.label,
                 &self.theme,
-                round,
+                if self.config.bar.network.label { pad } else { round },
                 self.opens(module),
             )),
             Module::Workspaces => {
@@ -2560,7 +2574,7 @@ impl Bar {
                     &self.niri,
                     &output,
                     width,
-                    self.config.bar.workspaces.apps,
+                    &self.config.bar.workspaces,
                     &self.ws_icons,
                     &self.theme,
                 )
@@ -2572,7 +2586,10 @@ impl Bar {
     /// middle in the middle however long the others are.
     fn view(&self, place: Place) -> El<Msg> {
         let bar = &self.config.bar;
-        let gap = self.theme.sizes.gap / 3.0;
+        let gap = match bar.look {
+            crate::config::BarLook::Capsules => self.theme.sizes.gap.max(10.0),
+            _ => self.theme.sizes.gap / 3.0,
+        };
         let parts = |modules: &[Module]| -> Vec<El<Msg>> {
             modules
                 .iter()
@@ -2607,27 +2624,97 @@ impl Bar {
         left.extend(script_parts(crate::config::BarSection::Left));
         let mut center = parts(&bar.center);
         center.extend(script_parts(crate::config::BarSection::Center));
-        let mut end = vec![El::spacer().width(Size::Fill(1.0))];
-        end.extend(capture::part(self.shot.recording.is_some(), &self.theme).map(|part| part.glide().roams()));
-        end.extend(script_parts(crate::config::BarSection::Right));
-        end.extend(parts(&bar.right));
-        El::row(
+        let mut right = Vec::new();
+        right.extend(capture::part(self.shot.recording.is_some(), &self.theme).map(|part| part.glide().roams()));
+        right.extend(script_parts(crate::config::BarSection::Right));
+        right.extend(parts(&bar.right));
+
+        let left_slot = El::row(
             0.0,
-            vec![
-                El::row(gap, left)
-                    .align(Align::Center)
-                    .width(Size::Fill(1.0))
-                    .height(Size::Fill(1.0)),
-                El::row(gap, center).align(Align::Center).height(Size::Fill(1.0)),
-                El::row(gap, end)
-                    .align(Align::Center)
-                    .width(Size::Fill(1.0))
-                    .height(Size::Fill(1.0)),
-            ],
+            if left.is_empty() {
+                vec![El::spacer().width(Size::Fill(1.0))]
+            } else {
+                vec![
+                    El::row(gap, left)
+                        .align(Align::Center)
+                        .height(Size::Fill(1.0))
+                        .key("island:left"),
+                    El::spacer().width(Size::Fill(1.0)),
+                ]
+            },
         )
         .align(Align::Center)
-        .padding(Edges::all(4.0))
-        .fill()
+        .width(Size::Fill(1.0))
+        .height(Size::Fill(1.0));
+
+        let center_slot = if center.is_empty() {
+            El::row(0.0, Vec::new()).height(Size::Fill(1.0))
+        } else {
+            El::row(gap, center)
+                .align(Align::Center)
+                .height(Size::Fill(1.0))
+                .key("island:center")
+        };
+
+        let right_slot = El::row(
+            0.0,
+            if right.is_empty() {
+                vec![El::spacer().width(Size::Fill(1.0))]
+            } else {
+                vec![
+                    El::spacer().width(Size::Fill(1.0)),
+                    El::row(gap, right)
+                        .align(Align::Center)
+                        .height(Size::Fill(1.0))
+                        .key("island:right"),
+                ]
+            },
+        )
+        .align(Align::Center)
+        .width(Size::Fill(1.0))
+        .height(Size::Fill(1.0));
+
+        El::row(0.0, vec![left_slot, center_slot, right_slot])
+            .align(Align::Center)
+            .padding(Edges::all(4.0))
+            .fill()
+    }
+
+    /// Background pill rectangles for the bar on `key`, respecting `bar.look`
+    /// (`whole`, `islands`, or `capsules`).
+    fn bar_rects(&self, key: Place, bar_rect: Rect) -> Vec<Rect> {
+        let clamp_pill = |r: Rect, pad_x: f32| -> Option<Rect> {
+            if r.w < 1.0 {
+                return None;
+            }
+            let left = (r.x - pad_x).max(bar_rect.x);
+            let right = (r.right() + pad_x).min(bar_rect.right());
+            let w = (right - left).max(0.0);
+            (w >= 2.0).then(|| Rect::new(left, bar_rect.y, w, bar_rect.h))
+        };
+        match self.config.bar.look {
+            crate::config::BarLook::Whole => vec![bar_rect],
+            crate::config::BarLook::Islands => {
+                let Some(surface) = self.surfaces.get(&key) else {
+                    return vec![bar_rect];
+                };
+                ["island:left", "island:center", "island:right"]
+                    .into_iter()
+                    .filter_map(|island| surface.tree.rect_of(island))
+                    .filter_map(|r| clamp_pill(r, 4.0))
+                    .collect()
+            }
+            crate::config::BarLook::Capsules => {
+                let Some(surface) = self.surfaces.get(&key) else {
+                    return vec![bar_rect];
+                };
+                ["island:left", "island:center", "island:right"]
+                    .into_iter()
+                    .flat_map(|island| surface.tree.child_rects_of(island))
+                    .filter_map(|r| clamp_pill(r, 3.0))
+                    .collect()
+            }
+        }
     }
 }
 
@@ -2932,9 +3019,10 @@ impl Shell for Bar {
             Message::Net(net) => {
                 if net != self.net {
                     let named = &self.config.bar.network.vpn;
+                    let label = self.config.bar.network.label;
                     let airplane = self.airplane;
-                    let seen = network::looks(&network::flying(&net, airplane), named)
-                        != network::looks(&network::flying(&self.net, airplane), named);
+                    let seen = network::looks(&network::flying(&net, airplane), named, label)
+                        != network::looks(&network::flying(&self.net, airplane), named, label);
                     self.net = net;
                     self.changed_if(ui, seen);
                 }
@@ -2942,8 +3030,9 @@ impl Shell for Bar {
             Message::Airplane(airplane) => {
                 if airplane != self.airplane {
                     let named = &self.config.bar.network.vpn;
-                    let seen = network::looks(&network::flying(&self.net, airplane), named)
-                        != network::looks(&network::flying(&self.net, self.airplane), named);
+                    let label = self.config.bar.network.label;
+                    let seen = network::looks(&network::flying(&self.net, airplane), named, label)
+                        != network::looks(&network::flying(&self.net, self.airplane), named, label);
                     self.airplane = airplane;
                     self.changed_if(ui, seen);
                 }
@@ -3507,9 +3596,13 @@ impl Shell for Bar {
                 .as_ref()
                 .filter(|open| open.stale)
                 .map(|open| match &open.shows {
-                    popup::Shows::Calendar { shown } => {
-                        calendar::view(*shown, clock::now().date_naive(), &self.cal_timer, &self.theme)
-                    }
+                    popup::Shows::Calendar { shown } => calendar::view(
+                        *shown,
+                        clock::now().date_naive(),
+                        self.config.bar.clock.week_numbers,
+                        &self.cal_timer,
+                        &self.theme,
+                    ),
                     popup::Shows::Media => {
                         let active = self.active_media().cloned().unwrap_or_default();
                         let art = self
@@ -3707,16 +3800,27 @@ impl Shell for Bar {
             frame.set_offset(0.0, dy);
             frame.alpha(reveal);
         }
-        frame.fill(
-            rect,
-            theme.sizes.radius,
-            theme.colors.surface_container.alpha(self.bar_alpha()),
-        );
+        let bg = theme.colors.surface_container.alpha(self.bar_alpha());
+        for pill in self.bar_rects(key, rect) {
+            frame.fill(pill, theme.sizes.radius.min(pill.h / 2.0), bg);
+        }
         surface.tree.paint(frame, theme);
         if let Some(springs) = &surface.frame {
             let [x, y, w, h] = springs.map(|spring| spring.value);
             let at = Rect::new(x, y, w, h);
-            frame.ring(at, (h / 2.0).min(theme.sizes.radius), 1.5, theme.colors.primary);
+            match self.config.bar.workspaces.shape {
+                crate::config::WorkspaceShape::Round => {
+                    frame.ring(at, (h / 2.0).min(theme.sizes.radius), 1.5, theme.colors.primary);
+                }
+                crate::config::WorkspaceShape::Pill => {
+                    frame.ring(at, h / 2.0, 1.5, theme.colors.primary);
+                }
+                crate::config::WorkspaceShape::Bar => {
+                    let inset = 4.0f32.min(w * 0.25);
+                    let line = Rect::new(x + inset, y + h - 2.5, (w - 2.0 * inset).max(2.0), 2.5);
+                    frame.fill(line, 1.25, theme.colors.primary);
+                }
+            }
         }
         if reveal < 0.999 {
             frame.set_offset(0.0, 0.0);
@@ -3776,14 +3880,16 @@ impl Shell for Bar {
             0.0
         };
         let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
-        let h = self.config.bar.height;
-        let r = self.theme.sizes.radius.min(h / 2.0).min(bar_w / 2.0).ceil();
-        let mut out = Vec::with_capacity(2);
-        if bar_w > 2.0 * r {
-            out.push(Rect::new(r, y, bar_w - 2.0 * r, h));
-        }
-        if h > 2.0 * r {
-            out.push(Rect::new(0.0, y + r, bar_w, h - 2.0 * r));
+        let bar_rect = Rect::new(0.0, y, bar_w, self.config.bar.height);
+        let mut out = Vec::new();
+        for pill in self.bar_rects(key, bar_rect) {
+            let r = self.theme.sizes.radius.min(pill.h / 2.0).min(pill.w / 2.0).ceil();
+            if pill.w > 2.0 * r {
+                out.push(Rect::new(pill.x + r, pill.y, pill.w - 2.0 * r, pill.h));
+            }
+            if pill.h > 2.0 * r {
+                out.push(Rect::new(pill.x, pill.y + r, pill.w, pill.h - 2.0 * r));
+            }
         }
         (!out.is_empty()).then_some(out)
     }
@@ -3843,7 +3949,13 @@ impl Shell for Bar {
                     0.0
                 };
                 let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
-                Some(vec![(Rect::new(0.0, y, bar_w, self.config.bar.height), radius)])
+                let bar_rect = Rect::new(0.0, y, bar_w, self.config.bar.height);
+                let pills: Vec<(Rect, f32)> = self
+                    .bar_rects(key, bar_rect)
+                    .into_iter()
+                    .map(|pill| (pill, radius.min(pill.h / 2.0)))
+                    .collect();
+                (!pills.is_empty()).then_some(pills)
             }
             Place::Popup(_) => {
                 if !self.config.look.blur {

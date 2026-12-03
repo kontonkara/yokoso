@@ -412,8 +412,10 @@ impl Lock {
         let or = |own: &String, bar: &String| if own.is_empty() { bar.clone() } else { own.clone() };
         config::Clock {
             format: or(&own.clock_format, &bar.format),
+            seconds: own.clock_format.is_empty() && bar.seconds,
             date: true,
             date_format: or(&own.date_format, &bar.date_format),
+            week_numbers: bar.week_numbers,
         }
     }
 

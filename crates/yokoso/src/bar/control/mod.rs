@@ -806,23 +806,69 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
             gap,
         ));
     }
+    let compact = bar.config.control.size == crate::config::TileSize::Small;
     let mut tiles = tiles(bar).into_iter().map(|shown| {
-        El::tile(TileEl {
-            icon: shown.icon,
-            title: shown.title,
-            subtitle: shown.tile.line,
-            on: shown.tile.on,
-            pending: shown.tile.pending,
-            on_press: shown.tile.press,
-            on_more: shown.page.map(|id| Sent::Control(Msg::Page(id))),
-        })
-        .key(("control:tile", shown.id))
-        .width(Size::Fill(1.0))
+        if compact {
+            let ink = if shown.tile.on {
+                Ink::Own(bar.theme.colors.on_secondary_container)
+            } else {
+                Ink::OnSurface
+            };
+            let tip = match (shown.tile.line.is_empty(), shown.page.is_some()) {
+                (false, true) => format!("{} \u{b7} right-click for details", shown.tile.line),
+                (false, false) => shown.tile.line,
+                (true, true) => "Right-click for details".into(),
+                (true, false) => String::new(),
+            };
+            let mut el = El::press(
+                0.0,
+                vec![
+                    El::column(
+                        4.0,
+                        vec![
+                            El::icon(shown.icon).ink(ink),
+                            El::text(shown.title, Type::Label).weight(500.0).ink(ink).ellipsis(),
+                        ],
+                    )
+                    .align(Align::Center)
+                    .width(Size::Fill(1.0)),
+                ],
+                shown.tile.press,
+            )
+            .selected(shown.tile.on)
+            .padding(Edges::xy(6.0, 10.0))
+            .width(Size::Fill(1.0))
+            .key(("control:tile", shown.id));
+            if let Some(id) = shown.page {
+                el = el.on_secondary(Sent::Control(Msg::Page(id)));
+            }
+            if !tip.is_empty() {
+                el = el.tooltip(tip);
+            }
+            el
+        } else {
+            El::tile(TileEl {
+                icon: shown.icon,
+                title: shown.title,
+                subtitle: shown.tile.line,
+                on: shown.tile.on,
+                pending: shown.tile.pending,
+                on_press: shown.tile.press,
+                on_more: shown.page.map(|id| Sent::Control(Msg::Page(id))),
+            })
+            .key(("control:tile", shown.id))
+            .width(Size::Fill(1.0))
+        }
     });
-    // Two to a row; one left over keeps to its half.
+    // Two to a row (or three when compact); leftover tiles keep their columns.
+    let cols = if compact { 3 } else { 2 };
     while let Some(first) = tiles.next() {
-        let second = tiles.next().unwrap_or_else(|| El::spacer().width(Size::Fill(1.0)));
-        rows.push(El::row(gap, vec![first, second]).width(Size::Fill(1.0)));
+        let mut row = Vec::with_capacity(cols);
+        row.push(first);
+        for _ in 1..cols {
+            row.push(tiles.next().unwrap_or_else(|| El::spacer().width(Size::Fill(1.0))));
+        }
+        rows.push(El::row(gap, row).width(Size::Fill(1.0)));
     }
     rows
 }
