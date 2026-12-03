@@ -51,7 +51,7 @@ pub const SECTIONS: [(Key, &str); 3] = [
     (&["bar", "right"], "End"),
 ];
 /// Every part there is, in the order they are offered.
-const MODULES: [(Module, &str); 16] = [
+const MODULES: [(Module, &str); 19] = [
     (Module::Launcher, "Launcher"),
     (Module::Workspaces, "Workspaces"),
     (Module::Media, "Media"),
@@ -68,6 +68,9 @@ const MODULES: [(Module, &str); 16] = [
     (Module::Clipboard, "Clipboard"),
     (Module::Units, "Failed units"),
     (Module::Session, "Session"),
+    (Module::System, "System monitor"),
+    (Module::Title, "Window title"),
+    (Module::Locks, "Caps / Num lock"),
 ];
 
 /// `module` taken from wherever it is in `places` and put in place `to`,

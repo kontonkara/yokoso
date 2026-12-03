@@ -332,6 +332,12 @@ pub enum Module {
     Clipboard,
     /// Failed systemd units indicator (hidden when none are failed).
     Units,
+    /// System CPU, memory, and temperature monitor.
+    System,
+    /// Active focused window title.
+    Title,
+    /// Caps Lock / Num Lock indicator (hidden when both are off).
+    Locks,
     /// A power button: the session menu opens from it.
     Session,
 }

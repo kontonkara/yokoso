@@ -15,6 +15,7 @@ mod idle;
 mod ipc;
 pub mod keyboard;
 mod launcher;
+mod locks;
 mod media;
 mod mixer;
 mod network;
@@ -26,6 +27,8 @@ mod privacy;
 mod scripts;
 mod session;
 mod sound;
+mod system;
+mod title;
 mod toasts;
 mod tray;
 mod units;
@@ -182,6 +185,8 @@ pub enum Msg {
     UnitClear(usize),
     UnitClearAll,
     UnitLogs(usize),
+    /// System monitor popup.
+    SystemPopup,
     /// Copy the list of failed systemd units to the clipboard.
     CopyUnits,
     /// User-defined bar script module click / right-click.
@@ -376,6 +381,13 @@ pub struct Bar {
     unit_logs: HashMap<String, String>,
     unit_logs_open: std::collections::HashSet<String>,
     unit_errors: HashMap<String, String>,
+    /// System monitor metrics & 2s poll timer (active only when `system` is on the bar).
+    system: system::Stats,
+    system_cpu: Option<system::CpuSample>,
+    system_timer: Option<yokoso_ui::calloop::RegistrationToken>,
+    /// Caps/Num lock LED state & 500ms poll timer (active only when `locks` is on the bar).
+    locks: locks::Locks,
+    locks_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     drafts: HashMap<u32, String>,
     due: HashMap<u32, f64>,
     left: HashMap<u32, f64>,
@@ -487,6 +499,11 @@ impl Bar {
             unit_logs: HashMap::new(),
             unit_logs_open: std::collections::HashSet::new(),
             unit_errors: HashMap::new(),
+            system: system::Stats::default(),
+            system_cpu: None,
+            system_timer: None,
+            locks: locks::Locks::default(),
+            locks_timer: None,
             script_outputs: HashMap::new(),
             script_timers: Vec::new(),
             cal_timer: calendar::TimerState::default(),
@@ -557,7 +574,80 @@ impl Bar {
         bar.arm_clock(ui);
         bar.arm_wallpaper_slideshow(ui);
         bar.arm_scripts(ui);
+        bar.arm_system(ui);
+        bar.arm_locks(ui);
         bar.night_start(ui);
+    }
+
+    fn has_module(&self, module: Module) -> bool {
+        self.config.bar.left.contains(&module)
+            || self.config.bar.center.contains(&module)
+            || self.config.bar.right.contains(&module)
+    }
+
+    fn arm_system(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.system_timer.take() {
+            ui.handle().remove(token);
+        }
+        if !self.has_module(Module::System) {
+            self.system_cpu = None;
+            return;
+        }
+        self.system = system::sample(&mut self.system_cpu);
+        let interval = Duration::from_secs(2);
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(interval), move |_, _, app| {
+                let next = system::sample(&mut app.shell.system_cpu);
+                let bar_changed = next.display_key() != app.shell.system.display_key();
+                let popup_open = app
+                    .shell
+                    .popup
+                    .as_ref()
+                    .is_some_and(|open| open.panel.open && matches!(open.shows, popup::Shows::System));
+                let any_changed = next != app.shell.system;
+                app.shell.system = next;
+                if popup_open
+                    && any_changed
+                    && let Some(open) = &mut app.shell.popup
+                {
+                    open.stale = true;
+                    app.ui.dirty(Place::Popup(open.output));
+                }
+                if bar_changed {
+                    app.shell.cause = "system";
+                    app.shell.changed(&mut app.ui);
+                }
+                TimeoutAction::ToDuration(interval)
+            })
+        {
+            self.system_timer = Some(token);
+        }
+    }
+
+    fn arm_locks(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.locks_timer.take() {
+            ui.handle().remove(token);
+        }
+        if !self.has_module(Module::Locks) {
+            return;
+        }
+        self.locks = locks::read();
+        let interval = Duration::from_millis(500);
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(interval), move |_, _, app| {
+                let next = locks::read();
+                if next != app.shell.locks {
+                    app.shell.locks = next;
+                    app.shell.cause = "locks";
+                    app.shell.changed(&mut app.ui);
+                }
+                TimeoutAction::ToDuration(interval)
+            })
+        {
+            self.locks_timer = Some(token);
+        }
     }
 
     fn arm_scripts(&mut self, ui: &mut Ui<Self>) {
@@ -828,6 +918,9 @@ impl Bar {
                         self.config.wallpaper.path.clone(),
                     );
                     let scripts_changed = config.bar.scripts != self.config.bar.scripts;
+                    let modules_changed = config.bar.left != self.config.bar.left
+                        || config.bar.center != self.config.bar.center
+                        || config.bar.right != self.config.bar.right;
                     let blur_rules_changed = config.look.real_blur != self.config.look.real_blur
                         || config.bar.auto_hide != self.config.bar.auto_hide;
                     self.config = config;
@@ -863,6 +956,10 @@ impl Bar {
                     }
                     if scripts_changed {
                         self.arm_scripts(ui);
+                    }
+                    if modules_changed {
+                        self.arm_system(ui);
+                        self.arm_locks(ui);
                     }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
@@ -1959,6 +2056,12 @@ impl Bar {
                     self.show(ui, output, popup::Shows::Units);
                 }
             }
+            Msg::SystemPopup => {
+                if let Some(output) = output {
+                    self.system = system::sample(&mut self.system_cpu);
+                    self.show(ui, output, popup::Shows::System);
+                }
+            }
             Msg::UnitRestart(at) => {
                 if let Some(unit) = self.units.get(*at).cloned() {
                     let key = unit.key();
@@ -2583,6 +2686,14 @@ impl Bar {
                 &self.theme,
                 pad,
             ),
+            Module::System => Some(system::part(
+                &self.system,
+                self.open_part().as_deref() == Some("system"),
+                &self.theme,
+                pad,
+            )),
+            Module::Title => title::view(&self.niri, pad),
+            Module::Locks => locks::view(self.locks, pad),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
             Module::Battery => battery::view(
@@ -3190,6 +3301,8 @@ impl Shell for Bar {
             }
             Message::Niri(event) => {
                 let before = self.niri.shown();
+                let has_title = self.has_module(Module::Title);
+                let before_title = has_title.then(|| title::active_title(&self.niri));
                 let layouts = self.niri.layouts.clone();
                 if self.niri.apply(event) {
                     self.refresh_ws_icons();
@@ -3199,7 +3312,8 @@ impl Shell for Bar {
                         self.launcher.set_windows(windows);
                         ui.dirty(Place::Launcher(output));
                     }
-                    let seen = self.niri.shown() != before;
+                    let title_changed = has_title && before_title != Some(title::active_title(&self.niri));
+                    let seen = self.niri.shown() != before || title_changed;
                     self.changed_if(ui, seen);
                     // Another layout of the same ones: the OSD names it.
                     let now = &self.niri.layouts;
@@ -3719,6 +3833,7 @@ impl Shell for Bar {
                         &self.unit_errors,
                         &self.theme,
                     ),
+                    popup::Shows::System => system::view(&self.system, &self.theme),
                     popup::Shows::Control { page, .. } => control::view(self, *page),
                 });
             if let Some(open) = &mut self.popup {

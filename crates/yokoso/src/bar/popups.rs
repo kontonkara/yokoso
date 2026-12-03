@@ -9,7 +9,7 @@ use yokoso_ui::{
     input::Input,
 };
 
-use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, units};
+use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, system, units};
 use crate::{config::Edge, mpris, sni};
 
 impl Bar {
@@ -49,6 +49,7 @@ impl Bar {
             popup::Shows::Menu { .. } => (popup::MENU_WIDTH, INITIAL_HEIGHT),
             popup::Shows::History => (history::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Units => (units::WIDTH, INITIAL_HEIGHT),
+            popup::Shows::System => (system::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Control { .. } => (control::width(self), INITIAL_HEIGHT),
         }
     }
@@ -370,6 +371,12 @@ impl Bar {
         }
         if over("notifications") {
             return (!matches!(open.shows, popup::Shows::History)).then_some(Msg::History);
+        }
+        if over("units") {
+            return (!matches!(open.shows, popup::Shows::Units)).then_some(Msg::UnitsPopup);
+        }
+        if over("system") {
+            return (!matches!(open.shows, popup::Shows::System)).then_some(Msg::SystemPopup);
         }
         let controls: [(&str, Option<&'static str>, bool); 4] = [
             ("control", None, true),

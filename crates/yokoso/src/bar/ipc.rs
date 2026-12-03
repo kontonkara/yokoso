@@ -280,6 +280,11 @@ impl crate::ipc::Answer for Bar {
                         popup::Shows::Units => json!({
                             "units": self.units.iter().map(crate::units::FailedUnit::key).collect::<Vec<_>>(),
                         }),
+                        popup::Shows::System => json!({
+                            "cpu": self.system.cpu_pct,
+                            "mem": self.system.mem_pct,
+                            "temp": self.system.temp_c,
+                        }),
                         popup::Shows::Media => json!({
                             "media": self.active_media().map(|p| json!({
                                 "name": p.name,

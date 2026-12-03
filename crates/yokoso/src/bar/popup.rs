@@ -36,6 +36,8 @@ pub enum Shows {
     History,
     /// Failed systemd units with restart, clear, and journal log controls.
     Units,
+    /// System CPU, memory, temperature, and uptime details.
+    System,
     /// The control center: a page of it or its tiles, and the part of the bar
     /// it grew from.
     Control { page: Option<&'static str>, part: String },
@@ -51,6 +53,7 @@ impl Shows {
             Self::Menu { address, .. } => format!("tray:{address}"),
             Self::History => "notifications".into(),
             Self::Units => "units".into(),
+            Self::System => "system".into(),
             Self::Control { part, .. } => part.clone(),
         }
     }
@@ -62,6 +65,7 @@ impl Shows {
             | (Self::Media, Self::Media)
             | (Self::History, Self::History)
             | (Self::Units, Self::Units)
+            | (Self::System, Self::System)
             | (Self::Control { .. }, Self::Control { .. }) => true,
             (Self::Menu { address: a, .. }, Self::Menu { address: b, .. }) => a == b,
             _ => false,

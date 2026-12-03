@@ -248,6 +248,11 @@ const SET: &[(&str, &str)] = &[
         "gamepad",
         r#"<path d="M6.5 8.5h11a3.5 3.5 0 0 1 3.4 4.3l-.9 3.6a2.3 2.3 0 0 1-4 .9l-1.5-1.8h-5L8 17.3a2.3 2.3 0 0 1-4-.9l-.9-3.6A3.5 3.5 0 0 1 6.5 8.5zM8 11v3M6.5 12.5h3"/><circle cx="15.5" cy="11.5" r="0.9" fill="black" stroke="none"/><circle cx="17.5" cy="13.5" r="0.9" fill="black" stroke="none"/>"#,
     ),
+    // A chip: system monitor.
+    (
+        "cpu",
+        r#"<rect x="6.5" y="6.5" width="11" height="11" rx="2"/><rect x="10" y="10" width="4" height="4" rx="0.5"/><path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3"/>"#,
+    ),
     // Capture: an area's corners, a window, a recording's dot in its ring.
     (
         "area",
