@@ -150,6 +150,7 @@ shot() {
 }
 pixel() { magick "$last_shot" -crop "1x1+$1+$2" -depth 8 txt:- | grep -o '#[0-9A-F]\{6\}' | head -n 1; }
 move() {
+	[ $# -eq 2 ] || fail "move needs x y"
 	wlrctl pointer move -3000 -3000
 	wlrctl pointer move "$1" "$2"
 	sleep 0.1

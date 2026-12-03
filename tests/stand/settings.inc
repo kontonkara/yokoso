@@ -18,7 +18,7 @@ origin() {
 seen() {
 	# The search stays over the page: always in view.
 	[ "$1" = search ] && return 0
-	for _ in $(seq 30); do
+	for _ in $(seq 50); do
 		where=$("$binary" msg --settings dump | jq -r "(.rects.scroll // [0, 0, 0, .size[1]]) as \$s | (.scroll // [0, 0]) as \$at | .rects[\"$1\"] | if . == null then \"gone\" elif .[1] + .[3] > \$s[1] + \$s[3] - 8 and \$at[0] < \$at[1] then \"below\" elif .[1] < \$s[1] + 8 and \$at[0] > 0 then \"above\" else \"in\" end")
 		case $where in
 		in) return 0 ;;
@@ -29,7 +29,7 @@ $(origin)
 EOT2
 		# In the bar's lane: the wheel there moves the page, not a slider.
 		move $("$binary" msg --settings dump | jq -r ".rects.scroll | \"\\($wx + .[0] + .[2] - 4 | floor) \\($wy + .[1] + .[3] / 2 | floor)\"")
-		if [ "$where" = below ]; then wlrctl pointer scroll 60 0; else wlrctl pointer scroll -60 0; fi
+		if [ "$where" = below ]; then wlrctl pointer scroll 80 0; else wlrctl pointer scroll -80 0; fi
 		sleep 0.3
 	done
 	fail "$1 never came into view"
