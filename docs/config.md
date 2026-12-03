@@ -305,11 +305,14 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | `look.accent` | string | unset | Accent color as `"#rrggbb"` or a base16 slot (`"base08"`–`"base0F"`). Unset uses `base09` (Stylix) or peach (Material). |
 | `look.density` | `"compact"` \| `"normal"` \| `"comfortable"` | `"normal"` | UI spacing and sizing density across panels, controls, and typography. |
 | `look.font` | string | `""` | Font family name across the shell. Empty uses the system sans-serif. |
+| `look.font_size` | number | `14` | Base body text size in logical pixels (`10` to `22`). |
+| `look.scale` | number | `1.0` | Global UI scale multiplier (`0.75` to `1.5`) for spacing, controls, icons, and text. |
 | `look.radius` | number | `8` | Corner radius in logical pixels (`0` to `24`) for bars, panels, and toasts. |
 | `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. When any blur toggle is enabled and `opacity` is left at `1.0`, yokoso uses `0.78` automatically so blur shows through. |
 | `look.blur` | bool | `false` | Blur behind panels, launcher, and OSD (`ext-background-effect-v1`, sized tightly to the active card). |
 | `look.toast_blur` | bool | `false` | Blur behind notification toasts (`ext-background-effect-v1`, enabled once toasts settle). |
 | `look.bar_blur` | bool | `false` | Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost). |
+| `look.settings_blur` | bool | `false` | Blur behind the `yokoso settings` window (`ext-background-effect-v1`). |
 | `look.real_blur` | bool | `false` | Blur live windows behind overlays (and an auto-hidden bar) via `xray false` in `niri.kdl`; a reserved bar keeps cached wallpaper blur. |
 
 ## `[motion]`

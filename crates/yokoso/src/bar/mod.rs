@@ -2225,7 +2225,10 @@ impl Bar {
     }
 
     fn any_blur(&self) -> bool {
-        self.config.look.blur || self.config.look.toast_blur || self.config.look.bar_blur
+        self.config.look.blur
+            || self.config.look.toast_blur
+            || self.config.look.bar_blur
+            || self.config.look.settings_blur
     }
 
     fn bar_alpha(&self) -> f32 {

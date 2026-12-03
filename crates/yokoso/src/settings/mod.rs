@@ -315,17 +315,24 @@ pub enum Msg {
     SessionActionToggle(crate::config::SessionAction),
     /// Switch the live export preview between Nix (`true`) and TOML (`false`).
     PreviewNix(bool),
+    /// Show or hide the installed font family browser under `look.font`.
+    FontPicker,
+    /// Pick an installed font family (empty string resets to system default).
+    PickFont(String),
 }
 
 const PALETTE: Key = &["look", "palette"];
 const THEME: Key = &["look", "theme"];
 const DENSITY: Key = &["look", "density"];
 pub const LOOK_FONT: Key = &["look", "font"];
+const LOOK_FONT_SIZE: Key = &["look", "font_size"];
+const LOOK_SCALE: Key = &["look", "scale"];
 const LOOK_RADIUS: Key = &["look", "radius"];
 const LOOK_OPACITY: Key = &["look", "opacity"];
 const LOOK_BLUR: Key = &["look", "blur"];
 const LOOK_TOAST_BLUR: Key = &["look", "toast_blur"];
 const LOOK_BAR_BLUR: Key = &["look", "bar_blur"];
+const LOOK_SETTINGS_BLUR: Key = &["look", "settings_blur"];
 const LOOK_REAL_BLUR: Key = &["look", "real_blur"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
@@ -451,6 +458,8 @@ pub struct Settings {
     copied: Option<bool>,
     /// Whether the live export preview shows Nix (`true`) or TOML (`false`).
     preview_nix: bool,
+    /// Whether the installed font browser under `look.font` is expanded.
+    font_picker: bool,
     /// What is searched for: while there is any, what is found shows.
     query: String,
     /// The setting gone to from a search: marked until the next change.
@@ -496,6 +505,37 @@ fn hex(color: Color) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
+/// Installed font families reported by `fc-list : family`, sorted and
+/// deduplicated once on first demand.
+fn installed_fonts() -> &'static [String] {
+    static FONTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FONTS.get_or_init(|| {
+        let Ok(out) = std::process::Command::new("fc-list")
+            .args([":", "family"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut list = Vec::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            for part in line.split(',') {
+                let name = part.trim();
+                if !name.is_empty() && seen.insert(name.to_lowercase()) {
+                    list.push(name.to_owned());
+                }
+            }
+        }
+        list.sort_by_key(|name| name.to_lowercase());
+        list
+    })
+}
+
 impl Settings {
     pub fn new(dir: PathBuf, page: Option<Page>) -> Self {
         let mut kept = Kept::read();
@@ -521,6 +561,7 @@ impl Settings {
             copy: None,
             copied: None,
             preview_nix: true,
+            font_picker: false,
             query: String::new(),
             marked: None,
             reveal: None,
@@ -738,6 +779,12 @@ impl Settings {
             }
             Msg::LockMore => self.lock_more = !self.lock_more,
             Msg::PreviewNix(as_nix) => self.preview_nix = as_nix,
+            Msg::FontPicker => self.font_picker = !self.font_picker,
+            Msg::PickFont(family) => {
+                self.font_picker = false;
+                self.typed.remove(&(LOOK_FONT, None));
+                self.problem = self.store.set(LOOK_FONT, toml::Value::String(family)).err();
+            }
             Msg::SessionActionToggle(action) => {
                 let mut actions = self.store.config.session.actions.clone();
                 if let Some(pos) = actions.iter().position(|a| *a == action) {
@@ -1392,11 +1439,39 @@ impl Settings {
                             &word(&config.look.density),
                         ),
                     ),
-                    self.setting(
+                    self.setting_below(
                         LOOK_FONT,
                         "Font",
                         "Font family name; empty uses the system sans-serif.",
-                        self.typed_field(LOOK_FONT, None, "System sans-serif", Size::Fixed(220.0)),
+                        self.font_control(),
+                    ),
+                    self.setting(
+                        LOOK_FONT_SIZE,
+                        "Font size",
+                        "Base text size in logical pixels (default 14).",
+                        El::slider(
+                            config.look.font_size,
+                            10.0,
+                            22.0,
+                            1.0,
+                            Some(|value: f32| Msg::Set(LOOK_FONT_SIZE, toml::Value::Integer(value.round() as i64))),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
+                    ),
+                    self.setting(
+                        LOOK_SCALE,
+                        "UI scale",
+                        "Global sizing multiplier for controls, icons, and text (percent).",
+                        El::slider(
+                            (config.look.scale * 100.0).round(),
+                            75.0,
+                            150.0,
+                            5.0,
+                            Some(|value: f32| Msg::Set(LOOK_SCALE, toml::Value::Float((value.round() / 100.0).into()))),
+                        )
+                        .show_value()
+                        .width(Size::Fixed(220.0)),
                     ),
                     self.setting(
                         LOOK_RADIUS,
@@ -1454,6 +1529,19 @@ impl Settings {
                         ),
                     ),
                     self.setting(
+                        LOOK_SETTINGS_BLUR,
+                        "Blur behind settings",
+                        "Make this settings window translucent with compositor blur.",
+                        El::toggle(
+                            config.look.settings_blur,
+                            false,
+                            Some(Msg::Set(
+                                LOOK_SETTINGS_BLUR,
+                                toml::Value::Boolean(!config.look.settings_blur),
+                            )),
+                        ),
+                    ),
+                    self.setting(
                         LOOK_REAL_BLUR,
                         "Windows in the blur too",
                         "Not only the wallpaper: writes xray false to niri.kdl; uses more iGPU.",
@@ -1470,7 +1558,11 @@ impl Settings {
                         El::slider(
                             (self.theme.opacity * 100.0).round(),
                             30.0,
-                            if config.look.blur || config.look.toast_blur || config.look.bar_blur {
+                            if config.look.blur
+                                || config.look.toast_blur
+                                || config.look.bar_blur
+                                || config.look.settings_blur
+                            {
                                 98.0
                             } else {
                                 100.0
@@ -1564,6 +1656,100 @@ impl Settings {
                 ],
             ),
         ]
+    }
+
+    fn font_control(&self) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let top = El::row(
+            sizes.gap / 2.0,
+            vec![
+                self.typed_field(LOOK_FONT, None, "System sans-serif", Size::Fill(1.0)),
+                El::button(
+                    if self.font_picker { "Hide" } else { "Browse" },
+                    ButtonStyle::Tonal,
+                    Some(Msg::FontPicker),
+                )
+                .key("font-picker"),
+            ],
+        )
+        .align(Align::Center)
+        .width(Size::Fill(1.0));
+        if !self.font_picker {
+            return top;
+        }
+        let current = self.store.config.look.font.trim();
+        let needle = self
+            .typed
+            .get(&(LOOK_FONT, None))
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_lowercase();
+        let mut rows = Vec::new();
+        if needle.is_empty() || "system sans-serif".contains(&needle) {
+            rows.push(
+                El::press(
+                    0.0,
+                    vec![
+                        El::text("System sans-serif", Type::Body)
+                            .ink(if current.is_empty() {
+                                Ink::Primary
+                            } else {
+                                Ink::OnSurface
+                            })
+                            .width(Size::Fill(1.0)),
+                    ],
+                    Some(Msg::PickFont(String::new())),
+                )
+                .selected(current.is_empty())
+                .padding(Edges::xy(10.0, 6.0))
+                .width(Size::Fill(1.0))
+                .key("font-default"),
+            );
+        }
+        for family in installed_fonts() {
+            if !needle.is_empty() && !family.to_lowercase().contains(&needle) {
+                continue;
+            }
+            let active = family.eq_ignore_ascii_case(current);
+            rows.push(
+                El::press(
+                    0.0,
+                    vec![
+                        El::text(family.clone(), Type::Body)
+                            .ink(if active { Ink::Primary } else { Ink::OnSurface })
+                            .ellipsis()
+                            .width(Size::Fill(1.0)),
+                    ],
+                    Some(Msg::PickFont(family.clone())),
+                )
+                .selected(active)
+                .padding(Edges::xy(10.0, 6.0))
+                .width(Size::Fill(1.0))
+                .key(("font-item", family.clone())),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(
+                El::text("No installed fonts match", Type::Small)
+                    .ink(Ink::OnSurfaceVariant)
+                    .padding(Edges::xy(10.0, 8.0)),
+            );
+        }
+        let picker = El::card(
+            CardStyle::Outlined,
+            None,
+            0.0,
+            vec![
+                El::scroll(El::column(2.0, rows).width(Size::Fill(1.0)))
+                    .width(Size::Fill(1.0))
+                    .height(Size::Fixed(180.0))
+                    .key("font-scroll"),
+            ],
+        )
+        .padding(Edges::all(4.0))
+        .width(Size::Fill(1.0));
+        El::column(sizes.gap / 2.0, vec![top, picker]).width(Size::Fill(1.0))
     }
 
     fn osd(&self) -> Vec<El<Msg>> {
@@ -2134,17 +2320,33 @@ impl Shell for Settings {
 
     fn render(&self, _: (), frame: &mut Frame) {
         let view = frame.view();
+        let alpha = if self.store.config.look.settings_blur {
+            self.theme.opacity
+        } else {
+            1.0
+        };
         frame.fill(
             Rect::new(0.0, 0.0, view.width, view.height),
             0.0,
-            self.theme.colors.surface_container,
+            self.theme.colors.surface_container.alpha(alpha),
         );
         self.tree.paint(frame, &self.theme);
     }
 
     fn opaque_region(&self, _: ()) -> Option<Vec<Rect>> {
+        if self.store.config.look.settings_blur && self.theme.opacity < 0.999 {
+            return None;
+        }
         let (w, h) = self.kept.size;
         (w > 0 && h > 0).then(|| vec![Rect::new(0.0, 0.0, w as f32, h as f32)])
+    }
+
+    fn blur_region(&self, _: ()) -> Option<Vec<(Rect, f32)>> {
+        if !self.store.config.look.settings_blur || self.theme.opacity >= 0.999 {
+            return None;
+        }
+        let (w, h) = self.kept.size;
+        (w > 0 && h > 0).then(|| vec![(Rect::new(0.0, 0.0, w as f32, h as f32), 0.0)])
     }
 
     fn closed(&mut self, ui: &mut Ui<Self>, _: ()) {
@@ -2162,11 +2364,14 @@ impl Settings {
             PALETTE,
             THEME,
             DENSITY,
+            LOOK_FONT_SIZE,
+            LOOK_SCALE,
             LOOK_RADIUS,
             LOOK_OPACITY,
             LOOK_BLUR,
             LOOK_TOAST_BLUR,
             LOOK_BAR_BLUR,
+            LOOK_SETTINGS_BLUR,
             LOOK_REAL_BLUR,
             ACCENT,
             PRESET,

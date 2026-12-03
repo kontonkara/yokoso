@@ -499,6 +499,10 @@ pub struct Look {
     pub density: Pack,
     /// Font family name; empty uses the system sans-serif.
     pub font: String,
+    /// Base body font size in logical pixels (`10` to `22`).
+    pub font_size: f32,
+    /// Global UI size scale multiplier (`0.75` to `1.5`).
+    pub scale: f32,
     /// Corner radius in logical pixels (0 to 24).
     pub radius: f32,
     /// Surface background opacity (0.3 to 1.0).
@@ -509,6 +513,8 @@ pub struct Look {
     pub toast_blur: bool,
     /// Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost).
     pub bar_blur: bool,
+    /// Blur behind the `yokoso settings` window (`ext-background-effect-v1`).
+    pub settings_blur: bool,
     /// Include live windows behind blurred panels/toasts/OSD (`xray false` in niri.kdl).
     pub real_blur: bool,
 }
@@ -521,11 +527,14 @@ impl Default for Look {
             accent: None,
             density: Pack::default(),
             font: String::new(),
+            font_size: 14.0,
+            scale: 1.0,
             radius: 8.0,
             opacity: 1.0,
             blur: false,
             toast_blur: false,
             bar_blur: false,
+            settings_blur: false,
             real_blur: false,
         }
     }
@@ -736,12 +745,27 @@ impl Config {
         let mut theme = Theme::new(palette, density, motion);
         let font = self.look.font.trim();
         theme.font = (!font.is_empty()).then(|| font.to_owned());
+        let ui_scale = self.look.scale.clamp(0.75, 1.5);
+        if (ui_scale - 1.0).abs() > 1e-3 {
+            theme.sizes.gap = (theme.sizes.gap * ui_scale).round().max(4.0);
+            theme.sizes.pad = (theme.sizes.pad * ui_scale).round().max(6.0);
+            theme.sizes.control = (theme.sizes.control * ui_scale).round().max(24.0);
+            theme.sizes.icon = (theme.sizes.icon * ui_scale).round().max(14.0);
+        }
+        let font_scale = (self.look.font_size.clamp(10.0, 22.0) / 14.0) * ui_scale;
+        if (font_scale - 1.0).abs() > 1e-3 {
+            theme.sizes.body = (theme.sizes.body * font_scale).round().max(9.0);
+            theme.sizes.label = (theme.sizes.label * font_scale).round().max(8.0);
+            theme.sizes.small = (theme.sizes.small * font_scale).round().max(8.0);
+            theme.sizes.title = (theme.sizes.title * font_scale).round().max(11.0);
+            theme.sizes.headline = (theme.sizes.headline * font_scale).round().max(14.0);
+        }
         let radius = self.look.radius.clamp(0.0, 24.0);
         theme.sizes.radius = radius;
         theme.sizes.radius_inner = (radius * 0.5).clamp(0.0, 12.0);
         // When any blur is enabled and opacity was left at 1.0, apply a
         // sensible translucent default so blur is visible right away.
-        let any_blur = self.look.blur || self.look.toast_blur || self.look.bar_blur;
+        let any_blur = self.look.blur || self.look.toast_blur || self.look.bar_blur || self.look.settings_blur;
         theme.opacity = if any_blur && self.look.opacity >= 0.999 {
             0.78
         } else {
