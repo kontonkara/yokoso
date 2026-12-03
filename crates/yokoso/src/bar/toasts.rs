@@ -156,6 +156,23 @@ impl Toasts {
         self.list.iter().any(|toast| toast.critical)
     }
 
+    /// Total logical height needed for the current toast stack plus padding
+    /// and shadow room, so the layer surface stays tightly sized for blur.
+    pub fn stack_height(&self) -> f32 {
+        let mut count = 0usize;
+        let mut total = 0.0f32;
+        for toast in &self.list {
+            if toast.height > 0.0 {
+                total += toast.height;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return 180.0;
+        }
+        total + GAP * (count.saturating_sub(1) as f32) + 2.0 * PAD + 24.0
+    }
+
     /// Moves them `dt` seconds on; those gone out are let go. True while
     /// one moves.
     pub fn update(&mut self, dt: f32, now: f64, theme: &Theme) -> bool {

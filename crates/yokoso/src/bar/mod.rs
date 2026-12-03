@@ -297,6 +297,7 @@ pub struct Bar {
     /// it, how long it has left.
     toasts: toasts::Toasts,
     toasts_on: Option<OutputId>,
+    toasts_height: u32,
     toast_notes: HashMap<u32, notify::Notification>,
     /// The toast last pressed: where keys go, as to its reply field.
     toast_keys: Option<u32>,
@@ -425,6 +426,7 @@ impl Bar {
             notes_asks: None,
             toasts: toasts::Toasts::default(),
             toasts_on: None,
+            toasts_height: 0,
             toast_notes: HashMap::new(),
             toast_keys: None,
             toast_typing: false,
@@ -1212,15 +1214,20 @@ impl Bar {
             return Vec::new();
         }
         let over = self.toasts.any_critical() && self.config.notifications.over_fullscreen;
-        let side = match self.config.notifications.position {
-            crate::config::Corner::TopLeft | crate::config::Corner::BottomLeft => Anchor::LEFT,
-            crate::config::Corner::TopRight | crate::config::Corner::BottomRight => Anchor::RIGHT,
+        let (vert, side) = match self.config.notifications.position {
+            crate::config::Corner::TopLeft => (Anchor::TOP, Anchor::LEFT),
+            crate::config::Corner::TopRight => (Anchor::TOP, Anchor::RIGHT),
+            crate::config::Corner::BottomLeft => (Anchor::BOTTOM, Anchor::LEFT),
+            crate::config::Corner::BottomRight => (Anchor::BOTTOM, Anchor::RIGHT),
         };
+        let screen_h = self.screens.borrow().get(&output).map_or(1080.0, |&(_, _, h)| h);
+        let max_h = (screen_h - self.config.bar.height - self.config.bar.margin * 2.0).max(180.0) as u32;
+        let height = self.toasts_height.max(180).min(max_h);
         let spec = LayerSpec {
             output,
             layer: if over { Layer::Overlay } else { Layer::Top },
-            anchor: Anchor::TOP | Anchor::BOTTOM | side,
-            size: (toasts::STRIP as u32, 0),
+            anchor: vert | side,
+            size: (toasts::STRIP as u32, height),
             margin: (0, 0, 0, 0),
             exclusive_zone: 0,
             keyboard: if self.toasts_take_keys() {
@@ -2832,6 +2839,9 @@ impl Shell for Bar {
                 if let Some(open) = &self.popup {
                     ui.dirty(Place::Popup(open.output));
                 }
+                if let Some(output) = self.toasts_on {
+                    ui.dirty(Place::Toasts(output));
+                }
             }
             Message::Niri(event) => {
                 let before = self.niri.shown();
@@ -3278,7 +3288,7 @@ impl Shell for Bar {
             self.osd.layout(view, text, &self.theme);
             return;
         }
-        if let Place::Toasts(_) = key {
+        if let Place::Toasts(output) = key {
             use crate::config::Corner;
             self.toasts.left = matches!(self.config.notifications.position, Corner::TopLeft | Corner::BottomLeft);
             self.toasts.bottom = matches!(
@@ -3290,6 +3300,16 @@ impl Shell for Bar {
                 let draft = drafts.get(&id).map_or("", String::as_str);
                 notes.get(&id).map(|n| toasts::view(n, draft, theme))
             });
+            let screen_h = self.screens.borrow().get(&output).map_or(view.height, |&(_, _, h)| h);
+            let max_h = (screen_h - self.config.bar.height - self.config.bar.margin * 2.0).max(180.0) as u32;
+            let wanted = (self.toasts.stack_height().ceil() as u32).clamp(120, max_h);
+            let should_resize = wanted > self.toasts_height || (wanted < self.toasts_height && !self.toasts.moving());
+            if should_resize {
+                self.toasts_height = wanted;
+                if let Some(sender) = &self.ui_sender {
+                    let _ = sender.send(Message::RefreshSurfaces);
+                }
+            }
             return;
         }
         if let Place::Popup(output) = key {
