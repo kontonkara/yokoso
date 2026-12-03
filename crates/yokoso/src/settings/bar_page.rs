@@ -153,6 +153,15 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (code.is_empty() || crate::currency::resolve_code(code, None).is_some())
                 .then(|| toml::Value::String(code.to_ascii_uppercase()))
         }
+        None if key == super::launcher_page::PINNED || key == super::launcher_page::HIDDEN => {
+            let list: Vec<toml::Value> = text
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| toml::Value::String(s.to_owned()))
+                .collect();
+            Some(toml::Value::Array(list))
+        }
         None if key == super::launcher_page::WEB => {
             let url = text.trim();
             (url.contains("%s") && (url.starts_with("http://") || url.starts_with("https://")))
@@ -185,6 +194,8 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::launcher_page::TERMINAL => config.launcher.terminal.clone(),
         None if key == super::launcher_page::WEB => config.launcher.web.clone(),
         None if key == super::launcher_page::CURRENCY => config.launcher.currency.clone(),
+        None if key == super::launcher_page::PINNED => config.launcher.pinned.join(", "),
+        None if key == super::launcher_page::HIDDEN => config.launcher.hidden.join(", "),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
         None if key == super::LOOK_FONT => config.look.font.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),

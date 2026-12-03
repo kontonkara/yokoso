@@ -2401,6 +2401,8 @@ impl Settings {
             launcher_page::TERMINAL,
             launcher_page::WEB,
             launcher_page::CURRENCY,
+            launcher_page::PINNED,
+            launcher_page::HIDDEN,
             clipboard_page::ENABLED,
             clipboard_page::SIZE,
             clipboard_page::MAX_BYTES,

@@ -110,6 +110,8 @@ pub enum Message {
     ScriptOutput(String, Option<scripts::Output>),
     /// A decoded wallpaper preview thumbnail for `/wall` mode.
     WallThumb(std::path::PathBuf, Option<yokoso_ui::picture::Picture>),
+    /// Color picked interactively via niri `PickColor`.
+    PickedColor([u8; 3]),
     /// Reconcile layer surfaces after a layout-driven resize (e.g. toast stack).
     RefreshSurfaces,
     /// Apply a layout-driven popup resize in lockstep with the layer surface.
@@ -2309,6 +2311,8 @@ impl Bar {
         self.launcher.terminal = self.config.launcher.terminal.clone();
         self.launcher.web = self.config.launcher.web.clone();
         self.launcher.default_currency = self.config.launcher.currency.clone();
+        self.launcher.pinned = self.config.launcher.pinned.clone();
+        self.launcher.hidden = self.config.launcher.hidden.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
         self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
         self.launcher.wallpapers = crate::wallpaper::resolve_folder(&self.config.wallpaper)
@@ -2493,6 +2497,15 @@ impl Bar {
                 if crate::wallpaper::set_path(&dir, &path.to_string_lossy()).is_ok() {
                     self.apply(ui, crate::config::load(&dir));
                 }
+            }
+            launcher::Done::PickColor => {
+                self.launcher_close(ui);
+                let sender = ui.sender();
+                crate::niri::pick_color(move |picked| {
+                    if let Some(rgb) = picked {
+                        let _ = sender.send(Message::PickedColor(rgb));
+                    }
+                });
             }
             launcher::Done::Redraw => ui.dirty(key),
             launcher::Done::Nothing => {}
@@ -3043,6 +3056,7 @@ impl Shell for Bar {
             Message::Units(_) | Message::UnitLogs(..) | Message::UnitError(..) => "units",
             Message::ScriptOutput(_, _) => "script",
             Message::WallThumb(_, _) => "wall-thumb",
+            Message::PickedColor(_) => "color",
             Message::RefreshSurfaces | Message::ResizePopup(..) => "layout",
         };
         match message {
@@ -3276,6 +3290,24 @@ impl Shell for Bar {
                 if let Some(output) = self.launcher_on {
                     ui.dirty(Place::Launcher(output));
                 }
+            }
+            Message::PickedColor(rgb) => {
+                let (hex, rgb_s, hsl_s) = launcher::format_color(rgb);
+                ui.copy(hex.clone());
+                self.launcher.recent_colors.retain(|c| *c != rgb);
+                self.launcher.recent_colors.insert(0, rgb);
+                self.launcher.recent_colors.truncate(8);
+                let mut note = self.shot.note(
+                    &format!("Color picked: {hex}"),
+                    format!("{rgb_s} \u{b7} {hsl_s}"),
+                    None,
+                    None,
+                );
+                note.app = "Color".into();
+                let most = self.config.notifications.history;
+                self.notes.add(note.clone(), most);
+                self.toast(ui, note);
+                self.refresh_history(ui);
             }
             Message::RefreshSurfaces => {
                 ui.refresh_surfaces();

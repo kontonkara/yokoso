@@ -1242,6 +1242,10 @@ pub struct Launcher {
     /// Default target currency code (e.g. `"EUR"`, `"USD"`) for single-currency
     /// shorthand queries like `100 usd` or `$50`. Empty requires both currencies.
     pub currency: String,
+    /// Desktop entry IDs pinned to the top of the app list (empty query).
+    pub pinned: Vec<String>,
+    /// Desktop entry IDs hidden from launcher results.
+    pub hidden: Vec<String>,
     /// Modes made of scripts, each reached via `/<name> `.
     #[serde(deserialize_with = "modes")]
     pub modes: Vec<Custom>,
@@ -1253,6 +1257,8 @@ impl Default for Launcher {
             terminal: String::new(),
             web: "https://duckduckgo.com/?q=%s".into(),
             currency: String::new(),
+            pinned: Vec::new(),
+            hidden: Vec::new(),
             modes: Vec::new(),
         }
     }

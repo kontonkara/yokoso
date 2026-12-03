@@ -26,7 +26,7 @@ const BYTES: u64 = 4 << 20;
 pub const SETTLE: Duration = Duration::from_millis(200);
 
 /// The words the launcher's own modes are typed and named by: taken.
-pub const TAKEN: [&str; 11] = [
+pub const TAKEN: [&str; 14] = [
     "apps",
     "win",
     "windows",
@@ -38,6 +38,9 @@ pub const TAKEN: [&str; 11] = [
     "clipboard",
     "wall",
     "wallpaper",
+    "ps",
+    "processes",
+    "color",
 ];
 /// A name's letters, at most, and how many custom modes are allowed.
 const NAME_MOST: usize = 16;

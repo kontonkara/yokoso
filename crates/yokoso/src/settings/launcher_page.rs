@@ -8,6 +8,8 @@ use super::{Key, Msg, Settings};
 pub const TERMINAL: Key = &["launcher", "terminal"];
 pub const WEB: Key = &["launcher", "web"];
 pub const CURRENCY: Key = &["launcher", "currency"];
+pub const PINNED: Key = &["launcher", "pinned"];
+pub const HIDDEN: Key = &["launcher", "hidden"];
 
 impl Settings {
     pub(super) fn launcher_page(&self) -> Vec<El<Msg>> {
@@ -67,13 +69,25 @@ impl Settings {
                         "Optional 3-letter target currency (e.g. EUR, USD) for shorthand queries like 100 usd or $50.",
                         self.typed_field(CURRENCY, None, "EUR", Size::Fixed(120.0)),
                     ),
+                    self.setting_below(
+                        PINNED,
+                        "Pinned apps",
+                        "Desktop entry IDs pinned to the top when search is empty (comma-separated, e.g. kitty, firefox).",
+                        self.typed_field(PINNED, None, "kitty, firefox", Size::Fill(1.0)),
+                    ),
+                    self.setting_below(
+                        HIDDEN,
+                        "Hidden apps",
+                        "Desktop entry IDs hidden from launcher results (comma-separated).",
+                        self.typed_field(HIDDEN, None, "avahi-discover, bssh", Size::Fill(1.0)),
+                    ),
                 ],
             ),
             self.group(
                 "Slash modes",
                 vec![
                     El::text(
-                        "Type / in the launcher to list modes: /win, /calc, /emoji, /shot, /clip, /wall, plus any custom modes below. Type > for shell commands and ? for web search.",
+                        "Type / in the launcher to list modes: /win, /calc, /emoji, /shot, /clip, /wall, /ps, /color, plus any custom modes below. Type > for shell commands and ? for web search.",
                         Type::Small,
                     )
                     .ink(Ink::OnSurfaceVariant)

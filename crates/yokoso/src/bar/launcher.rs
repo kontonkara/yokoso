@@ -48,19 +48,23 @@ pub enum Mode {
     Capture,
     Clipboard,
     Wallpaper,
+    Processes,
+    Color,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// Built-in slash-modes.
-    pub const ALL: [Mode; 6] = [
+    pub const ALL: [Mode; 8] = [
         Mode::Windows,
         Mode::Calc,
         Mode::Emoji,
         Mode::Capture,
         Mode::Clipboard,
         Mode::Wallpaper,
+        Mode::Processes,
+        Mode::Color,
     ];
 
     /// Built-in modes, followed by script-backed custom modes.
@@ -80,6 +84,8 @@ impl Mode {
             Mode::Capture => "Capture".into(),
             Mode::Clipboard => "Clipboard".into(),
             Mode::Wallpaper => "Wallpaper".into(),
+            Mode::Processes => "Processes".into(),
+            Mode::Color => "Color".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -100,6 +106,8 @@ impl Mode {
             Mode::Capture => "/shot".into(),
             Mode::Clipboard => "/clip".into(),
             Mode::Wallpaper => "/wall".into(),
+            Mode::Processes => "/ps".into(),
+            Mode::Color => "/color".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -113,6 +121,8 @@ impl Mode {
             Mode::Capture => "/shot · Screenshots and screen recording".into(),
             Mode::Clipboard => "/clip · Clipboard history (text and images)".into(),
             Mode::Wallpaper => "/wall · Browse and apply wallpapers".into(),
+            Mode::Processes => "/ps · Inspect and terminate running user processes".into(),
+            Mode::Color => "/color · Pick a pixel color from the screen".into(),
             Mode::Custom(_) => format!("{} · Custom mode", self.prefix(custom)),
         }
     }
@@ -126,6 +136,8 @@ impl Mode {
             Mode::Capture => "Capture screen…".into(),
             Mode::Clipboard => "Search clipboard…".into(),
             Mode::Wallpaper => "Search wallpapers…".into(),
+            Mode::Processes => "Filter processes by name or PID…".into(),
+            Mode::Color => "Pick color or filter recent…".into(),
             Mode::Custom(_) => format!("Search {}…", self.name(custom)),
         }
     }
@@ -138,6 +150,8 @@ impl Mode {
             Mode::Capture => "area",
             Mode::Clipboard => "clipboard",
             Mode::Wallpaper => "image",
+            Mode::Processes => "cpu",
+            Mode::Color => "palette",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -201,6 +215,21 @@ enum Row {
     ClipDo(ClipDo),
     /// A wallpaper file from `self.wallpapers`.
     Wallpaper(usize),
+    /// A running user process from `self.procs`.
+    Proc(usize),
+    /// Launch interactive screen color picker via niri IPC.
+    ColorPick,
+    /// A recently picked RGB color (Return copies `#rrggbb`, Shift+Return copies `rgb(...)`).
+    ColorRecent([u8; 3]),
+}
+
+/// Snapshot of a running user process for `/ps` mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProcInfo {
+    pid: u32,
+    name: String,
+    cmdline: String,
+    rss_mb: u64,
 }
 
 /// What is done to the clipboard's history from its rows.
@@ -287,6 +316,8 @@ pub enum Done {
     Clip(ClipDo),
     /// Set a wallpaper path, then close.
     Wallpaper(std::path::PathBuf),
+    /// Close the launcher and invoke niri's interactive `PickColor`.
+    PickColor,
 }
 
 #[derive(Default)]
@@ -314,6 +345,15 @@ pub struct Launcher {
     ask_rates: bool,
     /// Optional target currency code for single-currency shorthand (e.g. `"EUR"`).
     pub default_currency: String,
+    /// Pinned and hidden desktop entry IDs from `[launcher]`.
+    pub pinned: Vec<String>,
+    pub hidden: Vec<String>,
+    /// Running user processes populated when entering `/ps` mode.
+    procs: Vec<ProcInfo>,
+    /// Armed process kill confirmation `(pid, force_sigkill)`.
+    confirm_kill: Option<(u32, bool)>,
+    /// Recently picked screen colors (newest first) for `/color`.
+    pub recent_colors: Vec<[u8; 3]>,
     /// A script's lines being chosen from, while they are.
     pub dmenu: Option<Dmenu>,
     /// The modes made of scripts, as the config has them.
@@ -345,6 +385,116 @@ pub struct Launcher {
     /// What may be captured now: the recording going on or not, a recorder
     /// there or not.
     pub capture: crate::shot::Offer,
+}
+
+/// Lists running user-space processes owned by the current effective UID,
+/// sorted by resident memory descending.
+fn list_user_processes() -> Vec<ProcInfo> {
+    let my_pid = std::process::id();
+    let my_uid = std::fs::read_to_string("/proc/self/status").ok().and_then(|text| {
+        text.lines()
+            .find(|l| l.starts_with("Uid:"))
+            .and_then(|l| l.split_whitespace().nth(2).or_else(|| l.split_whitespace().nth(1)))
+            .and_then(|s| s.parse::<u32>().ok())
+    });
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if pid == my_pid {
+            continue;
+        }
+        let dir = entry.path();
+        let Ok(raw_cmd) = std::fs::read(dir.join("cmdline")) else {
+            continue;
+        };
+        if raw_cmd.is_empty() {
+            continue;
+        }
+        let Ok(status) = std::fs::read_to_string(dir.join("status")) else {
+            continue;
+        };
+        let mut name = String::new();
+        let mut uid = None;
+        let mut rss_kb = 0u64;
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Name:") {
+                name = rest.trim().to_owned();
+            } else if let Some(rest) = line.strip_prefix("Uid:") {
+                uid = rest
+                    .split_whitespace()
+                    .nth(1)
+                    .or_else(|| rest.split_whitespace().next())
+                    .and_then(|s| s.parse::<u32>().ok());
+            } else if let Some(rest) = line.strip_prefix("VmRSS:") {
+                rss_kb = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+            }
+        }
+        if my_uid.is_some() && uid != my_uid {
+            continue;
+        }
+        let cmdline: String = raw_cmd
+            .split(|&b| b == 0)
+            .filter(|part| !part.is_empty())
+            .map(|part| String::from_utf8_lossy(part))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if name.is_empty() {
+            continue;
+        }
+        out.push(ProcInfo {
+            pid,
+            name,
+            cmdline,
+            rss_mb: rss_kb / 1024,
+        });
+    }
+    out.sort_by(|a, b| b.rss_mb.cmp(&a.rss_mb).then_with(|| a.pid.cmp(&b.pid)));
+    out
+}
+
+/// Formats `[r, g, b]` as `#rrggbb`, `rgb(r, g, b)`, and `hsl(h, s%, l%)`.
+pub fn format_color([r, g, b]: [u8; 3]) -> (String, String, String) {
+    let hex = format!("#{r:02x}{g:02x}{b:02x}");
+    let rgb = format!("rgb({r}, {g}, {b})");
+    let rf = f32::from(r) / 255.0;
+    let gf = f32::from(g) / 255.0;
+    let bf = f32::from(b) / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    let (h, s) = if d.abs() < 1e-6 {
+        (0.0, 0.0)
+    } else {
+        let s = d / (1.0 - (2.0 * l - 1.0).abs());
+        let mut h = if (max - rf).abs() < 1e-6 {
+            ((gf - bf) / d) % 6.0
+        } else if (max - gf).abs() < 1e-6 {
+            (bf - rf) / d + 2.0
+        } else {
+            (rf - gf) / d + 4.0
+        } * 60.0;
+        if h < 0.0 {
+            h += 360.0;
+        }
+        (h, s)
+    };
+    let hsl = format!(
+        "hsl({:.0}, {:.0}%, {:.0}%)",
+        h.round(),
+        (s * 100.0).round(),
+        (l * 100.0).round()
+    );
+    (hex, rgb, hsl)
 }
 
 /// Seconds since the epoch.
@@ -391,6 +541,8 @@ impl Launcher {
         self.windows = windows;
         self.launches = Launches::load();
         self.mode = None;
+        self.confirm_kill = None;
+        self.procs.clear();
         self.query = String::new();
         self.typed(text.to_owned());
         self.focus_search = true;
@@ -406,6 +558,8 @@ impl Launcher {
         self.stop_listing();
         self.view = size;
         self.mode = None;
+        self.confirm_kill = None;
+        self.procs.clear();
         self.query = String::new();
         let chosen = dmenu
             .select
@@ -482,12 +636,17 @@ impl Launcher {
         });
         if let Some((mode, prefix)) = mode {
             self.mode = Some(mode);
+            self.confirm_kill = None;
+            if mode == Mode::Processes {
+                self.procs = list_user_processes();
+            }
             self.query = text[prefix + 1..].to_owned();
             // The search shows what is left: it is described anew.
             self.stale = true;
             // Its search is a new one, to type on in.
             self.focus_search = true;
         } else {
+            self.confirm_kill = None;
             self.query = text;
         }
         self.find();
@@ -524,9 +683,16 @@ impl Launcher {
             None => {
                 let mut rows: Vec<Row> = self.sum(&query).into_iter().collect();
                 rows.extend(
-                    search::search(self.apps.now(), &query, &self.launches, &[], &[], now())
-                        .into_iter()
-                        .map(Row::App),
+                    search::search(
+                        self.apps.now(),
+                        &query,
+                        &self.launches,
+                        &self.pinned,
+                        &self.hidden,
+                        now(),
+                    )
+                    .into_iter()
+                    .map(Row::App),
                 );
                 if !query.is_empty() {
                     rows.extend(
@@ -581,6 +747,38 @@ impl Launcher {
                     })
                     .map(|(at, _)| Row::Wallpaper(at))
                     .collect()
+            }
+            Some(Mode::Processes) => {
+                let lowered = query.to_lowercase();
+                self.procs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| {
+                        lowered.is_empty()
+                            || p.pid.to_string().contains(&lowered)
+                            || fit(&p.name.to_lowercase(), &lowered) > 0
+                            || fit(&p.cmdline.to_lowercase(), &lowered) > 0
+                    })
+                    .map(|(at, _)| Row::Proc(at))
+                    .collect()
+            }
+            Some(Mode::Color) => {
+                let lowered = query.to_lowercase();
+                let mut rows = Vec::new();
+                if lowered.is_empty() || "pick color from screen".contains(&lowered) {
+                    rows.push(Row::ColorPick);
+                }
+                for &rgb in &self.recent_colors {
+                    let (hex, rgb_s, hsl_s) = format_color(rgb);
+                    if lowered.is_empty()
+                        || hex.contains(&lowered)
+                        || rgb_s.contains(&lowered)
+                        || hsl_s.contains(&lowered)
+                    {
+                        rows.push(Row::ColorRecent(rgb));
+                    }
+                }
+                rows
             }
             Some(Mode::Custom(at)) => self.listed_found(at, &query),
         };
@@ -941,12 +1139,46 @@ impl Launcher {
                 Some(path) => Done::Wallpaper(path.clone()),
                 None => Done::Close,
             },
+            Row::Proc(at) => self.signal_proc(at, false),
+            Row::ColorPick => Done::PickColor,
+            Row::ColorRecent(rgb) => Done::Copy(format_color(rgb).0),
         }
+    }
+
+    /// Two-step confirmation to signal a process in `/ps` mode.
+    fn signal_proc(&mut self, at: usize, force: bool) -> Done {
+        let Some(proc) = self.procs.get(at) else {
+            return Done::Nothing;
+        };
+        let pid = proc.pid;
+        if self.confirm_kill == Some((pid, force)) {
+            self.confirm_kill = None;
+            let sig = if force { "-KILL" } else { "-TERM" };
+            let _ = std::process::Command::new("kill")
+                .args([sig, &pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            self.procs.retain(|p| p.pid != pid);
+            let chosen = self.chosen;
+            self.find();
+            self.chosen = chosen.min(self.rows.len().saturating_sub(1));
+            self.stale = true;
+            return Done::Redraw;
+        }
+        self.confirm_kill = Some((pid, force));
+        self.stale = true;
+        Done::Redraw
     }
 
     /// Enters `mode`, clearing any `/` prefix typed so far.
     fn turn(&mut self, mode: Mode) {
         self.mode = Some(mode);
+        self.confirm_kill = None;
+        if mode == Mode::Processes {
+            self.procs = list_user_processes();
+        }
         self.focus_search = true;
         if self.query.starts_with('/') {
             self.query.clear();
@@ -1122,6 +1354,36 @@ impl Launcher {
                 mode.name(&self.custom),
                 Some(mode.about(&self.custom)),
             ),
+            Row::Proc(at) => match self.procs.get(at) {
+                Some(proc) => {
+                    let sub = match self.confirm_kill {
+                        Some((pid, false)) if pid == proc.pid => {
+                            "Press Return again to terminate (SIGTERM) · Shift+Return to force kill".into()
+                        }
+                        Some((pid, true)) if pid == proc.pid => {
+                            "Press Shift+Return again to force kill (SIGKILL)".into()
+                        }
+                        _ => format!("PID {} \u{b7} {} MiB \u{b7} {}", proc.pid, proc.rss_mb, proc.cmdline),
+                    };
+                    (None, "cpu", proc.name.clone(), Some(sub))
+                }
+                None => (None, "cpu", String::new(), None),
+            },
+            Row::ColorPick => (
+                None,
+                "palette",
+                "Pick color from screen".into(),
+                Some("Click any pixel on screen to copy #rrggbb".into()),
+            ),
+            Row::ColorRecent(rgb) => {
+                let (hex, rgb_s, hsl_s) = format_color(rgb);
+                (
+                    None,
+                    "palette",
+                    hex,
+                    Some(format!("{rgb_s} \u{b7} {hsl_s} \u{b7} Shift+Return copies RGB")),
+                )
+            }
         };
         let face = match icon.and_then(|icon| self.icon(&icon)) {
             Some(picture) => Face::Picture(picture),
@@ -1316,6 +1578,22 @@ impl Launcher {
                     self.launches.save();
                     return Done::Copy(glyph);
                 }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Proc(_))) =>
+                {
+                    let Some(Row::Proc(at)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return self.signal_proc(*at, true);
+                }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::ColorRecent(_))) =>
+                {
+                    let Some(Row::ColorRecent(rgb)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return Done::Copy(format_color(*rgb).1);
+                }
                 Keysym::Return | Keysym::KP_Enter => {
                     // Lines none fits, or a password: what is typed is the
                     // answer, where it may be.
@@ -1331,6 +1609,9 @@ impl Launcher {
                 _ => None,
             };
             if let Some(to) = to {
+                if to != self.chosen {
+                    self.confirm_kill = None;
+                }
                 self.chosen = to;
                 self.panel.tree.reveal_row(("hits", self.mode), to);
                 self.stale = true;
@@ -1446,6 +1727,12 @@ impl Launcher {
                         .and_then(|n| n.to_str())
                         .unwrap_or("")
                 ),
+                Row::Proc(at) => self
+                    .procs
+                    .get(*at)
+                    .map_or_else(String::new, |p| format!("ps:{}:{}", p.pid, p.name)),
+                Row::ColorPick => "color:pick".into(),
+                Row::ColorRecent(rgb) => format!("color:{}", format_color(*rgb).0),
             })
             .collect();
         let shape = self.panel.shape();

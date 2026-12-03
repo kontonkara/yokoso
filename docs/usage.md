@@ -21,6 +21,9 @@ The bar sits at the top or bottom of your screen (`bar.position`, with optional 
 | `notifications` | Bell with unread count and quiet state. Click opens notification history; middle-click toggles quiet mode (Do Not Disturb). |
 | `clipboard` | Optional clipboard shortcut. Click opens the launcher in `/clip` mode; middle-click pauses or resumes clipboard recording. |
 | `units` | Failed systemd units indicator (system and user). Hidden when no units are failed; click opens the failed units popup (restart, clear, inline journal logs); middle-click copies the list. |
+| `system` | Optional CPU, memory, and temperature monitor (polled only when placed on the bar). Click opens detailed stats (CPU, RAM, swap, CPU temp, load average, uptime). |
+| `title` | Optional active focused window title. |
+| `locks` | Optional Caps Lock / Num Lock indicator (hidden when both locks are off). |
 | `session` | Power button that opens the session menu. |
 
 Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
@@ -34,7 +37,7 @@ While screen recording is active, a red recording indicator appears automaticall
 Open with `yokoso control toggle` or by clicking the control module on the bar.
 
 - **Quick sliders** for output volume and screen brightness.
-- **Quick tiles** (configurable via `control.tiles`): Wi-Fi, Bluetooth, Airplane mode, Night light, Power profile, and Keep awake (inhibits both yokoso idle timers and logind suspend).
+- **Quick tiles** (configurable via `control.tiles`, `large` 2/row or `small` 3/row via `control.size`): Wi-Fi, Bluetooth, Airplane mode, Night light, Power profile, Keep awake, and Game mode (disables blur/animations, silences toasts, keeps awake, with optional fullscreen auto-trigger).
 - **Sub-pages** for full Wi-Fi network scanning/joining, Bluetooth pairing/connection management, per-stream PipeWire sound mixer, power profile selection, and night light schedule/temperature.
 
 ## Launcher
@@ -53,6 +56,8 @@ Default search finds desktop applications, evaluates math expressions and curren
 | Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
 | Clipboard | `/clip` | Browse, search, copy (`Return`), direct-paste (`Ctrl+Return`), pin (`Ctrl+P`), delete (`Shift+Return`), pause, or clear text and image clipboard history. |
 | Wallpapers | `/wall` | Browse and apply wallpapers from `wallpaper.folder` (or the current wallpaper's directory) with smooth cross-fade. |
+| Processes | `/ps` | Inspect running user processes sorted by memory; press `Return` twice for `SIGTERM`, `Shift+Return` twice for `SIGKILL`. |
+| Color | `/color` | Pick any pixel color from the screen via niri (`PickColor`), copy `#rrggbb` (or `rgb(...)` with `Shift+Return` from recent colors). |
 
 You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
 

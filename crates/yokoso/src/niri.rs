@@ -447,6 +447,44 @@ pub fn listen(send: impl Fn(Event) -> bool + Send + 'static) {
     }
 }
 
+/// Parses a niri `PickColor` IPC reply into 8-bit RGB channels.
+fn parse_picked_color(reply: &str) -> Option<[u8; 3]> {
+    let val: Value = serde_json::from_str(reply).ok()?;
+    let rgb = val.get("Ok")?.get("PickedColor")?.get("rgb")?.as_array()?;
+    if rgb.len() < 3 {
+        return None;
+    }
+    let ch = |i: usize| -> Option<u8> {
+        let v = rgb.get(i)?.as_f64()?;
+        Some((v.clamp(0.0, 1.0) * 255.0).round() as u8)
+    };
+    Some([ch(0)?, ch(1)?, ch(2)?])
+}
+
+/// Asks niri to interactively pick a pixel color from the screen on a worker
+/// thread, invoking `send` with `[r, g, b]` or `None` if cancelled.
+pub fn pick_color(send: impl FnOnce(Option<[u8; 3]>) + Send + 'static) {
+    let _ = std::thread::Builder::new().name("niri-color".into()).spawn(move || {
+        // Let the launcher surface finish closing before niri grabs the pointer.
+        std::thread::sleep(Duration::from_millis(160));
+        let Some(path) = socket() else {
+            send(None);
+            return;
+        };
+        let picked = UnixStream::connect(&path)
+            .and_then(|mut stream| {
+                stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+                writeln!(stream, "\"PickColor\"")?;
+                let mut reply = String::new();
+                BufReader::new(stream).read_line(&mut reply)?;
+                Ok(reply)
+            })
+            .ok()
+            .and_then(|reply| parse_picked_color(&reply));
+        send(picked);
+    });
+}
+
 /// Asks niri to do `action`, as its IPC spells it, on a thread of its own:
 /// the interface never waits on it.
 pub fn act(action: Value) {

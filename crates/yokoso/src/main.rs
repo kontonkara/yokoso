@@ -140,21 +140,29 @@ fn apps(query: Option<&String>) {
     let mut apps = apps::Apps::default();
     let apps = apps.now();
     let mut out = std::io::stdout().lock();
+    let cfg = config::load(&config::dir()).unwrap_or_default();
     let lines: Vec<String> = match query {
         None => apps
             .iter()
             .map(|app| format!("{}\t{}\t{}", app.id, app.name, app.exec.join(" ")))
             .collect(),
-        Some(query) => search::search(apps, query, &search::Launches::load(), &[], &[], now())
-            .into_iter()
-            .map(|hit| match hit {
-                search::Hit::App(at) => format!("{}\t{}", apps[at].id, apps[at].name),
-                search::Hit::Action(at, number) => {
-                    let (app, action) = (&apps[at], &apps[at].actions[number]);
-                    format!("{}/{}\t{} — {}", app.id, action.id, app.name, action.name)
-                }
-            })
-            .collect(),
+        Some(query) => search::search(
+            apps,
+            query,
+            &search::Launches::load(),
+            &cfg.launcher.pinned,
+            &cfg.launcher.hidden,
+            now(),
+        )
+        .into_iter()
+        .map(|hit| match hit {
+            search::Hit::App(at) => format!("{}\t{}", apps[at].id, apps[at].name),
+            search::Hit::Action(at, number) => {
+                let (app, action) = (&apps[at], &apps[at].actions[number]);
+                format!("{}/{}\t{} — {}", app.id, action.id, app.name, action.name)
+            }
+        })
+        .collect(),
     };
     for line in lines {
         // Read by something that stopped reading, as head: done.
