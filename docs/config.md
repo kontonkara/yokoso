@@ -153,6 +153,7 @@ action = "through"
 | --- | --- | --- | --- |
 | `launcher.terminal` | string | `""` | Command prefix for terminal apps (e.g. `"kitty -e"`). Empty uses `xdg-terminal-exec` or the first installed terminal. |
 | `launcher.web` | string | `"https://duckduckgo.com/?q=%s"` | URL template for `?` web search (`%s` is replaced with the query). |
+| `launcher.currency` | string | `""` | Optional target currency code (e.g. `"EUR"`, `"USD"`) for single-currency shorthand like `100 usd` or `$50`. |
 
 ### `[[launcher.modes]]`
 

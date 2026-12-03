@@ -1101,6 +1101,9 @@ pub struct Launcher {
     pub terminal: String,
     /// Where `?` searches the web: an address with `%s` for the words.
     pub web: String,
+    /// Default target currency code (e.g. `"EUR"`, `"USD"`) for single-currency
+    /// shorthand queries like `100 usd` or `$50`. Empty requires both currencies.
+    pub currency: String,
     /// Modes made of scripts, each reached via `/<name> `.
     #[serde(deserialize_with = "modes")]
     pub modes: Vec<Custom>,
@@ -1111,6 +1114,7 @@ impl Default for Launcher {
         Self {
             terminal: String::new(),
             web: "https://duckduckgo.com/?q=%s".into(),
+            currency: String::new(),
             modes: Vec::new(),
         }
     }

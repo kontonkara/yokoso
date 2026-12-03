@@ -58,6 +58,8 @@ pub enum Message {
     Niri(niri::Event),
     /// What `qalc` made of what the launcher asked of it.
     Qalc(String, Option<String>),
+    /// Fresh currency exchange rates fetched in the background.
+    CurrencyRates(Option<crate::currency::Rates>),
     /// The lines a mode of the launcher made of scripts listed.
     Listed(crate::modes::Listed),
     Power(upower::Power),
@@ -2104,6 +2106,7 @@ impl Bar {
         };
         self.launcher.terminal = self.config.launcher.terminal.clone();
         self.launcher.web = self.config.launcher.web.clone();
+        self.launcher.default_currency = self.config.launcher.currency.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
         self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
         self.launcher.wallpapers = crate::wallpaper::resolve_folder(&self.config.wallpaper)
@@ -2231,6 +2234,13 @@ impl Bar {
     /// script mode lists, wallpaper thumbnails; the answers come back as
     /// messages, the launcher never waiting on them.
     fn launcher_threads(&mut self, ui: &mut Ui<Self>) {
+        if self.launcher.take_rates() {
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("currency".into()).spawn(move || {
+                let rates = crate::currency::fetch();
+                let _ = sender.send(Message::CurrencyRates(rates));
+            });
+        }
         if let Some(asked) = self.launcher.take_qalc() {
             let sender = ui.sender();
             let _ = std::thread::Builder::new().name("qalc".into()).spawn(move || {
@@ -2659,7 +2669,7 @@ impl Shell for Bar {
             Message::Media(_) | Message::MediaArt(..) => "media",
             Message::Notes(_) => "notifications",
             Message::Brightness(_) => "brightness",
-            Message::Qalc(..) => "launcher",
+            Message::Qalc(..) | Message::CurrencyRates(_) => "launcher",
             Message::Wallpaper(_) => "wallpaper",
             Message::Control(_) => "control",
             Message::Polkit(_) => "polkit",
@@ -2839,6 +2849,12 @@ impl Shell for Bar {
             Message::SessionCan(can) => self.session_can(ui, can),
             Message::Qalc(asked, answer) => {
                 self.launcher.qalc_answered(asked, answer);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
+                }
+            }
+            Message::CurrencyRates(rates) => {
+                self.launcher.set_rates(rates);
                 if let Some(output) = self.launcher_on {
                     ui.dirty(Place::Launcher(output));
                 }

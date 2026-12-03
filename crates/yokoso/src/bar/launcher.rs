@@ -306,6 +306,14 @@ pub struct Launcher {
     /// What `qalc` made of what was typed, and what is to be asked of it.
     qalc: Option<(String, String)>,
     ask_qalc: Option<String>,
+    /// Cached exchange rates for built-in currency conversion, loaded lazily.
+    rates: Option<crate::currency::Rates>,
+    rates_loaded: bool,
+    rates_fetching: bool,
+    rates_failed_at: Option<u64>,
+    ask_rates: bool,
+    /// Optional target currency code for single-currency shorthand (e.g. `"EUR"`).
+    pub default_currency: String,
     /// A script's lines being chosen from, while they are.
     pub dmenu: Option<Dmenu>,
     /// The modes made of scripts, as the config has them.
@@ -652,8 +660,8 @@ impl Launcher {
         }
     }
 
-    /// The sum `query` is, worked out here, or by `qalc` as it answered;
-    /// asked of `qalc` where this can't read it and it may.
+    /// Evaluates arithmetic, built-in currency conversions, or falls back to
+    /// `qalc` (units) where installed.
     fn sum(&mut self, query: &str) -> Option<Row> {
         if let Some(value) = crate::calc::eval(query) {
             let result = crate::calc::show(value);
@@ -662,6 +670,9 @@ impl Launcher {
                 about: format!("{query} · Return copies"),
                 copy: result,
             });
+        }
+        if let Some(row) = self.currency_sum(query) {
+            return Some(row);
         }
         if let Some((asked, answer)) = &self.qalc
             && asked == query
@@ -676,6 +687,67 @@ impl Launcher {
             self.ask_qalc = Some(query.to_owned());
         }
         None
+    }
+
+    /// Evaluates a currency conversion using cached exchange rates, requesting
+    /// a lazy background refresh when the cache is missing or stale.
+    fn currency_sum(&mut self, query: &str) -> Option<Row> {
+        let mut req = crate::currency::parse(query, &self.default_currency, self.rates.as_ref());
+        if !self.rates_loaded && req.is_some() {
+            self.rates = crate::currency::Rates::load();
+            self.rates_loaded = true;
+            req = crate::currency::parse(query, &self.default_currency, self.rates.as_ref());
+        }
+        let req = req?;
+        let ts = now();
+        let needs_fetch = self.rates.as_ref().is_none_or(|r| r.is_stale(ts));
+        let cooled_down = self.rates_failed_at.is_none_or(|at| ts.saturating_sub(at) >= 60);
+        if needs_fetch && !self.rates_fetching && cooled_down {
+            self.ask_rates = true;
+            self.rates_fetching = true;
+        }
+        if let Some(rates) = &self.rates
+            && let Some(conv) = crate::currency::convert(&req, rates)
+        {
+            return Some(Row::Calc {
+                shown: conv.shown,
+                about: conv.about,
+                copy: conv.copy,
+            });
+        }
+        if self.rates_fetching {
+            return Some(Row::Calc {
+                shown: "Fetching exchange rates…".into(),
+                about: format!("{} \u{2192} {}", req.from, req.to),
+                copy: String::new(),
+            });
+        }
+        None
+    }
+
+    /// Whether a background exchange-rate fetch should be spawned now: once.
+    pub fn take_rates(&mut self) -> bool {
+        std::mem::take(&mut self.ask_rates)
+    }
+
+    /// Applies the result of a background exchange-rate fetch.
+    pub fn set_rates(&mut self, rates: Option<crate::currency::Rates>) {
+        self.rates_fetching = false;
+        if let Some(rates) = rates {
+            self.rates = Some(rates);
+            self.rates_loaded = true;
+            self.rates_failed_at = None;
+            if self.panel.open {
+                self.find();
+                self.stale = true;
+            }
+        } else {
+            self.rates_failed_at = Some(now());
+            if self.panel.open {
+                self.find();
+                self.stale = true;
+            }
+        }
     }
 
     /// The clipboard's history changed: its rows are found again where
@@ -831,6 +903,7 @@ impl Launcher {
                 self.turn(mode);
                 Done::Redraw
             }
+            Row::Calc { copy, .. } if copy.is_empty() => Done::Nothing,
             Row::Calc { copy, .. } => Done::Copy(copy),
             Row::Capture(at) => match self.capture.rows().into_iter().nth(at) {
                 Some(entry) => Done::Shot(entry.ask),

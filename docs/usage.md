@@ -43,7 +43,7 @@ Open with `yokoso control toggle` or by clicking the control module on the bar.
 
 Open with `yokoso launcher toggle` or click the launcher button on the bar.
 
-Default search finds desktop applications, evaluates math expressions inline, and lists matching open windows. Type `> <cmd>` to run a shell command, `? <query>` to search the web using `launcher.web`, or `/` to browse specialized slash-modes (press `Tab` or `Return` to enter a mode, `BackSpace` on an empty query to return to default search):
+Default search finds desktop applications, evaluates math expressions and currency conversions (e.g. `100 usd to eur`, `$50 rub`) inline, and lists matching open windows. Type `> <cmd>` to run a shell command, `? <query>` to search the web using `launcher.web`, or `/` to browse specialized slash-modes (press `Tab` or `Return` to enter a mode, `BackSpace` on an empty query to return to default search):
 
 | Mode | Prefix | Purpose |
 | --- | --- | --- |

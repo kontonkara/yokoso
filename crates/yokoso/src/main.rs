@@ -10,6 +10,7 @@ mod bluez;
 mod calc;
 mod clip;
 mod config;
+mod currency;
 mod demo;
 mod face;
 mod files;

@@ -151,6 +151,17 @@ sleep 0.3
 wtype -k Escape
 until_shown 0
 
+# Built-in currency conversion using cached rates (no network required).
+mkdir -p "$XDG_CACHE_HOME/yokoso"
+printf '{"fetched":%s,"rates":{"USD":1.0,"EUR":0.92,"RUB":90.0}}\n' "$(date +%s)" >"$XDG_CACHE_HOME/yokoso/rates.json"
+"$binary" launcher open "100 usd to eur"
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits[0]')" = "calc:92.00" ] || fail "currency conversion gave $(launcher 'hits[0]')"
+wtype -k Return
+until_shown 0
+[ "$(wl-paste --no-newline)" = "92.00" ] || fail "currency copied $(wl-paste --no-newline)"
+
 # Emoji: by name; Return copies it (and types it, where wtype is); picked,
 # it comes first after.
 "$binary" launcher open "/emoji party popper"
