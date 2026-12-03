@@ -31,7 +31,7 @@ The Home Manager module installs `yokoso` and generates `$XDG_CONFIG_HOME/yokoso
 }
 ```
 
-Changes made inside `yokoso settings` are written to `overrides.toml` beside `config.toml` and never conflict with Home Manager. Its **About** page can copy your overrides as Nix or TOML.
+Changes made inside `yokoso settings` are written to `overrides.toml` beside `config.toml` and never conflict with Home Manager. Its **Export & About** page shows a live Nix or TOML preview and copies your overrides with one click.
 
 ### NixOS (PAM lock screen and greetd greeter)
 
@@ -105,7 +105,7 @@ yokoso writes window and layer rules it needs (floating the settings window, pla
 include optional=true "~/.local/state/yokoso/niri.kdl"
 ```
 
-When using compositor background blur (`[look]` `blur` / `bar_blur` / `toast_blur`), blur radius and passes are controlled by niri's global `blur { ... }` block (for lightweight integrated GPUs, `passes 1; offset 2.5; noise 0.0; saturation 1.2;` keeps glass crisp and cheap).
+When using compositor background blur (`[look]` `blur` / `bar_blur` / `toast_blur` / `settings_blur`), blur radius and passes are controlled by niri's global `blur { ... }` block (for lightweight integrated GPUs, `passes 1; offset 2.5; noise 0.0; saturation 1.2;` keeps glass crisp and cheap).
 
 Recommended niri keybindings:
 

@@ -1541,9 +1541,19 @@ pub struct Greeter {
     pub session: String,
     /// The people of this machine in a list beside the user's name.
     pub show_users: bool,
+    /// Remember the last logged-in user and session across logins.
+    pub remember: bool,
     /// More directories of session entries, besides `wayland-sessions` in
     /// the data directories.
     pub session_dirs: Vec<String>,
+    /// Preferred output connector or description to show the greeter on.
+    pub output: String,
+    /// Seconds of inactivity before fading the screen to black (`0` disables).
+    pub idle: u64,
+    /// Show a Reboot to UEFI Firmware button when supported by logind.
+    pub firmware: bool,
+    /// Show a systemd-boot entry reboot menu when supported by logind and `bootctl`.
+    pub boot_entries: bool,
     /// UI scale multiplier (for kiosk compositors like cage that stay at 1x).
     pub scale: f32,
 }
@@ -1554,7 +1564,12 @@ impl Default for Greeter {
             user: String::new(),
             session: String::new(),
             show_users: true,
+            remember: true,
             session_dirs: Vec::new(),
+            output: String::new(),
+            idle: 120,
+            firmware: false,
+            boot_entries: false,
             scale: 1.0,
         }
     }

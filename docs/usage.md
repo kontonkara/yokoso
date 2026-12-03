@@ -2,7 +2,7 @@
 
 ## The bar
 
-The bar sits at the top or bottom of your screen (`bar.position`, with optional `bar.auto_hide`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
+The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as `whole`, `islands`, or `capsules`, with optional `bar.auto_hide`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
 
 | Module | Click / Wheel / Middle-click |
 | --- | --- |
@@ -88,7 +88,7 @@ yokoso implements `org.freedesktop.Notifications`. If another notification daemo
 
 The **OSD** appears briefly at the configured edge (`osd.position`, `bottom` or `top`) of the main screen when volume, microphone, audio output, brightness, keyboard layout, or power profile changes. Pointer events pass through it.
 
-Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, `real_blur`, `opacity`) uses `ext-background-effect-v1`, and optional UI feedback sounds (`[sounds]`) play via `pw-play`.
+Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, `settings_blur`, `real_blur`, `opacity`) uses `ext-background-effect-v1`, typography and sizing scale via `look.font`, `look.font_size`, and `look.scale`, and optional UI feedback sounds (`[sounds]`) play via `pw-play`.
 
 ## Lock screen, idle, and session menu
 
@@ -102,7 +102,8 @@ Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, 
 
 `yokoso greeter` is a fullscreen login screen for `greetd`. It shares the lock screen's layout (clock, date, hostname, battery indicator, per-user avatar and blurred backdrop, password reveal toggle, keyboard layout indicator, and power buttons with two-click confirmation).
 
-- On multi-monitor setups, press `F4` to cycle which output displays the greeter.
+- On multi-monitor setups, set `greeter.output` to pin a preferred monitor or press `F4` to cycle which output displays the greeter.
+- Optional `greeter.idle` fades the screen to black after inactivity (`0` disables), `greeter.firmware` adds a two-click Reboot to UEFI button, and `greeter.boot_entries` adds a systemd-boot entry selector.
 - Unavailable power actions (e.g. suspend when disabled by logind) and single-choice user/session pickers are hidden automatically.
 
 ## Settings window
@@ -111,4 +112,4 @@ Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, 
 
 Open with `yokoso settings [page|key]`, e.g. `yokoso settings look` or `yokoso settings bar.height`.
 
-All changes apply live and are saved to `$XDG_CONFIG_HOME/yokoso/overrides.toml`. The **About** page lets you export overrides as Nix or TOML and reset `overrides.toml` back to your base `config.toml`.
+All changes apply live and are saved to `$XDG_CONFIG_HOME/yokoso/overrides.toml`. Pages with active overrides show an indicator dot in the grouped sidebar, and the **Export & About** footer shows a live Nix or TOML preview of `overrides.toml` with one-click copy and reset back to `config.toml`.

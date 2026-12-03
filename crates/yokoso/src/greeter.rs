@@ -48,8 +48,8 @@ pub enum Place {
 pub enum Message {
     /// greetd's answer to what was asked last, or why none came.
     Greetd(Result<Response, String>),
-    /// What logind lets be done: suspend, restart, power off.
-    Power([bool; 3]),
+    /// What logind lets be done: suspend, restart, power off, UEFI firmware, and boot entries.
+    Power(power::Capabilities),
     /// Battery state from UPower for the top-right status strip.
     Battery(Power),
     /// Blurred wallpaper backdrop, when configured and readable.
@@ -74,6 +74,12 @@ pub enum Msg {
     Session(usize),
     /// Suspend, restart or power off, by its place.
     Power(usize),
+    /// Reboot to UEFI firmware setup (two-click confirmed).
+    Firmware,
+    /// Select a systemd-boot entry to arm for one-shot reboot.
+    BootEntry(usize),
+    /// Confirm rebooting into the armed systemd-boot entry.
+    BootEntryConfirm,
 }
 
 /// A session to start: an entry of a `wayland-sessions` directory.
@@ -231,6 +237,14 @@ mod power {
         ("CanPowerOff", "PowerOff"),
     ];
 
+    /// What logind and systemd-boot allow on this machine.
+    #[derive(Clone, Debug, Default)]
+    pub struct Capabilities {
+        pub actions: [bool; 3],
+        pub firmware: bool,
+        pub boot_entries: Vec<(String, String)>,
+    }
+
     async fn manager(bus: &Connection) -> zbus::Result<Proxy<'static>> {
         Proxy::new(
             bus,
@@ -241,21 +255,70 @@ mod power {
         .await
     }
 
+    /// Parses `bootctl list --json=short` into `(id, title)` entries.
+    pub fn parse_boot_entries(raw: &str) -> Vec<(String, String)> {
+        let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return Vec::new();
+        };
+        items
+            .into_iter()
+            .filter_map(|item| {
+                let id = item.get("id")?.as_str()?.trim().to_owned();
+                if id.is_empty() {
+                    return None;
+                }
+                let title = item
+                    .get("showTitle")
+                    .or_else(|| item.get("title"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| id.clone(), str::to_owned);
+                Some((id, title))
+            })
+            .collect()
+    }
+
+    fn read_boot_entries() -> Vec<(String, String)> {
+        let Ok(out) = std::process::Command::new("bootctl")
+            .args(["list", "--json=short"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        parse_boot_entries(&String::from_utf8_lossy(&out.stdout))
+    }
+
     /// Whether logind lets each be done, without asking who it is.
-    pub fn can() -> [bool; 3] {
+    pub fn can(want_firmware: bool, want_entries: bool) -> Capabilities {
         zbus::block_on(async {
-            let mut can = [false; 3];
+            let mut caps = Capabilities::default();
             let Ok(bus) = Connection::system().await else {
-                return can;
+                return caps;
             };
             let Ok(manager) = manager(&bus).await else {
-                return can;
+                return caps;
             };
             for (at, (ask, _)) in WORDS.iter().enumerate() {
                 let answer: zbus::Result<String> = manager.call(*ask, &()).await;
-                can[at] = answer.is_ok_and(|answer| answer == "yes");
+                caps.actions[at] = answer.is_ok_and(|answer| answer == "yes");
             }
-            can
+            if want_firmware {
+                let answer: zbus::Result<String> = manager.call("CanRebootToFirmwareSetup", &()).await;
+                caps.firmware = answer.is_ok_and(|answer| answer == "yes");
+            }
+            if want_entries {
+                let answer: zbus::Result<String> = manager.call("CanRebootToBootLoaderEntry", &()).await;
+                if answer.is_ok_and(|answer| answer == "yes") {
+                    caps.boot_entries = read_boot_entries();
+                }
+            }
+            caps
         })
     }
 
@@ -266,6 +329,34 @@ mod power {
             Ok(())
         })
     }
+
+    pub fn act_firmware() -> zbus::Result<()> {
+        zbus::block_on(async {
+            let bus = Connection::system().await?;
+            let mgr = manager(&bus).await?;
+            mgr.call_method("SetRebootToFirmwareSetup", &(true,)).await?;
+            mgr.call_method("Reboot", &(false,)).await?;
+            Ok(())
+        })
+    }
+
+    pub fn act_boot_entry(id: &str) -> zbus::Result<()> {
+        zbus::block_on(async {
+            let bus = Connection::system().await?;
+            let mgr = manager(&bus).await?;
+            mgr.call_method("SetRebootToBootLoaderEntry", &(id,)).await?;
+            mgr.call_method("Reboot", &(false,)).await?;
+            Ok(())
+        })
+    }
+}
+
+/// Armed power or reboot target waiting for a confirming second click.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Armed {
+    Power(usize),
+    Firmware,
+    BootEntry(String, String),
 }
 
 /// What was asked of greetd, its answer still to come.
@@ -300,6 +391,13 @@ pub struct Greeter {
     told: Vec<(bool, String)>,
     /// What logind lets be done: suspend, restart, power off.
     power: [bool; 3],
+    /// Optional UEFI firmware reboot and systemd-boot entries.
+    want_firmware: bool,
+    want_boot_entries: bool,
+    firmware: bool,
+    boot_entries: Vec<(String, String)>,
+    /// Remember last logged-in user and session.
+    remember_last: bool,
     /// A wrong answer's shake: when it began, once a frame has seen it, and
     /// how far aside everything is now.
     shake: Option<Option<f64>>,
@@ -335,10 +433,11 @@ pub struct Greeter {
     reveal: bool,
     eye_rect: Cell<Option<Rect>>,
     submit_rect: Cell<Option<Rect>>,
-    /// Armed power button (index, monotonic timestamp) waiting for second click.
-    armed: Option<(usize, f64)>,
+    /// Armed power button (action, monotonic timestamp) waiting for second click.
+    armed: Option<(Armed, f64)>,
     now: f64,
-    /// Idle screen cover: fades to black after inactivity, wakes on input.
+    /// Idle screen cover: fades to black after inactivity (`None` disables), wakes on input.
+    idle_after: Option<f64>,
     last_activity: Option<f64>,
     idle: bool,
     idle_alpha: f32,
@@ -347,7 +446,8 @@ pub struct Greeter {
     user_shift: f32,
     user_fade: f32,
     sender: Option<channel::Sender<Message>>,
-    /// Currently chosen output index when cycling screens with F4.
+    /// Preferred output connector/description and currently chosen output index (F4).
+    preferred_output: String,
     screen_idx: usize,
     /// Configured UI scale multiplier (for kiosk compositors at 1x).
     scale: f32,
@@ -356,7 +456,7 @@ pub struct Greeter {
 impl Greeter {
     pub fn new(config: &crate::config::Config) -> Self {
         let greeter = &config.greeter;
-        let (last_user, last_session) = remembered();
+        let (last_user, last_session) = if greeter.remember { remembered() } else { (None, None) };
         let users = users(&std::fs::read_to_string("/etc/passwd").unwrap_or_default());
         let sessions = sessions(&session_dirs(&greeter.session_dirs));
         let by = |word: &str| {
@@ -403,6 +503,11 @@ impl Greeter {
             answer: String::new(),
             told: Vec::new(),
             power: [false; 3],
+            want_firmware: greeter.firmware,
+            want_boot_entries: greeter.boot_entries,
+            firmware: false,
+            boot_entries: Vec::new(),
+            remember_last: greeter.remember,
             shake: None,
             aside: 0.0,
             refused: 0,
@@ -429,6 +534,7 @@ impl Greeter {
             submit_rect: Cell::new(None),
             armed: None,
             now: 0.0,
+            idle_after: (greeter.idle > 0).then_some(greeter.idle as f64),
             last_activity: None,
             idle: false,
             idle_alpha: 0.0,
@@ -436,6 +542,7 @@ impl Greeter {
             user_shift: 0.0,
             user_fade: 1.0,
             sender: None,
+            preferred_output: greeter.output.clone(),
             screen_idx: 0,
             scale: greeter.scale,
         }
@@ -468,15 +575,28 @@ impl Greeter {
         if (shell.scale - 1.0).abs() > 1e-3 {
             ui.set_zoom(shell.scale);
         }
-        ui.fullscreen(Place::Screen);
+        let outputs = ui.outputs();
+        if !shell.preferred_output.is_empty()
+            && let Some((idx, out)) = outputs
+                .iter()
+                .enumerate()
+                .find(|(_, o)| o.name == shell.preferred_output || o.description.contains(&shell.preferred_output))
+        {
+            shell.screen_idx = idx;
+            ui.fullscreen_on(Place::Screen, out.id);
+        } else {
+            ui.fullscreen(Place::Screen);
+        }
         let sender = ui.sender();
         match crate::greetd::connect(move |answer| sender.send(Message::Greetd(answer)).is_ok()) {
             Ok(requests) => shell.requests = Some(requests),
             Err(error) => shell.told.push((true, error)),
         }
         let sender = ui.sender();
+        let want_fw = shell.want_firmware;
+        let want_entries = shell.want_boot_entries;
         let asked = std::thread::Builder::new().name("logind".into()).spawn(move || {
-            let _ = sender.send(Message::Power(power::can()));
+            let _ = sender.send(Message::Power(power::can(want_fw, want_entries)));
         });
         if let Err(error) = asked {
             tracing::warn!(%error, "no thread for logind");
@@ -641,6 +761,9 @@ impl Greeter {
 
     /// Who logged in and into what, kept for the next time.
     fn remember(&self) {
+        if !self.remember_last {
+            return;
+        }
         let path = state_path();
         let session = self
             .session
@@ -701,7 +824,7 @@ impl Greeter {
             Msg::Session(at) => self.session = Some(at).filter(|at| *at < self.sessions.len()),
             Msg::Power(at) => {
                 if self.power.get(at) == Some(&true) {
-                    if self.armed.is_some_and(|(who, _)| who == at) {
+                    if matches!(&self.armed, Some((Armed::Power(who), _)) if *who == at) {
                         self.armed = None;
                         let done = std::thread::Builder::new().name("logind".into()).spawn(move || {
                             if let Err(error) = power::act(at) {
@@ -712,8 +835,36 @@ impl Greeter {
                             tracing::warn!(%error, "no thread for logind");
                         }
                     } else {
-                        self.armed = Some((at, self.now));
+                        self.armed = Some((Armed::Power(at), self.now));
                     }
+                }
+            }
+            Msg::Firmware => {
+                if self.firmware {
+                    if matches!(&self.armed, Some((Armed::Firmware, _))) {
+                        self.armed = None;
+                        let _ = std::thread::Builder::new().name("logind".into()).spawn(move || {
+                            if let Err(error) = power::act_firmware() {
+                                tracing::warn!(%error, "logind refused firmware reboot");
+                            }
+                        });
+                    } else {
+                        self.armed = Some((Armed::Firmware, self.now));
+                    }
+                }
+            }
+            Msg::BootEntry(at) => {
+                if let Some((id, title)) = self.boot_entries.get(at).cloned() {
+                    self.armed = Some((Armed::BootEntry(id, title), self.now));
+                }
+            }
+            Msg::BootEntryConfirm => {
+                if let Some((Armed::BootEntry(id, _), _)) = self.armed.take() {
+                    let _ = std::thread::Builder::new().name("logind".into()).spawn(move || {
+                        if let Err(error) = power::act_boot_entry(&id) {
+                            tracing::warn!(%error, "logind refused boot entry reboot");
+                        }
+                    });
                 }
             }
         }
@@ -811,7 +962,7 @@ impl Greeter {
             let text = El::text(text.clone(), Type::Small).ink(if *wrong { Ink::Error } else { Ink::OnSurfaceVariant });
             El::row(0.0, vec![El::spacer(), text, El::spacer()]).width(Size::Fill(1.0))
         }));
-        let power: Vec<El<Msg>> = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
+        let mut power: Vec<El<Msg>> = [("sleep", "Suspend"), ("restart", "Restart"), ("power", "Power off")]
             .into_iter()
             .enumerate()
             .filter(|(at, _)| self.power[*at])
@@ -830,18 +981,60 @@ impl Greeter {
                 .tooltip(name)
             })
             .collect();
-        let armed_note = match self.armed.map(|(at, _)| at) {
-            Some(0) => "Press again to suspend",
-            Some(1) => "Press again to restart",
-            Some(2) => "Press again to power off",
-            _ => "",
-        };
+        if self.firmware {
+            power.push(
+                El::press(
+                    0.0,
+                    vec![El::spacer(), El::icon("tune").ink(Ink::OnSurface), El::spacer()],
+                    Some(Msg::Firmware),
+                )
+                .align(Align::Center)
+                .selected(true)
+                .pill()
+                .width(Size::Fixed(44.0))
+                .height(Size::Fixed(44.0))
+                .key("power-firmware")
+                .tooltip("Reboot to UEFI"),
+            );
+        }
+        if !self.boot_entries.is_empty() {
+            let titles: Vec<String> = self.boot_entries.iter().map(|(_, t)| t.clone()).collect();
+            power.push(
+                El::menu(titles, None, "Boot into…", Some(Msg::BootEntry))
+                    .height(Size::Fixed(44.0))
+                    .key("boot-entries"),
+            );
+        }
         let mut bottom = Vec::new();
         if !power.is_empty() {
-            if !armed_note.is_empty() {
-                bottom.push(El::text(armed_note, Type::Small).ink(Ink::Primary));
+            match self.armed.as_ref().map(|(what, _)| what) {
+                Some(Armed::Power(0)) => bottom.push(El::text("Press again to suspend", Type::Small).ink(Ink::Primary)),
+                Some(Armed::Power(1)) => bottom.push(El::text("Press again to restart", Type::Small).ink(Ink::Primary)),
+                Some(Armed::Power(2)) => {
+                    bottom.push(El::text("Press again to power off", Type::Small).ink(Ink::Primary));
+                }
+                Some(Armed::Firmware) => {
+                    bottom.push(El::text("Press again to reboot to UEFI", Type::Small).ink(Ink::Primary));
+                }
+                Some(Armed::BootEntry(_, title)) => {
+                    bottom.push(
+                        El::press(
+                            6.0,
+                            vec![
+                                El::icon("restart").ink(Ink::Primary),
+                                El::text(format!("Click to reboot into {title}"), Type::Small).ink(Ink::Primary),
+                            ],
+                            Some(Msg::BootEntryConfirm),
+                        )
+                        .selected(true)
+                        .pill()
+                        .padding(Edges::xy(12.0, 6.0))
+                        .key("boot-entry-confirm"),
+                    );
+                }
+                _ => {}
             }
-            bottom.push(El::row(sizes.gap, power).key("powers"));
+            bottom.push(El::row(sizes.gap, power).align(Align::Center).key("powers"));
         }
         let power_box = El::column(6.0, bottom).align(Align::Center);
         El::column(
@@ -894,8 +1087,7 @@ const OUTRO_FOR: f64 = 0.28;
 const ART_WAIT: f64 = 0.25;
 /// Seconds a power button stays armed waiting for a confirming second click.
 const ARM_FOR: f64 = 4.0;
-/// Idle cover: seconds until fade to black, fade-in (asleep) and fade-out (wake).
-const IDLE_AFTER: f64 = 120.0;
+/// Idle cover: fade-in (asleep) and fade-out (wake) durations.
 const IDLE_IN: f64 = 1.0;
 const IDLE_OUT: f64 = 0.15;
 /// User-switch horizontal slide/fade duration.
@@ -917,7 +1109,11 @@ impl Shell for Greeter {
     fn message(&mut self, ui: &mut Ui<Self>, message: Message) {
         match message {
             Message::Greetd(response) => self.answered(ui, response),
-            Message::Power(power) => self.power = power,
+            Message::Power(caps) => {
+                self.power = caps.actions;
+                self.firmware = caps.firmware;
+                self.boot_entries = caps.boot_entries;
+            }
             Message::Battery(battery) => {
                 if self.battery == battery {
                     return;
@@ -1007,9 +1203,12 @@ impl Shell for Greeter {
 
     fn wake(&self, _: Place) -> Option<Duration> {
         let tree_wake = self.tree.wake();
-        let idle_wake = if !self.started && !self.idle {
+        let idle_wake = if !self.started
+            && !self.idle
+            && let Some(after) = self.idle_after
+        {
             self.last_activity.map(|last| {
-                let left = (IDLE_AFTER - (self.now - last)).max(0.05);
+                let left = (after - (self.now - last)).max(0.05);
                 Duration::from_secs_f64(left)
             })
         } else {
@@ -1026,7 +1225,11 @@ impl Shell for Greeter {
         let last = *self.last_activity.get_or_insert(time.now);
         let speed = f64::from(self.theme.motion.speed.max(0.1));
         let mut moving = false;
-        if !self.started && !self.idle && (time.now - last) >= IDLE_AFTER {
+        if !self.started
+            && !self.idle
+            && let Some(after) = self.idle_after
+            && (time.now - last) >= after
+        {
             self.idle = true;
         }
         let target_idle = if self.idle { 1.0 } else { 0.0 };
@@ -1281,17 +1484,22 @@ impl Shell for Greeter {
             };
             frame.ring(av, av.h / 2.0, if refused || checking { 2.0 } else { 1.5 }, ring_color);
         }
-        if let Some((at, since)) = self.armed
-            && let Some(rect) = self.tree.rect_of(("power", at))
-        {
-            let left = (1.0 - ((self.now - since) / ARM_FOR) as f32).clamp(0.0, 1.0);
-            let ring = rect.grow(3.0);
-            frame.ring(
-                ring,
-                ring.h / 2.0,
-                2.0,
-                self.theme.colors.primary.alpha(0.35 + 0.65 * left),
-            );
+        if let Some((what, since)) = &self.armed {
+            let rect = match what {
+                Armed::Power(at) => self.tree.rect_of(("power", *at)),
+                Armed::Firmware => self.tree.rect_of("power-firmware"),
+                Armed::BootEntry(..) => None,
+            };
+            if let Some(rect) = rect {
+                let left = (1.0 - ((self.now - *since) / ARM_FOR) as f32).clamp(0.0, 1.0);
+                let ring = rect.grow(3.0);
+                frame.ring(
+                    ring,
+                    ring.h / 2.0,
+                    2.0,
+                    self.theme.colors.primary.alpha(0.35 + 0.65 * left),
+                );
+            }
         }
         frame.set_offset(0.0, 0.0);
         frame.alpha(1.0);
@@ -1414,5 +1622,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let names: Vec<&str> = found.iter().map(|session| session.name.as_str()).collect();
         assert_eq!(names, ["alpha", "Beta"]);
+    }
+
+    #[test]
+    fn parses_bootctl_json_entries() {
+        let raw = r#"[
+            {"id":"nixos-generation-42.conf","title":"NixOS","showTitle":"NixOS (Gen 42)"},
+            {"id":"windows.conf","title":"Windows Boot Manager"},
+            {"id":"","title":"Ignored"}
+        ]"#;
+        assert_eq!(
+            power::parse_boot_entries(raw),
+            vec![
+                ("nixos-generation-42.conf".into(), "NixOS (Gen 42)".into()),
+                ("windows.conf".into(), "Windows Boot Manager".into()),
+            ]
+        );
     }
 }

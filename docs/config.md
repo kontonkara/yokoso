@@ -379,7 +379,12 @@ fit = "contain"
 | `greeter.user` | string | `""` | Default username before anyone has logged in. Empty prompts for a username. |
 | `greeter.session` | string | `""` | Default session by `.desktop` filename or display name (e.g. `"niri"`). Empty picks the first found. |
 | `greeter.show_users` | bool | `true` | Show the list of local users (UID ≥ 1000 with login shell) when more than one exists. |
+| `greeter.remember` | bool | `true` | Remember the last logged-in user and session across logins. |
 | `greeter.session_dirs` | string[] | `[]` | Extra directories to scan for session `.desktop` files besides `$XDG_DATA_DIRS/wayland-sessions`. |
+| `greeter.output` | string | `""` | Preferred output connector or monitor description to show the fullscreen greeter on. |
+| `greeter.idle` | integer | `120` | Seconds of inactivity before fading the greeter screen to black (`0` disables). |
+| `greeter.firmware` | bool | `false` | Show a Reboot to UEFI Firmware button when logind supports `CanRebootToFirmwareSetup`. |
+| `greeter.boot_entries` | bool | `false` | Show a systemd-boot entry reboot menu when supported by logind and `bootctl`. |
 | `greeter.scale` | number | `1` | UI scale multiplier for kiosk compositors like `cage` that run at 1× scale. |
 
 ## `[probe]`
