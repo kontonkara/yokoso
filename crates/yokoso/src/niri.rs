@@ -380,22 +380,22 @@ pub fn rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> String {
         // Only transient overlays (and an auto-hidden bar that floats over
         // windows) use `xray false`; a reserved bar keeps niri's default
         // cached wallpaper blur so it is not re-blurred every frame.
-        out.push_str(
-            "layer-rule {\n\
-                 match namespace=\"^yokoso-panel$\"\n\
-                 match namespace=\"^yokoso-launcher$\"\n\
-                 match namespace=\"^yokoso-toasts$\"\n\
-                 match namespace=\"^yokoso-osd$\"\n",
-        );
+        out.push_str(concat!(
+            "layer-rule {\n",
+            "    match namespace=\"^yokoso-panel$\"\n",
+            "    match namespace=\"^yokoso-launcher$\"\n",
+            "    match namespace=\"^yokoso-toasts$\"\n",
+            "    match namespace=\"^yokoso-osd$\"\n",
+        ));
         if bar_auto_hide {
             out.push_str("    match namespace=\"^yokoso-bar$\"\n");
         }
-        out.push_str(
-            "    background-effect {\n\
-                     xray false\n\
-                 }\n\
-             }\n",
-        );
+        out.push_str(concat!(
+            "    background-effect {\n",
+            "        xray false\n",
+            "    }\n",
+            "}\n",
+        ));
     }
     out
 }
@@ -438,11 +438,11 @@ mod tests {
         assert!(!plain.contains("xray false"));
         assert!(plain.starts_with("// "));
         let blurred = rules("yokoso-settings", true, false);
-        assert!(blurred.contains("match namespace=\"^yokoso-panel$\""));
+        assert!(blurred.contains("    match namespace=\"^yokoso-panel$\"\n"));
         assert!(!blurred.contains("yokoso-bar"));
-        assert!(blurred.contains("xray false"));
+        assert!(blurred.contains("        xray false\n"));
         let auto_hide = rules("yokoso-settings", true, true);
-        assert!(auto_hide.contains("match namespace=\"^yokoso-bar$\""));
+        assert!(auto_hide.contains("    match namespace=\"^yokoso-bar$\"\n"));
     }
 
     fn fed(lines: &[&str]) -> State {

@@ -1365,10 +1365,14 @@ impl Settings {
                         "Surface opacity",
                         "How solid blurred surfaces stay (percent).",
                         El::slider(
-                            (config.look.opacity * 100.0).round(),
+                            (self.theme.opacity * 100.0).round(),
                             30.0,
-                            100.0,
-                            5.0,
+                            if config.look.blur || config.look.toast_blur || config.look.bar_blur {
+                                98.0
+                            } else {
+                                100.0
+                            },
+                            2.0,
                             Some(|value: f32| {
                                 Msg::Set(LOOK_OPACITY, toml::Value::Float((value.round() / 100.0).into()))
                             }),
@@ -1960,6 +1964,11 @@ impl Shell for Settings {
             self.theme.colors.surface_container,
         );
         self.tree.paint(frame, &self.theme);
+    }
+
+    fn opaque_region(&self, _: ()) -> Option<Vec<Rect>> {
+        let (w, h) = self.kept.size;
+        (w > 0 && h > 0).then(|| vec![Rect::new(0.0, 0.0, w as f32, h as f32)])
     }
 
     fn closed(&mut self, ui: &mut Ui<Self>, _: ()) {
