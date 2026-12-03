@@ -1411,8 +1411,8 @@ impl Launcher {
         }
     }
 
-    pub fn render(&self, frame: &mut Frame, theme: &Theme) {
-        self.panel.render(frame, theme);
+    pub fn render(&self, frame: &mut Frame, theme: &Theme, opacity: f32) {
+        self.panel.render_with_opacity(frame, theme, opacity);
     }
 
     /// What `msg dump` says of it.

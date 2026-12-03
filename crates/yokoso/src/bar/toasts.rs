@@ -258,7 +258,7 @@ impl Toasts {
         }
     }
 
-    pub fn render(&self, frame: &mut Frame, theme: &Theme) {
+    pub fn render(&self, frame: &mut Frame, theme: &Theme, opacity: f32) {
         let colors = &theme.colors;
         let radius = theme.sizes.radius;
         let base = frame.offset();
@@ -270,7 +270,7 @@ impl Toasts {
             let rect = toast.rect(self.left);
             frame.alpha(shown);
             frame.shadow(rect, radius, 12.0, colors.shadow.alpha(0.35));
-            frame.fill(rect, radius, colors.surface_container_high.alpha(theme.opacity));
+            frame.fill(rect, radius, colors.surface_container_high.alpha(opacity));
             if toast.critical {
                 frame.ring(rect, radius, 1.5, colors.error);
             }

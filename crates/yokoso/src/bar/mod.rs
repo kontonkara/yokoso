@@ -373,6 +373,8 @@ pub struct Bar {
     screens: RefCell<HashMap<OutputId, (String, f32, f32)>>,
     /// Channel back to the main loop for layout-triggered surface updates.
     ui_sender: Option<yokoso_ui::calloop::channel::Sender<Message>>,
+    /// Previous local dirty rect per animated overlay surface for partial damage.
+    last_damage: HashMap<Place, Rect>,
 }
 
 /// The window's size, to try the bar beside the session.
@@ -473,6 +475,7 @@ impl Bar {
             menu_asked: None,
             screens: RefCell::default(),
             ui_sender: None,
+            last_damage: HashMap::new(),
         }
     }
 
@@ -2129,6 +2132,34 @@ impl Bar {
             .collect()
     }
 
+    fn any_blur(&self) -> bool {
+        self.config.look.blur || self.config.look.toast_blur || self.config.look.bar_blur
+    }
+
+    fn bar_alpha(&self) -> f32 {
+        if self.config.look.bar_blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
+            self.theme.opacity
+        } else {
+            1.0
+        }
+    }
+
+    fn panel_alpha(&self) -> f32 {
+        if self.config.look.blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
+            self.theme.opacity
+        } else {
+            1.0
+        }
+    }
+
+    fn toast_alpha(&self) -> f32 {
+        if self.config.look.toast_blur || (!self.any_blur() && self.config.look.opacity < 0.999) {
+            self.theme.opacity
+        } else {
+            1.0
+        }
+    }
+
     /// Tight screen-space bounding box around the launcher card + shadow.
     fn launcher_bounds(&self, output: OutputId) -> Rect {
         let screen = self
@@ -2837,7 +2868,9 @@ impl Shell for Bar {
             Message::RefreshSurfaces => {
                 ui.refresh_surfaces();
                 if let Some(open) = &self.popup {
+                    self.last_damage.remove(&Place::Popup(open.output));
                     ui.dirty(Place::Popup(open.output));
+                    ui.dirty(Place::PopupCatcher(open.output));
                 }
                 if let Some(output) = self.toasts_on {
                     ui.dirty(Place::Toasts(output));
@@ -3459,7 +3492,7 @@ impl Shell for Bar {
         if let Place::Launcher(output) = key {
             let bounds = self.launcher_bounds(output);
             frame.set_offset(-bounds.x, -bounds.y);
-            self.launcher.render(frame, theme);
+            self.launcher.render(frame, theme, self.panel_alpha());
             frame.set_offset(0.0, 0.0);
             return;
         }
@@ -3468,17 +3501,17 @@ impl Shell for Bar {
             return;
         }
         if let Place::Toasts(_) = key {
-            self.toasts.render(frame, theme);
+            self.toasts.render(frame, theme, self.toast_alpha());
             return;
         }
         if let Place::Osd(_) = key {
-            self.osd.render(frame, theme);
+            self.osd.render(frame, theme, self.panel_alpha());
             return;
         }
         if let Place::Popup(_) = key {
             if let Some(open) = &self.popup {
                 frame.set_offset(-open.bounds.x, -open.bounds.y);
-                open.panel.render(frame, theme);
+                open.panel.render_with_opacity(frame, theme, self.panel_alpha());
                 frame.set_offset(0.0, 0.0);
             }
             return;
@@ -3520,7 +3553,7 @@ impl Shell for Bar {
         frame.fill(
             rect,
             theme.sizes.radius,
-            theme.colors.surface_container.alpha(theme.opacity),
+            theme.colors.surface_container.alpha(self.bar_alpha()),
         );
         surface.tree.paint(frame, theme);
         if let Some(springs) = &surface.frame {
@@ -3538,8 +3571,64 @@ impl Shell for Bar {
         match key {
             Place::Wallpaper(output) => self.wallpaper.damage(output),
             Place::Backdrop(output) => self.backdrop.damage(output),
+            Place::Popup(_) => {
+                let open = self.popup.as_ref()?;
+                let shape = open.panel.shape();
+                let pad = popup::SHADOW_PAD;
+                let cur = Rect::new(
+                    (shape.x - open.bounds.x - pad).max(0.0),
+                    (shape.y - open.bounds.y - pad).max(0.0),
+                    shape.w + 2.0 * pad,
+                    shape.h + 2.0 * pad,
+                );
+                let dirty = self.last_damage.insert(key, cur).map_or(cur, |prev| prev.union(&cur));
+                Some(vec![dirty])
+            }
+            Place::Launcher(output) => {
+                let bounds = self.launcher_bounds(output);
+                let shape = self.launcher.panel.shape();
+                let pad = popup::SHADOW_PAD;
+                let cur = Rect::new(
+                    (shape.x - bounds.x - pad).max(0.0),
+                    (shape.y - bounds.y - pad).max(0.0),
+                    shape.w + 2.0 * pad,
+                    shape.h + 2.0 * pad,
+                );
+                let dirty = self.last_damage.insert(key, cur).map_or(cur, |prev| prev.union(&cur));
+                Some(vec![dirty])
+            }
             _ => None,
         }
+    }
+
+    fn opaque_region(&self, key: Place) -> Option<Vec<Rect>> {
+        let Place::Screen(output) = key else {
+            return None;
+        };
+        if self.bar_alpha() < 0.999 {
+            return None;
+        }
+        let surface = self.surfaces.get(&key)?;
+        if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.999) {
+            return None;
+        }
+        let (_, width, _) = self.screens.borrow().get(&output).cloned()?;
+        let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
+            self.config.bar.margin
+        } else {
+            0.0
+        };
+        let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
+        let h = self.config.bar.height;
+        let r = self.theme.sizes.radius.min(h / 2.0).min(bar_w / 2.0).ceil();
+        let mut out = Vec::with_capacity(2);
+        if bar_w > 2.0 * r {
+            out.push(Rect::new(r, y, bar_w - 2.0 * r, h));
+        }
+        if h > 2.0 * r {
+            out.push(Rect::new(0.0, y + r, bar_w, h - 2.0 * r));
+        }
+        (!out.is_empty()).then_some(out)
     }
 
     fn input_region(&self, key: Place) -> Option<Vec<Rect>> {
