@@ -186,6 +186,7 @@ impl Bar {
                 open.bounds = bounds;
                 open.shows = shows;
                 open.stale = true;
+                self.last_damage.remove(&Place::Popup(output));
                 ui.refresh_surfaces();
             }
             _ => {
@@ -201,6 +202,7 @@ impl Bar {
                     pointer: None,
                     on_bar: false,
                 });
+                self.last_damage.remove(&Place::Popup(output));
                 ui.refresh_surfaces();
             }
         }
@@ -224,6 +226,7 @@ impl Bar {
         }
         let place = Place::Popup(output);
         self.generation += 1;
+        ui.refresh_surfaces();
         ui.dirty_all();
         ui.dirty(place);
         if self.config.bar.auto_hide && !self.auto_hide_hover.contains(&output) {
@@ -237,6 +240,7 @@ impl Bar {
                 }
                 Some(open) if !open.panel.open => {
                     app.shell.popup = None;
+                    app.shell.last_damage.remove(&place);
                     app.ui.refresh_surfaces();
                     TimeoutAction::Drop
                 }

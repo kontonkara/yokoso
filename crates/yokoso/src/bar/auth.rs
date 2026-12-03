@@ -414,7 +414,7 @@ impl Auth {
     }
 
     pub fn render(&self, frame: &mut Frame, theme: &Theme) {
-        self.panel.render(frame, theme);
+        self.panel.render_with_opacity(frame, theme, 1.0);
     }
 
     /// What `msg dump` says of it: never what is typed, only how much.

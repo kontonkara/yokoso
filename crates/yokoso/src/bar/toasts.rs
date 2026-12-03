@@ -65,6 +65,8 @@ pub struct Toasts {
     /// Screen corner orientation set from `notifications.position`.
     pub left: bool,
     pub bottom: bool,
+    /// Previous surface height, used to keep bottom-anchored toasts stationary across resizes.
+    last_view_h: f32,
     /// How many came so far: their order.
     came: u64,
 }
@@ -185,6 +187,9 @@ impl Toasts {
             moving |= toast.tree.update(dt, now, theme);
         }
         self.list.retain(|toast| !toast.out());
+        if self.list.is_empty() {
+            self.last_view_h = 0.0;
+        }
         moving
     }
 
@@ -215,6 +220,21 @@ impl Toasts {
             toast.height = toast.tree.nodes().get(1).map_or(0.0, |toast| toast.rect.h);
         }
         if self.bottom {
+            // The layer surface is anchored to the bottom edge, so resizing it
+            // shifts local y=0 by the height delta. Offset placed toasts by the
+            // same delta so they stay fixed on screen across stack resizes.
+            if self.last_view_h > 0.0 {
+                let delta = view.height - self.last_view_h;
+                if delta.abs() > 0.5 {
+                    for toast in &mut self.list {
+                        if toast.placed {
+                            toast.y.value += delta;
+                            toast.y.target += delta;
+                        }
+                    }
+                }
+            }
+            self.last_view_h = view.height;
             let mut y = view.height - PAD;
             for toast in &mut self.list {
                 if toast.leaving {
@@ -235,6 +255,7 @@ impl Toasts {
                 y = top - GAP;
             }
         } else {
+            self.last_view_h = 0.0;
             let mut y = PAD;
             for toast in &mut self.list {
                 if toast.leaving {

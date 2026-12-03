@@ -102,8 +102,10 @@ pub enum Message {
     ScriptOutput(String, Option<scripts::Output>),
     /// A decoded wallpaper preview thumbnail for `/wall` mode.
     WallThumb(std::path::PathBuf, Option<yokoso_ui::picture::Picture>),
-    /// Reconcile layer surfaces after a layout-driven resize (e.g. popup fit_height).
+    /// Reconcile layer surfaces after a layout-driven resize (e.g. toast stack).
     RefreshSurfaces,
+    /// Apply a layout-driven popup resize in lockstep with the layer surface.
+    ResizePopup(OutputId, Rect),
 }
 
 /// What its parts send when used.
@@ -189,6 +191,13 @@ pub enum Msg {
     RecordStop,
 }
 
+/// Which overlay a fullscreen click-catcher serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Catcher {
+    Panel,
+    Modal,
+}
+
 /// Where a bar is: on a screen, or in a window of its own, to try it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
@@ -196,8 +205,8 @@ pub enum Place {
     Window,
     /// What opens from the bar on a screen: tight card surface around the popup.
     Popup(OutputId),
-    /// Fullscreen click-catcher behind `Popup` (no blur).
-    PopupCatcher(OutputId),
+    /// Fullscreen click-catcher behind an open popup or launcher (no blur).
+    Catcher(OutputId, Catcher),
     /// A strip just past the bar on a screen, the pointer going through it:
     /// where the bar's tooltips show, as the bar has no room for them.
     Tip(OutputId),
@@ -207,8 +216,6 @@ pub enum Place {
     Osd(OutputId),
     /// The launcher, in the middle of a screen: tight card surface around it.
     Launcher(OutputId),
-    /// Fullscreen click-catcher behind `Launcher` (no blur).
-    LauncherCatcher(OutputId),
     /// The authentication dialog, in the middle of a screen, over all of it.
     Auth(OutputId),
     /// The wallpaper, behind everything on a screen.
@@ -854,12 +861,11 @@ impl Bar {
             }
             Place::Screen(_)
             | Place::Popup(_)
-            | Place::PopupCatcher(_)
+            | Place::Catcher(..)
             | Place::Tip(_)
             | Place::Toasts(_)
             | Place::Osd(_)
             | Place::Launcher(_)
-            | Place::LauncherCatcher(_)
             | Place::Auth(_)
             | Place::Dim(_)
             | Place::Backdrop(_)
@@ -930,12 +936,11 @@ impl Bar {
         match place {
             Place::Screen(id)
             | Place::Popup(id)
-            | Place::PopupCatcher(id)
+            | Place::Catcher(id, _)
             | Place::Tip(id)
             | Place::Toasts(id)
             | Place::Osd(id)
             | Place::Launcher(id)
-            | Place::LauncherCatcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
             | Place::Backdrop(id)
@@ -1709,12 +1714,11 @@ impl Bar {
         let output = match place {
             Place::Screen(id)
             | Place::Popup(id)
-            | Place::PopupCatcher(id)
+            | Place::Catcher(id, _)
             | Place::Tip(id)
             | Place::Toasts(id)
             | Place::Osd(id)
             | Place::Launcher(id)
-            | Place::LauncherCatcher(id)
             | Place::Auth(id)
             | Place::Dim(id)
             | Place::Backdrop(id)
@@ -2294,6 +2298,7 @@ impl Bar {
                     TimeoutAction::ToDuration(Duration::from_millis(50))
                 } else {
                     app.shell.launcher_on = None;
+                    app.shell.last_damage.remove(&Place::Launcher(output));
                     app.ui.refresh_surfaces();
                     TimeoutAction::Drop
                 }
@@ -2675,7 +2680,7 @@ impl Shell for Bar {
             Message::Units(_) => "units",
             Message::ScriptOutput(_, _) => "script",
             Message::WallThumb(_, _) => "wall-thumb",
-            Message::RefreshSurfaces => "layout",
+            Message::RefreshSurfaces | Message::ResizePopup(..) => "layout",
         };
         match message {
             Message::Token(waits, token) => self.go_on(waits, token),
@@ -2867,13 +2872,24 @@ impl Shell for Bar {
             }
             Message::RefreshSurfaces => {
                 ui.refresh_surfaces();
-                if let Some(open) = &self.popup {
-                    self.last_damage.remove(&Place::Popup(open.output));
-                    ui.dirty(Place::Popup(open.output));
-                    ui.dirty(Place::PopupCatcher(open.output));
-                }
                 if let Some(output) = self.toasts_on {
                     ui.dirty(Place::Toasts(output));
+                }
+            }
+            Message::ResizePopup(output, wanted) => {
+                if let Some(open) = &mut self.popup
+                    && open.output == output
+                    && open.bounds != wanted
+                {
+                    let same_size = (open.bounds.w.max(1.0) as u32, open.bounds.h.max(1.0) as u32)
+                        == (wanted.w.max(1.0) as u32, wanted.h.max(1.0) as u32);
+                    open.bounds = wanted;
+                    self.last_damage.remove(&Place::Popup(output));
+                    ui.refresh_surfaces();
+                    if same_size {
+                        ui.dirty(Place::Popup(output));
+                    }
+                    ui.dirty(Place::Catcher(output, Catcher::Panel));
                 }
             }
             Message::Niri(event) => {
@@ -2972,23 +2988,26 @@ impl Shell for Bar {
                 (Place::Screen(output.id), Spec::Layer(spec))
             })
             .collect();
-        // An open panel: split into a fullscreen click-catcher (no blur) and a
-        // tight card surface so the compositor only blurs the card area.
+        // An open panel: split into a fullscreen click-catcher (no blur, active
+        // only while open) and a tight card surface so the compositor only blurs
+        // the card area.
         if let Some(open) = &self.popup
             && outputs.iter().any(|output| output.id == open.output)
         {
-            let catcher = LayerSpec {
-                output: open.output,
-                layer: Layer::Overlay,
-                anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                size: (0, 0),
-                margin: (0, 0, 0, 0),
-                exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::None,
-                namespace: "yokoso-catcher".into(),
-                through: false,
-            };
-            all.push((Place::PopupCatcher(open.output), Spec::Layer(catcher)));
+            if open.panel.open {
+                let catcher = LayerSpec {
+                    output: open.output,
+                    layer: Layer::Overlay,
+                    anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                    size: (0, 0),
+                    margin: (0, 0, 0, 0),
+                    exclusive_zone: -1,
+                    keyboard: KeyboardInteractivity::None,
+                    namespace: "yokoso-catcher".into(),
+                    through: false,
+                };
+                all.push((Place::Catcher(open.output, Catcher::Panel), Spec::Layer(catcher)));
+            }
             let b = open.bounds;
             let spec = LayerSpec {
                 output: open.output,
@@ -2997,29 +3016,36 @@ impl Shell for Bar {
                 size: (b.w.max(1.0) as u32, b.h.max(1.0) as u32),
                 margin: (b.y as i32, 0, 0, b.x as i32),
                 exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::Exclusive,
+                keyboard: if open.panel.open {
+                    KeyboardInteractivity::Exclusive
+                } else {
+                    KeyboardInteractivity::None
+                },
                 namespace: "yokoso-panel".into(),
                 through: false,
             };
             all.push((Place::Popup(open.output), Spec::Layer(spec)));
         }
-        // The launcher: fullscreen click-catcher (no blur) + tight card surface.
+        // The launcher: fullscreen click-catcher (no blur, active only while
+        // open) + tight card surface.
         if let Some(output) = self
             .launcher_on
             .filter(|id| outputs.iter().any(|output| output.id == *id))
         {
-            let catcher = LayerSpec {
-                output,
-                layer: Layer::Overlay,
-                anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
-                size: (0, 0),
-                margin: (0, 0, 0, 0),
-                exclusive_zone: -1,
-                keyboard: KeyboardInteractivity::None,
-                namespace: "yokoso-catcher".into(),
-                through: false,
-            };
-            all.push((Place::LauncherCatcher(output), Spec::Layer(catcher)));
+            if self.launcher.panel.open {
+                let catcher = LayerSpec {
+                    output,
+                    layer: Layer::Overlay,
+                    anchor: Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT,
+                    size: (0, 0),
+                    margin: (0, 0, 0, 0),
+                    exclusive_zone: -1,
+                    keyboard: KeyboardInteractivity::None,
+                    namespace: "yokoso-catcher".into(),
+                    through: false,
+                };
+                all.push((Place::Catcher(output, Catcher::Modal), Spec::Layer(catcher)));
+            }
             let b = self.launcher_bounds(output);
             let spec = LayerSpec {
                 output,
@@ -3075,15 +3101,12 @@ impl Shell for Bar {
         if let Place::Wallpaper(_) | Place::Backdrop(_) = key {
             return;
         }
-        if let Place::PopupCatcher(_) = key {
+        if let Place::Catcher(_, kind) = key {
             if matches!(input, Input::Press { .. }) {
-                self.close(ui);
-            }
-            return;
-        }
-        if let Place::LauncherCatcher(_) = key {
-            if matches!(input, Input::Press { .. }) {
-                self.launcher_close(ui);
+                match kind {
+                    Catcher::Panel => self.close(ui),
+                    Catcher::Modal => self.launcher_close(ui),
+                }
             }
             return;
         }
@@ -3212,7 +3235,7 @@ impl Shell for Bar {
     }
 
     fn update(&mut self, key: Place, time: &FrameTime) -> bool {
-        if let Place::PopupCatcher(_) | Place::LauncherCatcher(_) = key {
+        if let Place::Catcher(..) = key {
             return false;
         }
         if let Place::Auth(_) = key {
@@ -3279,7 +3302,7 @@ impl Shell for Bar {
     }
 
     fn layout(&mut self, key: Place, view: &View, text: &mut Text) {
-        if let Place::PopupCatcher(_) | Place::LauncherCatcher(_) = key {
+        if let Place::Catcher(..) = key {
             return;
         }
         if let Place::Auth(_) = key {
@@ -3398,11 +3421,10 @@ impl Shell for Bar {
                     let top = self.config.bar.position == Edge::Top;
                     open.panel.fit_height(max_h, top, view.scale, text, &self.theme);
                     let wanted = popup::tight_box(open.button.union(&open.panel.target()), screen);
-                    if wanted != open.bounds {
-                        open.bounds = wanted;
-                        if let Some(sender) = &self.ui_sender {
-                            let _ = sender.send(Message::RefreshSurfaces);
-                        }
+                    if wanted != open.bounds
+                        && let Some(sender) = &self.ui_sender
+                    {
+                        let _ = sender.send(Message::ResizePopup(output, wanted));
                     }
                 }
                 let full = View {
@@ -3469,7 +3491,7 @@ impl Shell for Bar {
     }
 
     fn render(&self, key: Place, frame: &mut Frame) {
-        if let Place::PopupCatcher(_) | Place::LauncherCatcher(_) = key {
+        if let Place::Catcher(..) = key {
             return;
         }
         if let Place::Auth(_) = key {
@@ -3634,7 +3656,7 @@ impl Shell for Bar {
     fn input_region(&self, key: Place) -> Option<Vec<Rect>> {
         match key {
             Place::Toasts(_) => Some(self.toasts.rects()),
-            Place::PopupCatcher(output) => {
+            Place::Catcher(output, Catcher::Panel) => {
                 let (_, width, height) = self.screens.borrow().get(&output).cloned()?;
                 let hole = self.popup.as_ref().map_or(Rect::default(), |open| open.bounds);
                 let band = match self.bar_on_screen(output) {
@@ -3646,7 +3668,7 @@ impl Shell for Bar {
                 };
                 Some(popup::outside_rects(band, hole))
             }
-            Place::LauncherCatcher(output) => {
+            Place::Catcher(output, Catcher::Modal) => {
                 let (_, width, height) = self.screens.borrow().get(&output).cloned()?;
                 let hole = self.launcher_bounds(output);
                 Some(popup::outside_rects(Rect::new(0.0, 0.0, width, height), hole))
@@ -3723,7 +3745,7 @@ impl Shell for Bar {
     }
 
     fn wake(&self, key: Place) -> Option<Duration> {
-        if let Place::PopupCatcher(_) | Place::LauncherCatcher(_) = key {
+        if let Place::Catcher(..) = key {
             return None;
         }
         if let Place::Auth(_) = key {
