@@ -74,7 +74,7 @@ Keyboard layout settings from `services.xserver.xkb` are forwarded automatically
 - `pkg-config`
 - Development headers for `wayland`, `libxkbcommon`, and `linux-pam`
 
-At runtime, EGL and GLES 3 are loaded dynamically through `libglvnd` / Mesa. Optional runtime helpers: `wpctl` and `pw-dump` (PipeWire audio), `wf-recorder` or `gpu-screen-recorder` (screen recording).
+At runtime, EGL and GLES 3 are loaded dynamically through `libglvnd` / Mesa. Optional runtime helpers: `wpctl` and `pw-dump` (PipeWire audio), `pw-play` (UI feedback sounds), `wf-recorder` or `gpu-screen-recorder` (screen recording), `qalc` (advanced calculator), `ddcutil` (external monitor brightness), and `wtype` (direct paste from clipboard/emoji).
 
 ### Build and install
 
@@ -99,11 +99,13 @@ If `yokoso shell` fails three times within a minute, systemd stops restarting it
 
 ## niri integration
 
-yokoso writes window rules it needs (such as floating the settings window and placing the overview wallpaper backdrop) to `~/.local/state/yokoso/niri.kdl`. Include it from your niri `config.kdl`:
+yokoso writes window and layer rules it needs (floating the settings window, placing the overview wallpaper backdrop, and optional `xray false` blur rules when `look.real_blur = true`) to `~/.local/state/yokoso/niri.kdl`. Include it from your niri `config.kdl`:
 
 ```kdl
 include optional=true "~/.local/state/yokoso/niri.kdl"
 ```
+
+When using compositor background blur (`[look]` `blur` / `bar_blur` / `toast_blur`), blur radius and passes are controlled by niri's global `blur { ... }` block (for lightweight integrated GPUs, `passes 1; offset 2.5; noise 0.0; saturation 1.2;` keeps glass crisp and cheap).
 
 Recommended niri keybindings:
 

@@ -275,7 +275,7 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `clipboard.enabled` | bool | `true` | Watch and record clipboard text history. |
+| `clipboard.enabled` | bool | `true` | Watch and record clipboard text and image history. |
 | `clipboard.size` | integer | `100` | Maximum entries kept in clipboard history. |
 | `clipboard.max_bytes` | integer | `1048576` | Maximum entry size in bytes; larger copies are skipped. |
 | `clipboard.keep` | bool | `true` | Persist clipboard history to disk across restarts. |
@@ -290,11 +290,11 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | `look.density` | `"compact"` \| `"normal"` \| `"comfortable"` | `"normal"` | UI spacing and sizing density across panels, controls, and typography. |
 | `look.font` | string | `""` | Font family name across the shell. Empty uses the system sans-serif. |
 | `look.radius` | number | `8` | Corner radius in logical pixels (`0` to `24`) for bars, panels, and toasts. |
-| `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. |
-| `look.blur` | bool | `false` | Blur behind panels, launcher, and OSD (`ext-background-effect-v1`). |
-| `look.toast_blur` | bool | `false` | Blur behind notification toasts (`ext-background-effect-v1`). |
+| `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. When any blur toggle is enabled and `opacity` is left at `1.0`, yokoso uses `0.78` automatically so blur shows through. |
+| `look.blur` | bool | `false` | Blur behind panels, launcher, and OSD (`ext-background-effect-v1`, sized tightly to the active card). |
+| `look.toast_blur` | bool | `false` | Blur behind notification toasts (`ext-background-effect-v1`, enabled once toasts settle). |
 | `look.bar_blur` | bool | `false` | Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost). |
-| `look.real_blur` | bool | `false` | Blur live windows behind overlays too (`xray false` in `niri.kdl`, uses more GPU). |
+| `look.real_blur` | bool | `false` | Blur live windows behind overlays (and an auto-hidden bar) via `xray false` in `niri.kdl`; a reserved bar keeps cached wallpaper blur. |
 
 ## `[motion]`
 

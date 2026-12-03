@@ -2,14 +2,14 @@
 
 ## The bar
 
-The bar sits at the top or bottom of your screen (`bar.position`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
+The bar sits at the top or bottom of your screen (`bar.position`, with optional `bar.auto_hide`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
 
 | Module | Click / Wheel / Middle-click |
 | --- | --- |
 | `launcher` | Click toggles the launcher. |
-| `workspaces` | Shows niri workspaces and window columns. Click switches workspace; scroll wheel cycles workspaces. |
+| `workspaces` | Shows niri workspaces and window columns (or app icons with `bar.workspaces.apps = true`). Click switches workspace; scroll wheel cycles workspaces. |
 | `media` | Shows current MPRIS track. Click opens the media player popup (cover art, seek slider, player switcher, shuffle/repeat); right-click toggles play/pause; middle-click skips to the next track; scroll wheel switches previous/next track. |
-| `clock` | Click opens the calendar popup; scroll wheel changes months. |
+| `clock` | Click opens the calendar popup (with a built-in Pomodoro/countdown timer); scroll wheel changes months. |
 | `privacy` | Appears when microphone, camera, or screen sharing is active. Click mutes the microphone; scroll wheel adjusts mic gain; middle-click runs `bar.privacy.on_click`. |
 | `tray` | StatusNotifierItem icons. Click activates; right-click opens the item menu. Supports optional collapsed drawer (`bar.tray.drawer`). |
 | `layout` | Shows current keyboard layout. Click or scroll wheel switches layout. |
@@ -23,7 +23,7 @@ The bar sits at the top or bottom of your screen (`bar.position`) and renders th
 | `units` | Optional failed systemd units indicator (system and user). Hidden when no units are failed; hover lists failed units, click copies the list. |
 | `session` | Power button that opens the session menu. |
 
-Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or layout actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
+Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
 
 While screen recording is active, a red recording indicator appears automatically on the bar; clicking it stops the recording.
 
@@ -77,14 +77,16 @@ Supports `-p`/`--prompt`, `--password`, `--index`, `--only-match`, and `--select
 
 yokoso implements `org.freedesktop.Notifications`. If another notification daemon is running, yokoso waits and takes over once it exits.
 
-- Toasts appear below the bar on the focused output (`notifications.visible` at a time). Hovering a toast pauses its timer.
+- Toasts appear in the configured screen corner (`notifications.position`, default `top-right`) on the focused output (`notifications.visible` at a time). Hovering a toast pauses its timer.
 - Left-click triggers the default action; right-click dismisses; middle-click triggers "Mark as read" (or the first action); action chips and inline replies are sent back to the application.
 - Per-app quiet mode can be toggled directly from a toast or notification history (for `1h`, `8h`, or indefinitely).
 - Critical notifications stay longer and can appear above fullscreen windows (`notifications.over_fullscreen`).
 - Notification history and quiet mode persist in `$XDG_STATE_HOME/yokoso/notifications.json`.
 - Markup in notification bodies is stripped to plain text.
 
-The **OSD** appears briefly at the bottom center of the main screen when volume, microphone, audio output, brightness, keyboard layout, or power profile changes. Pointer events pass through it.
+The **OSD** appears briefly at the configured edge (`osd.position`, `bottom` or `top`) of the main screen when volume, microphone, audio output, brightness, keyboard layout, or power profile changes. Pointer events pass through it.
+
+Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, `real_blur`, `opacity`) uses `ext-background-effect-v1`, and optional UI feedback sounds (`[sounds]`) play via `pw-play`.
 
 ## Lock screen, idle, and session menu
 
