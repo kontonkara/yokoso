@@ -2128,9 +2128,9 @@ impl Settings {
                         (count > 0).then_some(Msg::Copy(false)),
                     )
                     .key("copy-toml"),
-                    reset.key("reset-all"),
                 ],
             ),
+            El::row(0.0, vec![reset.key("reset-all")]),
         ];
         if let Some(as_nix) = self.copied {
             export_rows.push(

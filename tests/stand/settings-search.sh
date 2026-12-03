@@ -13,16 +13,16 @@ for word in bright height quiet; do
 	search "$word"
 	[ "$(dump 'found | length')" -gt 0 ] || fail "$word finds nothing"
 done
-[ "$(dump 'found | join(",")')" = "notifications.quiet_from,notifications.quiet_sharing" ] ||
+[ "$(dump 'found | join(",")')" = "game.quiet,notifications.quiet_from,notifications.quiet_sharing" ] ||
 	fail "quiet finds $(dump 'found | join(",")')"
 shot found
 
 # Return: to the first, on its page, marked, in view.
 wtype -k Return
 sleep 0.8
-[ "$(dump page)" = notifications ] && [ "$(dump marked)" = notifications.quiet_from ] && [ "$(dump query)" = "" ] ||
+[ "$(dump page)" = control ] && [ "$(dump marked)" = game.quiet ] && [ "$(dump query)" = "" ] ||
 	fail "Return went to $(dump page), marked $(dump marked), the search is $(dump query)"
-seen notifications.quiet_from
+seen game.quiet
 [ "$(dump 'scroll[0] > 0')" = true ] || fail "the page did not scroll to it: $(dump scroll)"
 shot marked
 
