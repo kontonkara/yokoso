@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
     app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
-    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Kind, Size, Type, tree::Tree},
+    el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
     input::Input,
     text::Text,
     theme::Theme,
@@ -23,6 +23,7 @@ mod bar_page;
 mod clipboard_page;
 mod control_page;
 mod export;
+mod launcher_page;
 mod lock_page;
 mod session_page;
 mod shot_page;
@@ -38,61 +39,83 @@ pub const SOCKET: &str = "yokoso-settings";
 #[serde(rename_all = "lowercase")]
 pub enum Page {
     #[default]
+    Look,
     Bar,
     Wallpaper,
+    Launcher,
+    Control,
     Notifications,
     Osd,
     Clipboard,
     Screenshots,
-    Control,
     Lock,
-    Look,
     Session,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 12] = [
+        Page::Look,
         Page::Bar,
         Page::Wallpaper,
+        Page::Launcher,
+        Page::Control,
         Page::Notifications,
         Page::Osd,
         Page::Clipboard,
         Page::Screenshots,
-        Page::Control,
         Page::Lock,
-        Page::Look,
         Page::Session,
         Page::About,
     ];
 
+    /// Grouped navigation sections shown in the sidebar (About lives in the
+    /// sticky export footer below them).
+    const GROUPS: [(&'static str, &'static [Page]); 3] = [
+        ("Appearance", &[Page::Look, Page::Bar, Page::Wallpaper]),
+        (
+            "Shell",
+            &[
+                Page::Launcher,
+                Page::Control,
+                Page::Notifications,
+                Page::Osd,
+                Page::Clipboard,
+                Page::Screenshots,
+            ],
+        ),
+        ("System", &[Page::Lock, Page::Session]),
+    ];
+
     fn name(self) -> &'static str {
         match self {
+            Page::Look => "Look & motion",
             Page::Bar => "Bar",
             Page::Wallpaper => "Wallpaper",
+            Page::Launcher => "Launcher",
+            Page::Control => "Control center",
             Page::Notifications => "Notifications",
             Page::Osd => "OSD",
             Page::Clipboard => "Clipboard",
             Page::Screenshots => "Screenshots",
-            Page::Control => "Control center",
             Page::Lock => "Lock & idle",
-            Page::Look => "Look & motion",
             Page::Session => "Session",
-            Page::About => "About",
+            Page::About => "Export & About",
         }
     }
 
     fn icon(self) -> &'static str {
         match self {
+            Page::Look => "palette",
             Page::Bar => "bar",
             Page::Wallpaper => "screen",
+            Page::Launcher => "apps",
+            Page::Control => "tune",
             Page::Notifications => "bell",
             Page::Osd => "volume",
             Page::Clipboard => "clipboard",
             Page::Screenshots => "camera",
-            Page::Control => "tune",
             Page::Lock => "lock",
-            Page::Look => "palette",
             Page::Session => "shield",
             Page::About => "info",
         }
@@ -101,32 +124,52 @@ impl Page {
     /// What it holds, a line under its name.
     fn about(self) -> &'static str {
         match self {
-            Page::Bar => "Where the bar is, what is on it, and how its panels open.",
-            Page::Wallpaper => "The picture behind every window: how it fits, and a blurred copy for the overview.",
-            Page::Notifications => "How long they show, quiet times, history and rules.",
-            Page::Osd => "The pill that shows a change of volume, brightness or layout.",
-            Page::Clipboard => "What is copied, remembered to copy again.",
-            Page::Screenshots => "The toast after each, where they and recordings go, and what records.",
-            Page::Control => "Which tiles the panel has, in what order, and the night light.",
-            Page::Lock => "When the screens dim, lock and go off, and what the lock screen shows.",
-            Page::Look => "Dark or light, the accent, and how things move.",
-            Page::Session => "The dialog that asks for a password when an app needs more rights.",
-            Page::About => "The version, and where the config and the state are kept.",
+            Page::Look => "Theme, accent, glass blur, typography, motion, and UI sounds.",
+            Page::Bar => "Position, style, modules, workspaces, clock, tray, and wheel actions.",
+            Page::Wallpaper => "Background image, fit mode, slideshow folder, and overview backdrop.",
+            Page::Launcher => "Terminal prefix, web search URL, default currency, and custom slash-modes.",
+            Page::Control => "Quick-toggle tiles, panel width, and night light schedule.",
+            Page::Notifications => "Toast position, timeouts, quiet hours, history, and per-app rules.",
+            Page::Osd => "Edge, duration, and which system changes show an on-screen pill.",
+            Page::Clipboard => "Text and image clipboard history size and persistence.",
+            Page::Screenshots => "Folders, delayed capture options, and screen recorder command.",
+            Page::Lock => "Idle dim/lock/suspend timers and lock screen appearance.",
+            Page::Session => "Session menu confirmation, visible actions, and polkit authentication agent.",
+            Page::About => "Live Nix / TOML export of overrides.toml, reset controls, and paths.",
+        }
+    }
+
+    /// Top-level TOML sections owned by this page (used to mark pages with overrides).
+    fn sections(self) -> &'static [&'static str] {
+        match self {
+            Page::Look => &["look", "motion", "sounds"],
+            Page::Bar => &["bar"],
+            Page::Wallpaper => &["wallpaper"],
+            Page::Launcher => &["launcher"],
+            Page::Control => &["control", "night"],
+            Page::Notifications => &["notifications"],
+            Page::Osd => &["osd"],
+            Page::Clipboard => &["clipboard"],
+            Page::Screenshots => &["shot"],
+            Page::Lock => &["lock", "idle"],
+            Page::Session => &["session", "polkit"],
+            Page::About => &[],
         }
     }
 
     /// As the command line and the state file spell it.
     pub fn word(self) -> &'static str {
         match self {
+            Page::Look => "look",
             Page::Bar => "bar",
             Page::Wallpaper => "wallpaper",
+            Page::Launcher => "launcher",
+            Page::Control => "control",
             Page::Notifications => "notifications",
             Page::Osd => "osd",
             Page::Clipboard => "clipboard",
             Page::Screenshots => "screenshots",
-            Page::Control => "control",
             Page::Lock => "lock",
-            Page::Look => "look",
             Page::Session => "session",
             Page::About => "about",
         }
@@ -268,6 +311,10 @@ pub enum Msg {
     LockNow,
     /// What checks the lock screen's passwords shows, or is put away.
     LockMore,
+    /// Toggle a session action in `session.actions`.
+    SessionActionToggle(crate::config::SessionAction),
+    /// Switch the live export preview between Nix (`true`) and TOML (`false`).
+    PreviewNix(bool),
 }
 
 const PALETTE: Key = &["look", "palette"];
@@ -402,6 +449,8 @@ pub struct Settings {
     copy: Option<String>,
     /// What was copied last: as Nix, or as TOML.
     copied: Option<bool>,
+    /// Whether the live export preview shows Nix (`true`) or TOML (`false`).
+    preview_nix: bool,
     /// What is searched for: while there is any, what is found shows.
     query: String,
     /// The setting gone to from a search: marked until the next change.
@@ -471,6 +520,7 @@ impl Settings {
             lock_more: false,
             copy: None,
             copied: None,
+            preview_nix: true,
             query: String::new(),
             marked: None,
             reveal: None,
@@ -687,6 +737,29 @@ impl Settings {
                 };
             }
             Msg::LockMore => self.lock_more = !self.lock_more,
+            Msg::PreviewNix(as_nix) => self.preview_nix = as_nix,
+            Msg::SessionActionToggle(action) => {
+                let mut actions = self.store.config.session.actions.clone();
+                if let Some(pos) = actions.iter().position(|a| *a == action) {
+                    actions.remove(pos);
+                } else {
+                    // Insert in canonical order so toggling stays tidy.
+                    let order = |a: &crate::config::SessionAction| {
+                        session_page::ALL_ACTIONS
+                            .iter()
+                            .position(|(known, _, _)| known == a)
+                            .unwrap_or(99)
+                    };
+                    let idx = actions
+                        .iter()
+                        .position(|existing| order(existing) > order(&action))
+                        .unwrap_or(actions.len());
+                    actions.insert(idx, action);
+                }
+                if let Ok(value) = toml::Value::try_from(&actions) {
+                    self.problem = self.store.set(session_page::ACTIONS, value).err();
+                }
+            }
             Msg::RuleApp(at, app) => self.change_rules(|rules| {
                 if let Some(rule) = rules.get_mut(at) {
                     rule.app = app;
@@ -820,58 +893,84 @@ impl Settings {
         self.stale = true;
         ui.dirty_all();
     }
+    /// Whether `page` owns any key currently overridden in `overrides.toml`.
+    fn page_changed(&self, page: Page) -> bool {
+        let over = self.store.over();
+        page.sections().iter().any(|section| over.contains_key(*section))
+    }
+
+    fn nav_button(&self, page: Page, badge: Option<usize>) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let on = page == self.kept.page;
+        let ink = if on { Ink::OnSurface } else { Ink::OnSurfaceVariant };
+        let mut inside = vec![El::icon(page.icon()).ink(ink)];
+        if !self.narrow {
+            inside.push(
+                El::text(page.name(), Type::Label)
+                    .weight(if on { 600.0 } else { 500.0 })
+                    .ink(ink)
+                    .width(Size::Fill(1.0)),
+            );
+            if let Some(count) = badge
+                && count > 0
+            {
+                inside.push(
+                    El::text(count.to_string(), Type::Small)
+                        .weight(700.0)
+                        .ink(Ink::Primary)
+                        .tabular(),
+                );
+            } else if self.page_changed(page) {
+                inside.push(
+                    El::block(Ink::Primary, 3.0)
+                        .width(Size::Fixed(6.0))
+                        .height(Size::Fixed(6.0)),
+                );
+            }
+        }
+        let item = El::press(sizes.gap * 0.75, inside, Some(Msg::Page(page)))
+            .selected(on)
+            .padding(Edges::xy(sizes.pad * 0.85, 0.0))
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(34.0));
+        if self.narrow {
+            item.tooltip(page.name()).key(("page", page.word()))
+        } else {
+            item.key(("page", page.word()))
+        }
+    }
+
     fn view(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
-        let nav = El::column(
-            4.0,
-            Page::ALL
-                .iter()
-                .map(|page| {
-                    let on = *page == self.kept.page;
-                    let ink = if on { Ink::OnSurface } else { Ink::OnSurfaceVariant };
-                    let mut inside = vec![El::icon(page.icon()).ink(ink)];
-                    if !self.narrow {
-                        inside.push(
-                            El::text(page.name(), Type::Label)
-                                .weight(if on { 600.0 } else { 500.0 })
-                                .ink(ink),
-                        );
-                    }
-                    let item = El::press(sizes.gap, inside, Some(Msg::Page(*page)))
-                        .padding(Edges::xy(sizes.pad, 0.0))
-                        .width(Size::Fill(1.0))
-                        .height(Size::Fixed(sizes.control + 8.0));
-                    if self.narrow {
-                        item.tooltip(page.name()).key(("page", page.word()))
-                    } else {
-                        item.key(("page", page.word()))
-                    }
-                })
-                .collect(),
-        )
-        .width(Size::Fill(1.0));
-        // The mark of the page shown, under its item: it glides to the next.
-        let item = sizes.control + 8.0;
-        let at = Page::ALL.iter().position(|page| *page == self.kept.page).unwrap_or(0);
-        let mark = El::column(
-            0.0,
-            vec![
-                El::new(Kind::Spacer)
-                    .width(Size::Fill(1.0))
-                    .height(Size::Fixed(at as f32 * (item + 4.0))),
-                El::block(
-                    Ink::Own(self.theme.colors.secondary_container),
-                    (item / 2.0).min(self.theme.sizes.radius),
-                )
-                .width(Size::Fill(1.0))
-                .height(Size::Fixed(item))
-                .glide()
-                .key("page-mark"),
-            ],
-        )
-        .width(Size::Fill(1.0));
-        let nav =
-            El::stack(vec![mark, nav]).width(Size::Fixed(if self.narrow { sizes.control + 8.0 + 4.0 } else { 200.0 }));
+        let mut sections: Vec<El<Msg>> = Vec::new();
+        for (idx, (heading, pages)) in Page::GROUPS.iter().enumerate() {
+            if !self.narrow {
+                sections.push(
+                    El::text(*heading, Type::Small)
+                        .weight(600.0)
+                        .ink(Ink::OnSurfaceVariant)
+                        .padding(Edges {
+                            left: sizes.pad * 0.85,
+                            top: if idx == 0 { 0.0 } else { 8.0 },
+                            bottom: 2.0,
+                            right: 0.0,
+                        }),
+                );
+            }
+            for &page in *pages {
+                sections.push(self.nav_button(page, None));
+            }
+        }
+        let nav_width = if self.narrow { sizes.control + 12.0 } else { 212.0 };
+        let nav_scroll = El::scroll(El::column(2.0, sections).align(Align::Start).width(Size::Fill(1.0)))
+            .width(Size::Fill(1.0))
+            .height(Size::Fill(1.0))
+            .key("nav-scroll");
+        let footer = self.nav_button(Page::About, Some(self.store.count()));
+        let nav = El::column(sizes.gap * 0.75, vec![nav_scroll, footer])
+            .align(Align::Start)
+            .width(Size::Fixed(nav_width))
+            .height(Size::Fill(1.0));
         let page = self.kept.page;
         let mut content = vec![
             El::text(page.name(), Type::Headline).weight(600.0),
@@ -886,16 +985,17 @@ impl Settings {
         } else {
             match page {
                 Page::Look => content.extend(self.look()),
+                Page::Bar => content.extend(self.bar_page()),
                 Page::Wallpaper => content.extend(self.wallpaper_page()),
-                Page::Session => content.extend(self.session_page()),
+                Page::Launcher => content.extend(self.launcher_page()),
+                Page::Control => content.extend(self.control_page()),
+                Page::Notifications => content.extend(self.notifications()),
                 Page::Osd => content.extend(self.osd()),
                 Page::Clipboard => content.extend(self.clipboard()),
                 Page::Screenshots => content.extend(self.shot_page()),
-                Page::Notifications => content.extend(self.notifications()),
-                Page::Control => content.extend(self.control_page()),
                 Page::Lock => content.extend(self.lock_page()),
-                Page::Bar => content.extend(self.bar_page()),
-                Page::About => content.push(self.about()),
+                Page::Session => content.extend(self.session_page()),
+                Page::About => content.extend(self.about()),
             }
         }
         let search = El::field(self.query.clone(), "Search settings", Some(Msg::Search))
@@ -903,7 +1003,7 @@ impl Settings {
             .width(Size::Fill(1.0))
             .key("search");
         El::row(
-            sizes.pad * 2.0,
+            sizes.pad * 1.5,
             vec![
                 nav,
                 El::column(
@@ -943,29 +1043,32 @@ impl Settings {
     fn index_all(&self) {
         self.index.borrow_mut().clear();
         for page in [
+            Page::Look,
             Page::Bar,
             Page::Wallpaper,
+            Page::Launcher,
+            Page::Control,
             Page::Notifications,
             Page::Osd,
             Page::Clipboard,
             Page::Screenshots,
-            Page::Control,
             Page::Lock,
-            Page::Look,
             Page::Session,
         ] {
             self.indexing.set(Some(page));
             let _ = match page {
+                Page::Look => self.look(),
                 Page::Bar => self.bar_page(),
                 Page::Wallpaper => self.wallpaper_page(),
+                Page::Launcher => self.launcher_page(),
+                Page::Control => self.control_page(),
                 Page::Notifications => self.notifications(),
                 Page::Osd => self.osd(),
-                Page::Session => self.session_page(),
                 Page::Clipboard => self.clipboard(),
                 Page::Screenshots => self.shot_page(),
-                Page::Control => self.control_page(),
                 Page::Lock => self.lock_page(),
-                _ => self.look(),
+                Page::Session => self.session_page(),
+                Page::About => Vec::new(),
             };
         }
         self.indexing.set(None);
@@ -1781,7 +1884,7 @@ impl Settings {
         .width(Size::Fill(1.0))
         .key(("rule", at))
     }
-    fn about(&self) -> El<Msg> {
+    fn about(&self) -> Vec<El<Msg>> {
         let sizes = &self.theme.sizes;
         let line = |name: &str, value: String| {
             El::row(
@@ -1814,55 +1917,128 @@ impl Settings {
                 (count > 0).then_some(Msg::ResetAll),
             )
         };
-        El::card(
-            CardStyle::Filled,
-            None,
-            sizes.gap,
-            vec![
-                line("Version", env!("CARGO_PKG_VERSION").into()),
-                line("Config", dir.join(config::FILES[0]).display().to_string()),
-                line("Changed here", dir.join(config::FILES[1]).display().to_string()),
-                line("Changed", format!("{changed}, over the config")),
-                line(
-                    "State",
-                    crate::notes::Store::path()
-                        .parent()
-                        .map_or_else(String::new, |dir| dir.display().to_string()),
-                ),
-                reset.key("reset-all"),
-                El::row(
-                    sizes.gap,
-                    vec![
-                        El::button(
-                            "Copy as Nix",
-                            ButtonStyle::Tonal,
-                            (count > 0).then_some(Msg::Copy(true)),
-                        )
-                        .key("copy-nix"),
-                        El::button(
-                            "Copy as TOML",
-                            ButtonStyle::Text,
-                            (count > 0).then_some(Msg::Copy(false)),
-                        )
-                        .key("copy-toml"),
-                    ],
-                ),
+        let mut cards = Vec::new();
+
+        // Live Nix / TOML export card for overrides.toml.
+        let mut export_rows = vec![
+            El::text(
+                "Changes apply live in overrides.toml without touching config.toml. On NixOS, preview tweaks here and copy the Nix snippet into programs.yokoso.settings (or keep overrides.toml as local overrides); on other distros, overrides.toml persists your settings directly.",
+                Type::Small,
+            )
+            .ink(Ink::OnSurfaceVariant)
+            .width(Size::Fill(1.0)),
+            El::row(
+                sizes.gap,
+                vec![
+                    El::button(
+                        "Copy as Nix",
+                        ButtonStyle::Tonal,
+                        (count > 0).then_some(Msg::Copy(true)),
+                    )
+                    .key("copy-nix"),
+                    El::button(
+                        "Copy as TOML",
+                        ButtonStyle::Text,
+                        (count > 0).then_some(Msg::Copy(false)),
+                    )
+                    .key("copy-toml"),
+                    reset.key("reset-all"),
+                ],
+            ),
+        ];
+        if let Some(as_nix) = self.copied {
+            export_rows.push(
                 El::text(
-                    match self.copied {
-                        Some(true) => "Copied: paste it into programs.yokoso.settings, rebuild, then reset all here.",
-                        Some(false) => {
-                            "Copied: paste it into the file Nix makes config.toml from, then reset all here."
-                        }
-                        None => "What is changed here, to take into your Nix config.",
+                    if as_nix {
+                        "Copied Nix attribute set: paste into programs.yokoso.settings, rebuild, then reset all."
+                    } else {
+                        "Copied TOML: paste into config.toml, then reset all."
                     },
                     Type::Small,
                 )
-                .ink(Ink::OnSurfaceVariant)
+                .ink(Ink::Primary)
                 .width(Size::Fill(1.0)),
-            ],
-        )
-        .padding(Edges::all(sizes.pad))
-        .width(Size::Fill(1.0))
+            );
+        }
+        if count > 0 {
+            let over = self.store.over();
+            let snippet = if self.preview_nix {
+                export::nix(over)
+            } else {
+                export::toml(over)
+            };
+            export_rows.push(
+                El::row(
+                    sizes.gap / 2.0,
+                    vec![
+                        El::press(
+                            0.0,
+                            vec![El::text("Nix preview", Type::Label)],
+                            Some(Msg::PreviewNix(true)),
+                        )
+                        .selected(self.preview_nix)
+                        .padding(Edges::xy(10.0, 6.0))
+                        .key("preview-nix"),
+                        El::press(
+                            0.0,
+                            vec![El::text("TOML preview", Type::Label)],
+                            Some(Msg::PreviewNix(false)),
+                        )
+                        .selected(!self.preview_nix)
+                        .padding(Edges::xy(10.0, 6.0))
+                        .key("preview-toml"),
+                    ],
+                )
+                .align(Align::Center),
+            );
+            export_rows.push(
+                El::card(
+                    CardStyle::Outlined,
+                    None,
+                    0.0,
+                    vec![
+                        El::text(snippet.trim_end().to_owned(), Type::Small)
+                            .ink(Ink::OnSurfaceVariant)
+                            .width(Size::Fill(1.0)),
+                    ],
+                )
+                .padding(Edges::all(sizes.gap))
+                .width(Size::Fill(1.0))
+                .key("export-preview"),
+            );
+        }
+        cards.push(
+            El::card(
+                CardStyle::Filled,
+                Some(&format!("Overrides ({changed})")),
+                sizes.gap,
+                export_rows,
+            )
+            .padding(Edges::all(sizes.pad))
+            .width(Size::Fill(1.0)),
+        );
+
+        cards.push(
+            El::card(
+                CardStyle::Filled,
+                Some("About"),
+                sizes.gap,
+                vec![
+                    line("Version", env!("CARGO_PKG_VERSION").into()),
+                    line("Config", dir.join(config::FILES[0]).display().to_string()),
+                    line("Overrides", dir.join(config::FILES[1]).display().to_string()),
+                    line(
+                        "State",
+                        crate::notes::Store::path()
+                            .parent()
+                            .map_or_else(String::new, |dir| dir.display().to_string()),
+                    ),
+                ],
+            )
+            .padding(Edges::all(sizes.pad))
+            .width(Size::Fill(1.0)),
+        );
+        cards
     }
 }
 
@@ -2012,8 +2188,14 @@ impl Settings {
             QUIET_UNTIL,
             QUIET_SHARING,
             RULES,
+            session_page::CONFIRM,
+            session_page::CONFIRM_SECONDS,
+            session_page::ACTIONS,
             session_page::POLKIT,
             session_page::HELPER,
+            launcher_page::TERMINAL,
+            launcher_page::WEB,
+            launcher_page::CURRENCY,
             clipboard_page::ENABLED,
             clipboard_page::SIZE,
             clipboard_page::MAX_BYTES,

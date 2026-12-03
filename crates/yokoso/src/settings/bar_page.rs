@@ -135,7 +135,20 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (!text.trim().is_empty()).then(|| toml::Value::String(text.trim().into()))
         }
         None if ON_CLICK.iter().any(|(click, _)| *click == key) => Some(toml::Value::Array(words())),
-        None if key == super::session_page::HELPER || key == super::LOOK_FONT => {
+        None if key == super::launcher_page::CURRENCY => {
+            let code = text.trim();
+            (code.is_empty() || crate::currency::resolve_code(code, None).is_some())
+                .then(|| toml::Value::String(code.to_ascii_uppercase()))
+        }
+        None if key == super::launcher_page::WEB => {
+            let url = text.trim();
+            (url.contains("%s") && (url.starts_with("http://") || url.starts_with("https://")))
+                .then(|| toml::Value::String(url.into()))
+        }
+        None if key == super::session_page::HELPER
+            || key == super::LOOK_FONT
+            || key == super::launcher_page::TERMINAL =>
+        {
             Some(toml::Value::String(text.trim().into()))
         }
         None => time_ok(text).then(|| toml::Value::String(text.into())),
@@ -156,6 +169,9 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == ON_CLICK[1].0 => bar.network.on_click.join(" "),
         None if key == ON_CLICK[2].0 => bar.sound.on_click.join(" "),
         None if key == ON_CLICK[3].0 => bar.privacy.on_click.join(" "),
+        None if key == super::launcher_page::TERMINAL => config.launcher.terminal.clone(),
+        None if key == super::launcher_page::WEB => config.launcher.web.clone(),
+        None if key == super::launcher_page::CURRENCY => config.launcher.currency.clone(),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
         None if key == super::LOOK_FONT => config.look.font.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
