@@ -125,6 +125,8 @@ pub enum Msg {
     /// The microphone by wheel steps, up louder; muted or heard again.
     MicVolume(f32),
     MicMute,
+    /// Stop all active PipeWire screencast sessions via niri IPC.
+    StopCasts,
     /// To a tray item, by its address.
     TrayActivate(String),
     TraySecondary(String),
@@ -1107,7 +1109,7 @@ impl Bar {
                 let quiet = self.notes.quiet
                     || self.is_app_quiet(&notification.app)
                     || notes::within(&now, &settings.quiet_from, &settings.quiet_until)
-                    || (settings.quiet_sharing && self.niri.casts > 0);
+                    || (settings.quiet_sharing && !self.niri.active_casts().is_empty());
                 let (fate, command) = notes::fate(&notification, &settings.rules, quiet);
                 if let Some((program, args)) = command.as_deref().and_then(<[String]>::split_first) {
                     run_with(
@@ -1917,6 +1919,11 @@ impl Bar {
                 let paused = self.clipboard_paused();
                 self.clipboard_pause(ui, !paused);
             }
+            Msg::StopCasts => {
+                for session_id in self.niri.pipewire_cast_sessions() {
+                    niri::act(json!({ "StopCast": { "session_id": session_id } }));
+                }
+            }
             Msg::CopyUnits => {
                 if !self.units.is_empty() {
                     ui.copy(self.units.join("\n"));
@@ -2447,14 +2454,21 @@ impl Bar {
                 &self.theme,
                 pad,
             ),
-            Module::Privacy => privacy::view(
-                &self.using,
-                self.niri.casts,
-                matches!(&self.mic, pw::Sound::Out(mic) if mic.muted),
-                &self.theme,
-                round,
-                self.opens(module),
-            ),
+            Module::Privacy => {
+                let casts = privacy::CastInfo {
+                    active: self.niri.active_casts().len(),
+                    stoppable: !self.niri.pipewire_cast_sessions().is_empty(),
+                    descriptions: self.niri.cast_descriptions(),
+                };
+                privacy::view(
+                    &self.using,
+                    &casts,
+                    matches!(&self.mic, pw::Sound::Out(mic) if mic.muted),
+                    &self.theme,
+                    round,
+                    self.opens(module),
+                )
+            }
             Module::Tray => tray::view(
                 &self.tray,
                 &self.config.bar.tray,

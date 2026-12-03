@@ -304,6 +304,7 @@ pub fn opened_by(module: Module) -> Option<Sent> {
         Module::Network => ("wifi", "network"),
         Module::Sound => ("sound", "sound"),
         Module::Battery => ("power", "battery"),
+        Module::Privacy => ("sound", "privacy"),
         _ => return None,
     };
     Some(Sent::Control(Msg::Open(Some(page), part)))

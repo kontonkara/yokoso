@@ -32,11 +32,76 @@ pub struct Window {
     pub id: u64,
     pub title: Option<String>,
     pub app_id: Option<String>,
+    pub pid: Option<i32>,
     pub workspace_id: Option<u64>,
     pub is_focused: bool,
     pub is_floating: bool,
     pub is_urgent: bool,
     pub layout: Layout,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Target of a niri screencast.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CastTarget {
+    #[default]
+    Nothing,
+    Output(String),
+    Window(u64),
+}
+
+impl CastTarget {
+    fn from_value(value: Option<&Value>) -> Self {
+        let Some(obj) = value.and_then(Value::as_object) else {
+            return Self::Nothing;
+        };
+        if let Some(name) = obj.get("Output").and_then(|v| v.get("name")).and_then(Value::as_str) {
+            return Self::Output(name.to_owned());
+        }
+        if let Some(id) = obj.get("Window").and_then(|v| v.get("id")).and_then(Value::as_u64) {
+            return Self::Window(id);
+        }
+        Self::Nothing
+    }
+}
+
+/// An active or paused screencast reported by niri's event stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub stream_id: u64,
+    pub session_id: u64,
+    pub kind: String,
+    pub target: CastTarget,
+    pub is_active: bool,
+    pub pid: Option<i32>,
+}
+
+impl Cast {
+    fn from_value(value: &Value) -> Option<Self> {
+        let stream_id = value.get("stream_id")?.as_u64()?;
+        let session_id = value.get("session_id").and_then(Value::as_u64).unwrap_or(0);
+        let kind = value.get("kind").and_then(Value::as_str).unwrap_or("").to_owned();
+        let target = CastTarget::from_value(value.get("target"));
+        let is_active = value
+            .get("is_active")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(default_true);
+        let pid = value
+            .get("pid")
+            .and_then(Value::as_i64)
+            .and_then(|p| i32::try_from(p).ok());
+        Some(Self {
+            stream_id,
+            session_id,
+            kind,
+            target,
+            is_active,
+            pid,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -81,8 +146,12 @@ pub enum Event {
     WindowLayouts(Vec<(u64, Layout)>),
     KeyboardLayouts(KeyboardLayouts),
     KeyboardLayoutSwitched(usize),
-    /// How many screencasts there are now.
-    Casts(usize),
+    /// Full snapshot of current screencasts.
+    Casts(Vec<Cast>),
+    /// A single screencast started or updated.
+    CastChanged(Cast),
+    /// A screencast stream ended.
+    CastStopped(u64),
     /// The stream is gone, or never came: niri is not there now.
     Lost,
 }
@@ -119,7 +188,15 @@ pub fn parse(line: &str) -> Option<Event> {
         "WindowLayoutsChanged" => Event::WindowLayouts(field(body, "changes")?),
         "KeyboardLayoutsChanged" => Event::KeyboardLayouts(field(body, "keyboard_layouts")?),
         "KeyboardLayoutSwitched" => Event::KeyboardLayoutSwitched(field(body, "idx")?),
-        "CastsChanged" => Event::Casts(field::<Vec<Value>>(body, "casts")?.len()),
+        "CastsChanged" => {
+            let casts = field::<Vec<Value>>(body, "casts")?
+                .iter()
+                .filter_map(Cast::from_value)
+                .collect();
+            Event::Casts(casts)
+        }
+        "CastStartedOrChanged" => Event::CastChanged(Cast::from_value(body.get("cast")?)?),
+        "CastStopped" => Event::CastStopped(field(body, "stream_id")?),
         _ => return None,
     })
 }
@@ -132,8 +209,8 @@ pub struct State {
     pub workspaces: HashMap<u64, Workspace>,
     pub windows: HashMap<u64, Window>,
     pub layouts: KeyboardLayouts,
-    /// Screencasts going on now.
-    pub casts: usize,
+    /// Screencasts keyed by `stream_id`.
+    pub casts: HashMap<u64, Cast>,
 }
 
 impl State {
@@ -199,10 +276,68 @@ impl State {
             }
             Event::KeyboardLayouts(layouts) => self.layouts = layouts,
             Event::KeyboardLayoutSwitched(idx) => self.layouts.current_idx = idx,
-            Event::Casts(count) => self.casts = count,
+            Event::Casts(all) => {
+                self.casts = all.into_iter().map(|cast| (cast.stream_id, cast)).collect();
+            }
+            Event::CastChanged(cast) => {
+                self.casts.insert(cast.stream_id, cast);
+            }
+            Event::CastStopped(stream_id) => {
+                self.casts.remove(&stream_id);
+            }
             Event::Lost => *self = Self::default(),
         }
         *self != before
+    }
+
+    /// Currently active screencasts (excluding paused streams).
+    pub fn active_casts(&self) -> Vec<&Cast> {
+        let mut active: Vec<&Cast> = self.casts.values().filter(|c| c.is_active).collect();
+        active.sort_by_key(|c| c.stream_id);
+        active
+    }
+
+    /// Unique PipeWire cast `session_id`s that can be stopped via `StopCast`.
+    pub fn pipewire_cast_sessions(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .active_casts()
+            .into_iter()
+            .filter(|c| c.kind == "PipeWire")
+            .map(|c| c.session_id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// Human-readable descriptions of active casts (e.g. `"eDP-1 → obs"` or `"Firefox"`).
+    pub fn cast_descriptions(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for cast in self.active_casts() {
+            let what = match &cast.target {
+                CastTarget::Output(name) => name.clone(),
+                CastTarget::Window(id) => self
+                    .windows
+                    .get(id)
+                    .and_then(|w| w.title.as_deref().or(w.app_id.as_deref()))
+                    .map_or_else(|| "Window".into(), str::to_owned),
+                CastTarget::Nothing => "Screen".into(),
+            };
+            let who = cast.pid.and_then(|pid| {
+                self.windows
+                    .values()
+                    .find(|w| w.pid == Some(pid))
+                    .and_then(|w| w.app_id.as_deref())
+            });
+            let line = match who {
+                Some(app) if !app.is_empty() => format!("{what} \u{2192} {app}"),
+                _ => what,
+            };
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+        out
     }
 
     /// What of it shows, its words on resting aside: windows without their
@@ -528,8 +663,18 @@ mod tests {
         assert_eq!(state.layouts.current_idx, 1);
         assert_eq!(parse(r#"{"OverviewOpenedOrClosed":{"is_open":true}}"#), None);
         assert_eq!(parse(r#"{"SomethingNew":{"x":1}}"#), None);
-        assert!(state.apply(parse(r#"{"CastsChanged":{"casts":[{"stream_id":3}]}}"#).unwrap()));
-        assert_eq!(state.casts, 1);
+        assert!(state.apply(parse(r#"{"CastsChanged":{"casts":[{"stream_id":3,"session_id":7,"kind":"PipeWire","target":{"Output":{"name":"eDP-1"}},"is_active":true}]}}"#).unwrap()));
+        assert_eq!(state.active_casts().len(), 1);
+        assert_eq!(state.pipewire_cast_sessions(), vec![7]);
+        assert_eq!(state.cast_descriptions(), vec!["eDP-1"]);
+        // Live incremental cast events: start/update and stop.
+        assert!(state.apply(parse(r#"{"CastStartedOrChanged":{"cast":{"stream_id":4,"session_id":9,"kind":"WlrScreencopy","target":{"Output":{"name":"DP-1"}},"is_active":false}}}"#).unwrap()));
+        assert_eq!(state.active_casts().len(), 1, "paused cast is not active");
+        assert!(state.apply(parse(r#"{"CastStartedOrChanged":{"cast":{"stream_id":4,"session_id":9,"kind":"WlrScreencopy","target":{"Output":{"name":"DP-1"}},"is_active":true}}}"#).unwrap()));
+        assert_eq!(state.active_casts().len(), 2);
+        assert!(state.apply(parse(r#"{"CastStopped":{"stream_id":3}}"#).unwrap()));
+        assert_eq!(state.active_casts().len(), 1);
+        assert!(state.pipewire_cast_sessions().is_empty());
         assert_eq!(parse("not json"), None);
         // Lost: nothing is known any more.
         state.apply(Event::Lost);
