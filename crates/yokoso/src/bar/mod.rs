@@ -248,6 +248,26 @@ pub enum Place {
     Backdrop(OutputId),
 }
 
+impl Place {
+    fn output(self) -> Option<OutputId> {
+        match self {
+            Place::Window => None,
+            Place::Screen(id)
+            | Place::Popup(id)
+            | Place::Catcher(id, _)
+            | Place::Tip(id)
+            | Place::Toasts(id)
+            | Place::Osd(id)
+            | Place::Launcher(id)
+            | Place::Auth(id)
+            | Place::Wallpaper(id)
+            | Place::Dim(id)
+            | Place::Session(id)
+            | Place::Backdrop(id) => Some(id),
+        }
+    }
+}
+
 /// Each bar's elements, and the description they were last built from.
 struct Surface {
     tree: Tree<Msg>,
@@ -3009,8 +3029,11 @@ const PART_KEYS: [&str; 14] = [
 /// The screens a bar goes on: those the config names, by description or
 /// connector; else the main one, the built-in screen or the first.
 pub fn chosen<'a>(outputs: &'a [Output], screens: &[String]) -> Vec<&'a Output> {
+    if screens.iter().any(|screen| screen == "*") {
+        return outputs.iter().collect();
+    }
     if !screens.is_empty() {
-        return outputs
+        let matched: Vec<&Output> = outputs
             .iter()
             .filter(|output| {
                 screens
@@ -3018,6 +3041,9 @@ pub fn chosen<'a>(outputs: &'a [Output], screens: &[String]) -> Vec<&'a Output> 
                     .any(|screen| *screen == output.name || output.description.contains(screen.as_str()))
             })
             .collect();
+        if !matched.is_empty() {
+            return matched;
+        }
     }
     let built_in = |output: &&Output| ["eDP", "LVDS", "DSI"].iter().any(|kind| output.name.starts_with(kind));
     outputs.iter().find(built_in).or(outputs.first()).into_iter().collect()
@@ -3371,6 +3397,70 @@ impl Shell for Bar {
     fn clipboard(&mut self, ui: &mut Ui<Self>, event: yokoso_ui::data_control::Event) {
         self.cause = "clipboard";
         self.clipboard_heard(ui, event);
+    }
+
+    fn outputs_changed(&mut self, ui: &mut Ui<Self>, outputs: &[Output]) {
+        *self.screens.borrow_mut() = outputs
+            .iter()
+            .map(|output| {
+                (
+                    output.id,
+                    (output.name.clone(), output.size.0 as f32, output.size.1 as f32),
+                )
+            })
+            .collect();
+        let live = |id: OutputId| outputs.iter().any(|output| output.id == id);
+        self.surfaces.retain(|place, _| place.output().is_none_or(live));
+        self.last_damage.retain(|place, _| place.output().is_none_or(live));
+        self.auto_hide_hover.retain(|id| live(*id));
+        self.auto_hide_shown.retain(|id| live(*id));
+        let dead_timers: Vec<OutputId> = self.auto_hide_timers.keys().copied().filter(|id| !live(*id)).collect();
+        for id in dead_timers {
+            if let Some(token) = self.auto_hide_timers.remove(&id) {
+                ui.handle().remove(token);
+            }
+        }
+        if self.tip.is_some_and(|id| !live(id)) {
+            self.tip = None;
+        }
+        if self.menu_asked.as_ref().is_some_and(|(id, _)| !live(*id)) {
+            self.menu_asked = None;
+        }
+        if self.popup.as_ref().is_some_and(|open| !live(open.output)) {
+            self.popup = None;
+        }
+        let fallback = self.focused_output();
+        if self.toasts_on.is_some_and(|id| !live(id)) {
+            self.toasts_on = (!self.toasts.is_empty()).then_some(fallback).flatten();
+            if let Some(output) = self.toasts_on {
+                ui.dirty(Place::Toasts(output));
+            }
+        }
+        if self.osd_on.is_some_and(|id| !live(id)) {
+            self.osd_on = fallback;
+            if let Some(output) = self.osd_on {
+                ui.dirty(Place::Osd(output));
+            }
+        }
+        if self.launcher_on.is_some_and(|id| !live(id)) {
+            self.launcher_on = self.launcher.panel.open.then_some(fallback).flatten();
+            if let Some(output) = self.launcher_on {
+                ui.dirty(Place::Launcher(output));
+            }
+        }
+        if self.auth_on.is_some_and(|id| !live(id)) {
+            self.auth_on = fallback;
+            if let Some(output) = self.auth_on {
+                ui.dirty(Place::Auth(output));
+            }
+        }
+        if self.session_on.is_some_and(|id| !live(id)) {
+            self.session_on = self.session.panel.open.then_some(fallback).flatten();
+            if let Some(output) = self.session_on {
+                ui.dirty(Place::Session(output));
+            }
+        }
+        ui.refresh_surfaces();
     }
 
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
@@ -4297,6 +4387,16 @@ mod tests {
         assert_eq!(
             names(chosen(&outputs, &["eDP-1".into(), "Dell".into()])),
             ["HDMI-A-1", "eDP-1"]
+        );
+        assert_eq!(
+            names(chosen(&outputs, &["*".into()])),
+            ["HDMI-A-1", "eDP-1"],
+            "wildcard matches every connected output"
+        );
+        assert_eq!(
+            names(chosen(&outputs, &["DP-9".into()])),
+            ["eDP-1"],
+            "falls back to primary output when configured screens are disconnected"
         );
     }
 }

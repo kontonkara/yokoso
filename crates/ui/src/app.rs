@@ -150,6 +150,9 @@ pub trait Shell: Sized + 'static {
     /// The surfaces it wants, for these outputs.
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Self::Key, Spec)>;
 
+    /// Outputs were added, updated, or removed; called right before reconciling surfaces.
+    fn outputs_changed(&mut self, _ui: &mut Ui<Self>, _outputs: &[Output]) {}
+
     fn message(&mut self, _ui: &mut Ui<Self>, _message: Self::Message) {}
 
     /// Input on `key`. It changes state and marks dirty; it never draws.
@@ -491,6 +494,8 @@ pub struct Ui<S: Shell> {
     surfaces: Vec<Surface<S::Key>>,
     /// Surfaces are to be matched with what the shell wants.
     refresh: bool,
+    /// Outputs changed since the shell was last notified.
+    outputs_dirty: bool,
     pub(crate) sender: channel::Sender<S::Message>,
     stats: Stats,
     /// How much larger than its own logical pixels everything is drawn.
@@ -655,11 +660,13 @@ impl<S: Shell> Ui<S> {
             if old.as_ref() != Some(&output) {
                 tracing::info!(name = %output.name, size = ?output.size, "output");
                 self.refresh = true;
+                self.outputs_dirty = true;
             }
             self.outputs.push((output, wl.clone()));
         } else if gone {
             tracing::info!(?id, "output gone");
             self.refresh = true;
+            self.outputs_dirty = true;
         }
     }
 
@@ -822,6 +829,11 @@ impl<S: Shell> Ui<S> {
     /// Draws every surface that needs it and may: dirty or moving, and not
     /// waiting for the compositor.
     fn render(&mut self, shell: &mut S) {
+        if self.outputs_dirty {
+            self.outputs_dirty = false;
+            let outputs = self.outputs();
+            shell.outputs_changed(self, &outputs);
+        }
         if self.refresh {
             self.reconcile(shell);
         }
@@ -1153,6 +1165,7 @@ pub fn run<S: Shell>(shell: S, start: impl FnOnce(&mut App<S>) -> Result<(), Str
         outputs: Vec::new(),
         surfaces: Vec::new(),
         refresh: true,
+        outputs_dirty: false,
         sender,
         stats: Stats::default(),
         zoom: 1.0,

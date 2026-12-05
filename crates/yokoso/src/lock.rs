@@ -426,6 +426,26 @@ impl Lock {
             .or(self.places.first().copied())
     }
 
+    /// Prunes disconnected outputs and tracks newly added ones so the password
+    /// field never stays bound to a removed output across suspend or hotplug.
+    pub(crate) fn sync_outputs(&mut self, outputs: &[Output]) -> bool {
+        let before_field = self.field_on();
+        let before_len = self.places.len();
+        let live: Vec<Place> = outputs.iter().map(|output| Place(output.id)).collect();
+        self.places.retain(|place| live.contains(place));
+        for place in &live {
+            if !self.places.contains(place) {
+                self.places.push(*place);
+            }
+        }
+        self.views.retain(|place, _| live.contains(place));
+        self.laid.retain(|place, _| live.contains(place));
+        if self.input.is_some_and(|place| !live.contains(&place)) {
+            self.input = None;
+        }
+        self.field_on() != before_field || self.places.len() != before_len
+    }
+
     /// The layout's short name, where there is more than one.
     fn layout_name(&self) -> Option<String> {
         let layouts = &self.niri.layouts;
@@ -505,6 +525,12 @@ impl Shell for Lock {
             .iter()
             .map(|output| (Place(output.id), Spec::Lock(output.id)))
             .collect()
+    }
+
+    fn outputs_changed(&mut self, ui: &mut Ui<Self>, outputs: &[Output]) {
+        if self.sync_outputs(outputs) {
+            ui.dirty_all();
+        }
     }
 
     fn message(&mut self, ui: &mut Ui<Self>, message: Message) {
@@ -1193,5 +1219,30 @@ mod tests {
         assert!(entry.caps_lock);
         typed(&mut entry, &"z".repeat(LONGEST + 50));
         assert_eq!(entry.len(), LONGEST);
+    }
+
+    #[test]
+    fn output_hotplug_prunes_dead_outputs_and_moves_password_field() {
+        let out = |id: u32, name: &str| Output {
+            id: OutputId::for_tests(id),
+            name: name.into(),
+            description: String::new(),
+            size: (1920, 1080),
+        };
+        let mut lock = Lock::new(Config::default(), Rc::new(Cell::new(End::default())));
+        let first = out(1, "eDP-1");
+        let second = out(2, "DP-1");
+        let third = out(3, "eDP-1");
+        assert!(lock.sync_outputs(&[first.clone(), second.clone()]));
+        lock.input = Some(Place(first.id));
+        lock.laid.insert(Place(first.id), Laid::default());
+        assert_eq!(lock.field_on(), Some(Place(first.id)));
+
+        // Simulate suspend/resume replacing eDP-1 (id 1 -> id 3) and dropping DP-1.
+        assert!(lock.sync_outputs(std::slice::from_ref(&third)));
+        assert_eq!(lock.places, vec![Place(third.id)]);
+        assert!(!lock.laid.contains_key(&Place(first.id)));
+        assert_eq!(lock.input, None);
+        assert_eq!(lock.field_on(), Some(Place(third.id)));
     }
 }

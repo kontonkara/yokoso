@@ -268,12 +268,16 @@ impl Settings {
         self.problem = None;
     }
 
-    /// A screen the bar is on, or not, by its description.
+    /// A screen the bar is on, or not, by its description (or `"*"` for all).
     pub(super) fn set_screen(&mut self, screen: String, on: bool) {
         let mut screens: Vec<String> = self.store.config.bar.screens.clone();
-        screens.retain(|s| *s != screen);
-        if on {
-            screens.push(screen);
+        if screen == "*" {
+            screens = if on { vec!["*".into()] } else { Vec::new() };
+        } else {
+            screens.retain(|s| *s != screen && s != "*");
+            if on {
+                screens.push(screen);
+            }
         }
         let value = toml::Value::Array(screens.into_iter().map(toml::Value::String).collect());
         self.problem = self.store.set(SCREENS, value).err();
@@ -597,42 +601,56 @@ impl Settings {
     fn screens(&self) -> El<Msg> {
         let sizes = &self.theme.sizes;
         let chosen = &self.store.config.bar.screens;
+        let all_on = chosen.iter().any(|s| s == "*");
         let outputs = self.outputs.borrow();
-        let mut rows: Vec<El<Msg>> = outputs
-            .iter()
-            .map(|output| {
-                let on = chosen.iter().any(|s| *s == output.description || *s == output.name);
-                let name = if output.description.is_empty() {
-                    output.name.clone()
-                } else {
-                    output.description.clone()
-                };
-                let by = if output.description.is_empty() {
-                    output.name.clone()
-                } else {
-                    output.description.clone()
-                };
-                El::row(
-                    sizes.gap,
+        let mut rows: Vec<El<Msg>> = vec![El::row(
+            sizes.gap,
+            vec![
+                El::column(
+                    0.0,
                     vec![
-                        El::column(
-                            0.0,
-                            vec![
-                                El::text(name, Type::Body).width(Size::Fill(1.0)),
-                                El::text(output.name.clone(), Type::Small).ink(Ink::OnSurfaceVariant),
-                            ],
-                        )
-                        .align(Align::Start)
-                        .width(Size::Fill(1.0)),
-                        El::toggle(on, false, Some(Msg::Screen(by, !on))).key(("screen", output.name.clone())),
+                        El::text("All connected screens", Type::Body).width(Size::Fill(1.0)),
+                        El::text("Show the bar on every monitor automatically (*)", Type::Small)
+                            .ink(Ink::OnSurfaceVariant),
                     ],
                 )
-            })
-            .collect();
+                .align(Align::Start)
+                .width(Size::Fill(1.0)),
+                El::toggle(all_on, false, Some(Msg::Screen("*".into(), !all_on))).key(("screen", "*".to_owned())),
+            ],
+        )];
+        rows.extend(outputs.iter().map(|output| {
+            let on = !all_on && chosen.iter().any(|s| *s == output.description || *s == output.name);
+            let name = if output.description.is_empty() {
+                output.name.clone()
+            } else {
+                output.description.clone()
+            };
+            let by = if output.description.is_empty() {
+                output.name.clone()
+            } else {
+                output.description.clone()
+            };
+            El::row(
+                sizes.gap,
+                vec![
+                    El::column(
+                        0.0,
+                        vec![
+                            El::text(name, Type::Body).width(Size::Fill(1.0)),
+                            El::text(output.name.clone(), Type::Small).ink(Ink::OnSurfaceVariant),
+                        ],
+                    )
+                    .align(Align::Start)
+                    .width(Size::Fill(1.0)),
+                    El::toggle(on, false, Some(Msg::Screen(by, !on))).key(("screen", output.name.clone())),
+                ],
+            )
+        }));
         // Chosen, but not here now: kept, and can be let go.
         for gone in chosen
             .iter()
-            .filter(|s| !outputs.iter().any(|o| o.description == **s || o.name == **s))
+            .filter(|s| *s != "*" && !outputs.iter().any(|o| o.description == **s || o.name == **s))
         {
             rows.push(El::row(
                 sizes.gap,
