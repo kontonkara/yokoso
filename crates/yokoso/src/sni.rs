@@ -27,6 +27,8 @@ const ITEM: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
 /// Pixels an icon is drawn at: twice its size on the bar, for scaled screens.
 const ICON_PIXELS: u32 = 40;
+/// Bound every D-Bus property read and menu call so one hung tray app never stalls the rest.
+const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// An item as the bar shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +80,8 @@ pub enum Ask {
     Scroll(String, i32),
     /// The rows of its menu under `parent`, 0 for the top.
     Menu(String, i32),
+    /// The open tray menu closed: stop pushing live updates for it.
+    MenuClose,
     /// A row of its menu chosen.
     Pick(String, i32),
     /// An activation token, for the window its next answer opens or
@@ -87,14 +91,15 @@ pub enum Ask {
 
 impl Ask {
     /// The item it is asked of.
-    pub fn address(&self) -> &str {
+    pub fn address(&self) -> Option<&str> {
         match self {
             Ask::Activate(address)
             | Ask::Secondary(address)
             | Ask::Scroll(address, _)
             | Ask::Menu(address, _)
             | Ask::Pick(address, _)
-            | Ask::Token(address, _) => address,
+            | Ask::Token(address, _) => Some(address),
+            Ask::MenuClose => None,
         }
     }
 }
@@ -329,7 +334,9 @@ async fn layout(bus: &Connection, item: &Item, parent: i32) -> Vec<Entry> {
 }
 
 async fn ask(bus: &Connection, items: &HashMap<String, Item>, ask: Ask, send: &impl Fn(Said) -> bool) {
-    let address = ask.address().to_owned();
+    let Some(address) = ask.address().map(str::to_owned) else {
+        return;
+    };
     let Some(item) = items.get(&address) else { return };
     let (name, path) = split(&address);
     let done = match ask {
@@ -342,6 +349,7 @@ async fn ask(bus: &Connection, items: &HashMap<String, Item>, ask: Ask, send: &i
             });
             return;
         }
+        Ask::MenuClose => return,
         Ask::Pick(_, id) => {
             let Some(menu) = &item.menu else { return };
             let now = std::time::SystemTime::now()
@@ -384,11 +392,15 @@ enum Wake {
     /// The watcher's name changed hands.
     Watcher,
     Item(String),
+    MenuUpdated(String),
     Ask(Ask),
 }
 
 async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -> zbus::Result<()> {
-    let bus = Connection::session().await?;
+    let bus = zbus::connection::Builder::session()
+        .method_timeout(CALL_TIMEOUT)
+        .build()
+        .await?;
     // Signals on a connection of their own: on the one that asks, a burst of
     // them filling its queue would hold back the replies, for ever.
     let ears = Connection::session().await?;
@@ -444,6 +456,8 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
     let mut icons = Lookup::desktop();
     let mut items: HashMap<String, Item> = HashMap::new();
     let mut listening: Vec<String> = Vec::new();
+    let mut menu_listening: Vec<String> = Vec::new();
+    let mut open_menu: Option<(String, i32)> = None;
     let mut last: Option<Vec<Item>> = None;
     loop {
         let addresses: Vec<String> = if watching {
@@ -471,6 +485,10 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
             }
         }
         items.retain(|address, _| alive.contains(address));
+        menu_listening.retain(|address| alive.contains(address));
+        if open_menu.as_ref().is_some_and(|(address, _)| !alive.contains(address)) {
+            open_menu = None;
+        }
         for address in &alive {
             if !items.contains_key(address)
                 && let Ok(item) = read(&bus, address, &mut icons).await
@@ -509,6 +527,21 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
                     items.insert(address, item);
                 }
             }
+            Some(Wake::MenuUpdated(address)) => {
+                if let Some((open, parent)) = &open_menu
+                    && *open == address
+                    && let Some(item) = items.get(&address)
+                {
+                    let entries = layout(&bus, item, *parent).await;
+                    if !send(Said::Menu {
+                        address,
+                        parent: *parent,
+                        entries,
+                    }) {
+                        return Ok(());
+                    }
+                }
+            }
             Some(Wake::Watcher) if !watching => {
                 // The one who watched went: ours now, and the apps register
                 // with us anew as they see a watcher come.
@@ -517,7 +550,27 @@ async fn run(send: &impl Fn(Said) -> bool, asks: async_channel::Receiver<Ask>) -
                     tracing::info!("tray: watching for items now");
                 }
             }
-            Some(Wake::Ask(asked)) => ask(&bus, &items, asked, send).await,
+            Some(Wake::Ask(Ask::MenuClose)) => {
+                open_menu = None;
+            }
+            Some(Wake::Ask(asked)) => {
+                if let Ask::Menu(ref address, parent) = asked {
+                    open_menu = Some((address.clone(), parent));
+                    if !menu_listening.contains(address)
+                        && let Some(menu) = items.get(address).and_then(|item| item.menu.clone())
+                    {
+                        let (name, _) = split(address);
+                        if let Ok(proxy) = Proxy::new(&ears, name.to_owned(), menu, MENU).await
+                            && let Ok(stream) = proxy.receive_signal("LayoutUpdated").await
+                        {
+                            menu_listening.push(address.clone());
+                            let address = address.clone();
+                            wakes.push(stream.map(move |_| Wake::MenuUpdated(address.clone())).boxed());
+                        }
+                    }
+                }
+                ask(&bus, &items, asked, send).await;
+            }
             Some(_) => {}
             None => return Ok(()),
         }

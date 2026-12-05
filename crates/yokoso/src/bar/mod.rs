@@ -3231,6 +3231,27 @@ impl Shell for Bar {
                             trail,
                         },
                     );
+                } else if let Some(popup::Popup {
+                    output,
+                    shows:
+                        popup::Shows::Menu {
+                            address: open_address,
+                            parent: open_parent,
+                            entries: current,
+                            ..
+                        },
+                    panel,
+                    stale,
+                    ..
+                }) = &mut self.popup
+                    && panel.open
+                    && *open_address == address
+                    && *open_parent == parent
+                    && *current != entries
+                {
+                    *current = entries;
+                    *stale = true;
+                    ui.dirty(Place::Popup(*output));
                 }
             }
             Message::Sound(heard) => {
@@ -3427,6 +3448,14 @@ impl Shell for Bar {
             self.menu_asked = None;
         }
         if self.popup.as_ref().is_some_and(|open| !live(open.output)) {
+            if let Some(popup::Popup {
+                shows: popup::Shows::Menu { address, .. },
+                ..
+            }) = &self.popup
+                && !address.is_empty()
+            {
+                self.ask_tray(sni::Ask::MenuClose);
+            }
             self.popup = None;
         }
         let fallback = self.focused_output();

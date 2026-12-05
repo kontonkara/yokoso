@@ -220,6 +220,13 @@ impl Bar {
         if let Some(token) = self.media_tick.take() {
             ui.handle().remove(token);
         }
+        let closing_tray_menu = self
+            .popup
+            .as_ref()
+            .is_some_and(|open| matches!(&open.shows, popup::Shows::Menu { address, .. } if !address.is_empty()));
+        if closing_tray_menu {
+            self.ask_tray(sni::Ask::MenuClose);
+        }
         let Some(open) = &mut self.popup else { return };
         let output = open.output;
         if open.panel.open {

@@ -34,8 +34,8 @@ impl Bar {
         match waits {
             Waits::Start(start) => self.launcher.start(&start, token.as_deref()),
             Waits::Tray(ask) => {
-                if let Some(token) = token {
-                    self.ask_tray(sni::Ask::Token(ask.address().to_owned(), token));
+                if let (Some(token), Some(address)) = (token, ask.address()) {
+                    self.ask_tray(sni::Ask::Token(address.to_owned(), token));
                 }
                 self.ask_tray(ask);
             }
