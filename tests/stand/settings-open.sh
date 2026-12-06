@@ -41,9 +41,11 @@ move "$bx" "$by"
 click right
 sleep 0.6
 [ "$(popup 'shows.menu')" != '["Bar settings…"]' ] || fail "the bar's menu came from the clock"
-# Its own panel: closed by the clock again, the keyboard being the window's.
-click
-sleep 0.4
+# Close the clock's panel if right-click opened one.
+if [ "$(popup)" != null ]; then
+	click
+	sleep 0.4
+fi
 
 # The gear in the history: the same window, at notifications.
 read -r nx ny <<EOT
