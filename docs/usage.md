@@ -58,6 +58,7 @@ Default search finds desktop applications, evaluates math expressions and curren
 | Wallpapers | `/wall` | Browse and apply wallpapers from `wallpaper.folder` (or the current wallpaper's directory) with smooth cross-fade. |
 | Processes | `/ps` | Inspect running user processes sorted by memory; press `Return` twice for `SIGTERM`, `Shift+Return` twice for `SIGKILL`. |
 | Color | `/color` | Pick any pixel color from the screen via niri (`PickColor`), copy `#rrggbb` (or `rgb(...)` with `Shift+Return` from recent colors). |
+| Keys | `/keys` | Browse and search niri keybindings parsed from `config.kdl` (including `include`s, `hotkey-overlay-title`, and `// @section` headers); `Return` copies the key combo. |
 
 You can also define custom script-backed modes in `[[launcher.modes]]` (see [config.md](config.md)).
 

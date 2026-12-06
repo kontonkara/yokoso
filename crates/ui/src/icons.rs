@@ -271,6 +271,11 @@ const SET: &[(&str, &str)] = &[
         "clipboard",
         r#"<path d="M9 4.5H6.5A1.5 1.5 0 0 0 5 6v13.5A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V6a1.5 1.5 0 0 0-1.5-1.5H15"/><rect x="9" y="3" width="6" height="3.5" rx="1"/>"#,
     ),
+    // A keyboard: keybindings cheatsheet.
+    (
+        "keyboard",
+        r#"<rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 13h.01M17.5 13h.01M8.5 15h7"/>"#,
+    ),
     // An arrow to the right: submit.
     ("arrow-right", r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#),
 ];

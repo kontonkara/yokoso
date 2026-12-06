@@ -50,13 +50,14 @@ pub enum Mode {
     Wallpaper,
     Processes,
     Color,
+    Keys,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// Built-in slash-modes.
-    pub const ALL: [Mode; 8] = [
+    pub const ALL: [Mode; 9] = [
         Mode::Windows,
         Mode::Calc,
         Mode::Emoji,
@@ -65,6 +66,7 @@ impl Mode {
         Mode::Wallpaper,
         Mode::Processes,
         Mode::Color,
+        Mode::Keys,
     ];
 
     /// Built-in modes, followed by script-backed custom modes.
@@ -86,6 +88,7 @@ impl Mode {
             Mode::Wallpaper => "Wallpaper".into(),
             Mode::Processes => "Processes".into(),
             Mode::Color => "Color".into(),
+            Mode::Keys => "Keys".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -108,6 +111,7 @@ impl Mode {
             Mode::Wallpaper => "/wall".into(),
             Mode::Processes => "/ps".into(),
             Mode::Color => "/color".into(),
+            Mode::Keys => "/keys".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -123,6 +127,7 @@ impl Mode {
             Mode::Wallpaper => "/wall · Browse and apply wallpapers".into(),
             Mode::Processes => "/ps · Inspect and terminate running user processes".into(),
             Mode::Color => "/color · Pick a pixel color from the screen".into(),
+            Mode::Keys => "/keys · Browse niri keybindings (Return copies combo)".into(),
             Mode::Custom(_) => format!("{} · Custom mode", self.prefix(custom)),
         }
     }
@@ -138,6 +143,7 @@ impl Mode {
             Mode::Wallpaper => "Search wallpapers…".into(),
             Mode::Processes => "Filter processes by name or PID…".into(),
             Mode::Color => "Pick color or filter recent…".into(),
+            Mode::Keys => "Filter keybindings by key, section, or action…".into(),
             Mode::Custom(_) => format!("Search {}…", self.name(custom)),
         }
     }
@@ -152,6 +158,7 @@ impl Mode {
             Mode::Wallpaper => "image",
             Mode::Processes => "cpu",
             Mode::Color => "palette",
+            Mode::Keys => "keyboard",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -221,6 +228,8 @@ enum Row {
     ColorPick,
     /// A recently picked RGB color (Return copies `#rrggbb`, Shift+Return copies `rgb(...)`).
     ColorRecent([u8; 3]),
+    /// A niri keybinding from `self.keys`.
+    Key(usize),
 }
 
 /// Snapshot of a running user process for `/ps` mode.
@@ -354,6 +363,8 @@ pub struct Launcher {
     confirm_kill: Option<(u32, bool)>,
     /// Recently picked screen colors (newest first) for `/color`.
     pub recent_colors: Vec<[u8; 3]>,
+    /// Niri keybindings loaded on demand when entering `/keys` mode.
+    keys: Vec<crate::keys::Bind>,
     /// A script's lines being chosen from, while they are.
     pub dmenu: Option<Dmenu>,
     /// The modes made of scripts, as the config has them.
@@ -543,6 +554,7 @@ impl Launcher {
         self.mode = None;
         self.confirm_kill = None;
         self.procs.clear();
+        self.keys.clear();
         self.query = String::new();
         self.typed(text.to_owned());
         self.focus_search = true;
@@ -560,6 +572,7 @@ impl Launcher {
         self.mode = None;
         self.confirm_kill = None;
         self.procs.clear();
+        self.keys.clear();
         self.query = String::new();
         let chosen = dmenu
             .select
@@ -639,6 +652,8 @@ impl Launcher {
             self.confirm_kill = None;
             if mode == Mode::Processes {
                 self.procs = list_user_processes();
+            } else if mode == Mode::Keys {
+                self.keys = crate::keys::load();
             }
             self.query = text[prefix + 1..].to_owned();
             // The search shows what is left: it is described anew.
@@ -779,6 +794,27 @@ impl Launcher {
                     }
                 }
                 rows
+            }
+            Some(Mode::Keys) => {
+                let lowered = query.to_lowercase();
+                if lowered.is_empty() {
+                    (0..self.keys.len()).map(Row::Key).collect()
+                } else {
+                    let mut scored: Vec<(usize, u8)> = self
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(at, bind)| {
+                            let score = fit(&bind.combo.to_lowercase(), &lowered)
+                                .max(fit(&bind.title.to_lowercase(), &lowered))
+                                .max(fit(&bind.action.to_lowercase(), &lowered))
+                                .max(fit(&bind.section.to_lowercase(), &lowered));
+                            (score > 0).then_some((at, score))
+                        })
+                        .collect();
+                    scored.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+                    scored.into_iter().map(|(at, _)| Row::Key(at)).collect()
+                }
             }
             Some(Mode::Custom(at)) => self.listed_found(at, &query),
         };
@@ -1142,6 +1178,10 @@ impl Launcher {
             Row::Proc(at) => self.signal_proc(at, false),
             Row::ColorPick => Done::PickColor,
             Row::ColorRecent(rgb) => Done::Copy(format_color(rgb).0),
+            Row::Key(at) => match self.keys.get(at) {
+                Some(bind) => Done::Copy(bind.combo.clone()),
+                None => Done::Close,
+            },
         }
     }
 
@@ -1178,6 +1218,8 @@ impl Launcher {
         self.confirm_kill = None;
         if mode == Mode::Processes {
             self.procs = list_user_processes();
+        } else if mode == Mode::Keys {
+            self.keys = crate::keys::load();
         }
         self.focus_search = true;
         if self.query.starts_with('/') {
@@ -1384,6 +1426,21 @@ impl Launcher {
                     Some(format!("{rgb_s} \u{b7} {hsl_s} \u{b7} Shift+Return copies RGB")),
                 )
             }
+            Row::Key(at) => match self.keys.get(at) {
+                Some(bind) => {
+                    let title = format!("{} \u{2014} {}", bind.combo, bind.title);
+                    let mut sub_parts = Vec::new();
+                    if !bind.section.is_empty() {
+                        sub_parts.push(bind.section.as_str());
+                    }
+                    if !bind.action.is_empty() {
+                        sub_parts.push(bind.action.as_str());
+                    }
+                    sub_parts.push("Return copies combo");
+                    (None, "keyboard", title, Some(sub_parts.join(" \u{b7} ")))
+                }
+                None => (None, "keyboard", String::new(), None),
+            },
         };
         let face = match icon.and_then(|icon| self.icon(&icon)) {
             Some(picture) => Face::Picture(picture),
@@ -1427,6 +1484,8 @@ impl Launcher {
             "Looking…"
         } else if self.mode == Some(Mode::Calc) && self.query.trim().is_empty() {
             "Type math or currency (e.g. 100 usd to eur)"
+        } else if self.mode == Some(Mode::Keys) && self.keys.is_empty() {
+            "No niri keybindings found"
         } else {
             match &said {
                 Some(_) if self.query.trim().is_empty() => "Nothing copied yet",
@@ -1594,6 +1653,17 @@ impl Launcher {
                     };
                     return Done::Copy(format_color(*rgb).1);
                 }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Key(_))) =>
+                {
+                    let Some(Row::Key(at)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return match self.keys.get(*at) {
+                        Some(bind) => Done::Copy(bind.action.clone()),
+                        None => Done::Nothing,
+                    };
+                }
                 Keysym::Return | Keysym::KP_Enter => {
                     // Lines none fits, or a password: what is typed is the
                     // answer, where it may be.
@@ -1733,6 +1803,10 @@ impl Launcher {
                     .map_or_else(String::new, |p| format!("ps:{}:{}", p.pid, p.name)),
                 Row::ColorPick => "color:pick".into(),
                 Row::ColorRecent(rgb) => format!("color:{}", format_color(*rgb).0),
+                Row::Key(at) => self
+                    .keys
+                    .get(*at)
+                    .map_or_else(String::new, |bind| format!("key:{}", bind.combo)),
             })
             .collect();
         let shape = self.panel.shape();
@@ -1905,5 +1979,30 @@ mod tests {
     fn words_go_into_an_address_as_it_takes_them() {
         assert_eq!(url_words("rust & niri"), "rust+%26+niri");
         assert_eq!(url_words("ёж"), "%D1%91%D0%B6");
+    }
+
+    #[test]
+    fn keys_mode_filters_and_copies_combo() {
+        let mut launcher = Launcher {
+            mode: Some(Mode::Keys),
+            keys: vec![
+                crate::keys::Bind {
+                    combo: "Mod+T".into(),
+                    title: "Open Terminal".into(),
+                    action: "spawn kitty".into(),
+                    section: "Apps".into(),
+                },
+                crate::keys::Bind {
+                    combo: "Mod+Q".into(),
+                    title: "Close window".into(),
+                    action: "close-window".into(),
+                    section: "Windows".into(),
+                },
+            ],
+            ..Launcher::default()
+        };
+        launcher.typed("kitty".into());
+        assert_eq!(launcher.rows, [Row::Key(0)]);
+        assert_eq!(launcher.use_row(0), Done::Copy("Mod+T".into()));
     }
 }

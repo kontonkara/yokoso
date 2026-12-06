@@ -134,7 +134,7 @@ impl Settings {
                 "Slash modes",
                 vec![
                     El::text(
-                        "Type / in the launcher to list modes: /win, /calc, /emoji, /shot, /clip, /wall, /ps, /color, plus custom modes below. Type > for shell commands and ? for web search.",
+                        "Type / in the launcher to list modes: /win, /calc, /emoji, /shot, /clip, /wall, /ps, /color, /keys, plus custom modes below. Type > for shell commands and ? for web search.",
                         Type::Small,
                     )
                     .ink(Ink::OnSurfaceVariant)

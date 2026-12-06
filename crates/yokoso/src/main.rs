@@ -20,6 +20,7 @@ mod greeter;
 mod icon_theme;
 mod idle;
 mod ipc;
+mod keys;
 mod launch;
 mod lock;
 mod logind;
