@@ -7,6 +7,7 @@
 | `yokoso` / `yokoso shell [--window]` | Start the desktop shell. `--window` runs the bar in a regular window for testing. |
 | `yokoso settings [page\|key]` | Open or raise the settings window at a page (`look`, `bar`, `wallpaper`, `launcher`, `control`, `notifications`, `osd`, `clipboard`, `screenshots`, `lock`, `session`, `about`) or a specific key (e.g. `bar.height`). |
 | `yokoso validate [file]` | Validate `config.toml` and `overrides.toml`, or a single TOML file. |
+| `yokoso doctor [--json]` | Run environment diagnostics (config, niri IPC and rules include, iGPU/Mesa setup, PipeWire, system D-Bus services, polkit, PAM, recorders, and optional helpers). |
 | `yokoso launcher [toggle\|open\|close] [text]` | Toggle, open (optionally pre-filled with `text`), or close the launcher. |
 | `yokoso control [toggle\|open\|close] [page]` | Toggle, open (optionally at `wifi`, `bluetooth`, `sound`, `power`, or `night`), or close the control center. |
 | `yokoso session [toggle\|open\|close]` | Toggle, open, or close the session menu. |

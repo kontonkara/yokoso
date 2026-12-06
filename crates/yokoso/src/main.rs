@@ -12,6 +12,7 @@ mod clip;
 mod config;
 mod currency;
 mod demo;
+mod doctor;
 mod face;
 mod files;
 mod greetd;
@@ -57,6 +58,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso demo [--layer]           (every element, in a window or as a layer)
        yokoso settings [page|key]      (the settings window: bar, wallpaper, notifications, osd, clipboard, screenshots, control, lock, look, session, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
+       yokoso doctor [--json]          (checks config, compositor, GPU, D-Bus services, polkit, PAM, and helpers)
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)
        yokoso launch <id[/action]> [typed]   (starts one in a scope of its own, as the launcher would)
        yokoso launcher [toggle|open|close] [text]   (the launcher: shown, with text typed, or put away)
@@ -104,6 +106,11 @@ fn main() -> ExitCode {
         Some("settings") => settings(args.get(1)),
         Some("greeter") => greeter(),
         Some("validate") => validate(args.get(1)),
+        Some("doctor") => match doctor::run(&args[1..]) {
+            Ok(true) => Ok(()),
+            Ok(false) => return ExitCode::from(1),
+            Err(error) => Err(error),
+        },
         Some("apps") => {
             apps(args.get(1));
             Ok(())
