@@ -568,6 +568,8 @@ pub enum Source {
     Stylix,
     /// Material 3's, made from the accent.
     Material,
+    /// Material 3's, with seed color extracted automatically from `wallpaper.path`.
+    Wallpaper,
 }
 
 /// An accent: a color, or a slot of the base16 scheme.
@@ -696,24 +698,70 @@ fn speed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f32, D::Er
     Ok(speed)
 }
 
+/// Cached wallpaper seed extraction keyed by `(path, mtime, len)`.
+fn wallpaper_seed(path: &str) -> Option<Color> {
+    use std::sync::Mutex;
+
+    struct Cached {
+        path: String,
+        modified: Option<std::time::SystemTime>,
+        len: u64,
+        seed: Option<Color>,
+    }
+
+    static CACHE: Mutex<Option<Cached>> = Mutex::new(None);
+
+    let full = crate::wallpaper::expand(path)?;
+    let meta = std::fs::metadata(&full).ok()?;
+    let (modified, len) = (meta.modified().ok(), meta.len());
+    if let Ok(guard) = CACHE.lock()
+        && let Some(cached) = guard.as_ref()
+        && cached.path == path
+        && cached.modified == modified
+        && cached.len == len
+    {
+        return cached.seed;
+    }
+    let picture = yokoso_ui::picture::Picture::load(&full, 64)?;
+    let seed = yokoso_ui::theme::seed_from_picture(&picture);
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some(Cached {
+            path: path.to_owned(),
+            modified,
+            len,
+            seed,
+        });
+    }
+    seed
+}
+
 impl Config {
     /// The theme the shell draws with: the look and the motion asked for,
     /// the rest as it comes.
     pub fn theme(&self) -> Theme {
-        let scheme = match self.look.palette {
-            Source::Material => None,
-            Source::Auto | Source::Stylix => stylix(),
-        };
-        self.theme_with(scheme)
+        match self.look.palette {
+            Source::Material => self.theme_with_seed(None, None),
+            Source::Wallpaper => {
+                let derived = wallpaper_seed(&self.wallpaper.path);
+                self.theme_with_seed(None, derived)
+            }
+            Source::Auto | Source::Stylix => self.theme_with_seed(stylix(), None),
+        }
     }
 
     /// The theme, with `scheme` as the base16 one there is.
+    #[cfg(test)]
     pub fn theme_with(&self, scheme: Option<[Color; 16]>) -> Theme {
-        let seed = match (self.look.accent, &scheme) {
-            (Some(Accent::Color(color)), _) => color,
-            (Some(Accent::Slot(slot)), Some(base)) => base[slot.min(15)],
-            (None, Some(base)) => base[0x9],
-            (_, None) => Palette::default().seed,
+        self.theme_with_seed(scheme, None)
+    }
+
+    fn theme_with_seed(&self, scheme: Option<[Color; 16]>, derived_seed: Option<Color>) -> Theme {
+        let seed = match (self.look.accent, &scheme, derived_seed) {
+            (Some(Accent::Color(color)), _, _) => color,
+            (Some(Accent::Slot(slot)), Some(base), _) => base[slot.min(15)],
+            (None, Some(base), _) => base[0x9],
+            (_, None, Some(seed)) => seed,
+            (_, None, None) => Palette::default().seed,
         };
         let dark = match &scheme {
             // A scheme whose background is darker than its text is dark.

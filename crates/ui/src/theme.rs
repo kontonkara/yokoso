@@ -327,6 +327,123 @@ impl Theme {
     }
 }
 
+/// Extracts a Material 3 seed color from premultiplied RGBA pixels using 5-bit
+/// RGB clustering and HCT hue/chroma scoring (matching Material Color Utilities).
+/// Returns `None` if no pixel has enough chroma (e.g. a pure grayscale image).
+pub fn seed_from_rgba(rgba: &[u8]) -> Option<Color> {
+    use std::collections::HashMap;
+
+    const CUTOFF_CHROMA: f64 = 5.0;
+    const CUTOFF_EXCITED: f64 = 0.01;
+    const TARGET_CHROMA: f64 = 48.0;
+    const WEIGHT_PROPORTION: f64 = 0.7;
+    const WEIGHT_CHROMA_ABOVE: f64 = 0.3;
+    const WEIGHT_CHROMA_BELOW: f64 = 0.1;
+
+    #[derive(Default)]
+    struct Bucket {
+        count: u32,
+        r: u64,
+        g: u64,
+        b: u64,
+    }
+
+    let mut buckets: HashMap<(u8, u8, u8), Bucket> = HashMap::new();
+    let stride = (rgba.len() / 4 / 4096).max(1);
+    for (idx, px) in rgba.as_chunks::<4>().0.iter().enumerate() {
+        if idx % stride != 0 {
+            continue;
+        }
+        let a = px[3];
+        if a < 128 {
+            continue;
+        }
+        let (r, g, b) = if a >= 250 {
+            (px[0], px[1], px[2])
+        } else {
+            let unpre = |c: u8| ((u32::from(c) * 255) / u32::from(a)).min(255) as u8;
+            (unpre(px[0]), unpre(px[1]), unpre(px[2]))
+        };
+        let entry = buckets.entry((r >> 3, g >> 3, b >> 3)).or_default();
+        entry.count += 1;
+        entry.r += u64::from(r);
+        entry.g += u64::from(g);
+        entry.b += u64::from(b);
+    }
+    if buckets.is_empty() {
+        return None;
+    }
+
+    let mut hue_pop = [0u64; 360];
+    let mut total_pop = 0u64;
+    let mut clusters: Vec<(Hct, Rgb)> = Vec::with_capacity(buckets.len());
+    for bucket in buckets.into_values() {
+        let count_u64 = u64::from(bucket.count);
+        let rgb = Rgb {
+            red: (bucket.r / count_u64) as u8,
+            green: (bucket.g / count_u64) as u8,
+            blue: (bucket.b / count_u64) as u8,
+        };
+        let hct = Hct::new(rgb);
+        let hue = (hct.get_hue().floor() as i32).rem_euclid(360) as usize;
+        hue_pop[hue] += count_u64;
+        total_pop += count_u64;
+        clusters.push((hct, rgb));
+    }
+    if total_pop == 0 {
+        return None;
+    }
+
+    let mut excited = [0.0f64; 360];
+    for (hue, &pop) in hue_pop.iter().enumerate() {
+        if pop == 0 {
+            continue;
+        }
+        let prop = pop as f64 / total_pop as f64;
+        for delta in -14..=15 {
+            let neighbor = (hue as i32 + delta).rem_euclid(360) as usize;
+            excited[neighbor] += prop;
+        }
+    }
+
+    let mut best: Option<(f64, Rgb)> = None;
+    for (hct, rgb) in clusters {
+        let chroma = hct.get_chroma();
+        if chroma < CUTOFF_CHROMA {
+            continue;
+        }
+        let hue = (hct.get_hue().round() as i32).rem_euclid(360) as usize;
+        let prop = excited[hue];
+        if prop < CUTOFF_EXCITED {
+            continue;
+        }
+        let proportion_score = prop * 100.0 * WEIGHT_PROPORTION;
+        let chroma_weight = if chroma < TARGET_CHROMA {
+            WEIGHT_CHROMA_BELOW
+        } else {
+            WEIGHT_CHROMA_ABOVE
+        };
+        let score = proportion_score + (chroma - TARGET_CHROMA) * chroma_weight;
+        if best.is_none_or(|(best_score, _)| score > best_score) {
+            best = Some((score, rgb));
+        }
+    }
+
+    best.map(|(_, rgb)| {
+        Color([
+            f32::from(rgb.red) / 255.0,
+            f32::from(rgb.green) / 255.0,
+            f32::from(rgb.blue) / 255.0,
+            1.0,
+        ])
+    })
+}
+
+/// Extracts a Material 3 seed color from a loaded [`crate::picture::Picture`].
+pub fn seed_from_picture(picture: &crate::picture::Picture) -> Option<Color> {
+    seed_from_rgba(&picture.pixels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +547,24 @@ mod tests {
         let comfy = Sizes::new(Density::Comfortable);
         assert!(compact.gap < comfy.gap && compact.control < comfy.control);
         assert_eq!(compact.radius, comfy.radius);
+    }
+
+    #[test]
+    fn extracts_vivid_seed_from_rgba_and_skips_grayscale() {
+        // 80% dark neutral background + 20% vivid teal accent should pick teal.
+        let mut pixels = Vec::with_capacity(100 * 4);
+        for i in 0..100 {
+            if i < 80 {
+                pixels.extend_from_slice(&[24, 24, 28, 255]);
+            } else {
+                pixels.extend_from_slice(&[20, 190, 180, 255]);
+            }
+        }
+        let seed = seed_from_rgba(&pixels).expect("vivid teal extracted");
+        assert!(seed.0[1] > 0.6 && seed.0[2] > 0.6 && seed.0[0] < 0.2, "{seed:?}");
+
+        // Pure grayscale image returns None so caller falls back cleanly.
+        let gray: Vec<u8> = [60u8, 60, 60, 255].repeat(64);
+        assert!(seed_from_rgba(&gray).is_none());
     }
 }

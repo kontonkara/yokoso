@@ -1398,6 +1398,9 @@ impl Settings {
                         "Colors",
                         match (config.look.palette, scheme) {
                             (crate::config::Source::Material, _) => "Material's, made from the accent.",
+                            (crate::config::Source::Wallpaper, _) => {
+                                "Material 3 scheme extracted automatically from the current wallpaper."
+                            }
                             (_, Some(_)) => "Stylix's scheme, as the rest of the desktop has it.",
                             (_, None) => "No stylix scheme found: Material's, made from the accent.",
                         },
@@ -1407,6 +1410,7 @@ impl Settings {
                                 ("auto", "Stylix's, if any"),
                                 ("stylix", "Stylix"),
                                 ("material", "Material"),
+                                ("wallpaper", "From wallpaper"),
                             ],
                             &word(&config.look.palette),
                         ),
