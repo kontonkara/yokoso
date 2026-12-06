@@ -124,6 +124,15 @@ impl Store {
         self.write(over)
     }
 
+    /// Every top-level section in `sections` back to what lies beneath.
+    pub fn reset_sections(&mut self, sections: &[&str]) -> Result<(), String> {
+        let mut over = self.over.clone();
+        for section in sections {
+            over.remove(*section);
+        }
+        self.write(over)
+    }
+
     /// Everything back to the config: the file is emptied. A broken one too.
     pub fn reset_all(&mut self) -> Result<(), String> {
         self.over_broken = false;
@@ -319,5 +328,18 @@ mod tests {
         store.reload();
         assert!(store.error.as_deref().unwrap_or_default().contains("config.toml:2:"));
         assert_eq!(store.config.bar.height, 30.0);
+    }
+
+    #[test]
+    fn reset_sections_clears_only_the_requested_tables() {
+        let dir = dir_with("sections", &[]);
+        let mut store = Store::open(dir);
+        store.set(&["bar", "height"], toml::Value::Float(48.0)).unwrap();
+        store.set(&["look", "radius"], toml::Value::Float(14.0)).unwrap();
+        store.set(&["motion", "speed"], toml::Value::Float(1.5)).unwrap();
+        store.reset_sections(&["look", "motion"]).unwrap();
+        assert!(!store.changed(&["look", "radius"]));
+        assert!(!store.changed(&["motion", "speed"]));
+        assert!(store.changed(&["bar", "height"]));
     }
 }

@@ -235,8 +235,14 @@ pub enum Msg {
     Reset(Key),
     /// Settings of one row back to the config's.
     ResetKeys(Vec<Key>),
+    /// All overrides belonging to a single settings page back to config.toml.
+    ResetPage(Page),
     /// Everything back to the config: asked first, done on the second press.
     ResetAll,
+    /// Apply a curated look/bar style preset.
+    LookPreset(&'static str),
+    /// Play a sample notification sound at the current configured volume.
+    TrySound,
     /// The accent's field, as typed.
     Accent(String),
     /// A kind of OSD shown, or hidden.
@@ -605,6 +611,21 @@ impl Settings {
                     self.apply(Msg::Reset(key));
                 }
                 return;
+            }
+            Msg::ResetPage(page) => {
+                let sections = page.sections();
+                self.problem = self.store.reset_sections(sections).err();
+                self.typed
+                    .retain(|(typed, _), _| !typed.first().is_some_and(|s| sections.contains(s)));
+                if sections.contains(&"look") {
+                    self.accent = None;
+                }
+            }
+            Msg::LookPreset(name) => self.apply_look_preset(name),
+            Msg::TrySound => {
+                let mut sounds = self.store.config.sounds.clone();
+                sounds.enabled = true;
+                crate::sfx::play(&sounds, crate::sfx::Cue::Notification);
             }
             Msg::ResetAll if self.confirming => {
                 self.problem = self.store.reset_all().err();
@@ -1019,8 +1040,18 @@ impl Settings {
             .width(Size::Fixed(nav_width))
             .height(Size::Fill(1.0));
         let page = self.kept.page;
+        let mut header_row = vec![
+            El::text(page.name(), Type::Headline)
+                .weight(600.0)
+                .width(Size::Fill(1.0)),
+        ];
+        if page != Page::About && self.page_changed(page) {
+            header_row.push(El::button("Reset page", ButtonStyle::Text, Some(Msg::ResetPage(page))).key("reset-page"));
+        }
         let mut content = vec![
-            El::text(page.name(), Type::Headline).weight(600.0),
+            El::row(sizes.gap, header_row)
+                .align(Align::Center)
+                .width(Size::Fill(1.0)),
             El::text(page.about(), Type::Body).ink(Ink::OnSurfaceVariant),
         ];
         if let Some(banner) = self.banner() {
@@ -1336,6 +1367,7 @@ impl Settings {
     }
 
     fn look(&self) -> Vec<El<Msg>> {
+        let sizes = &self.theme.sizes;
         let config = &self.store.config;
         let scheme = self.theme.palette.base16;
         let shown = hex(self.theme.palette.seed);
@@ -1657,9 +1689,107 @@ impl Settings {
                         .show_value()
                         .width(Size::Fixed(220.0)),
                     ),
+                    El::row(
+                        sizes.gap,
+                        vec![El::button("Test sound", ButtonStyle::Tonal, Some(Msg::TrySound)).key("try-sound")],
+                    ),
+                ],
+            ),
+            self.group(
+                "Quick presets",
+                vec![
+                    El::text(
+                        "One-click bar and surface style combinations written into overrides.toml.",
+                        Type::Small,
+                    )
+                    .ink(Ink::OnSurfaceVariant)
+                    .width(Size::Fill(1.0)),
+                    El::row(
+                        sizes.gap / 2.0,
+                        vec![
+                            El::button("Clean bar", ButtonStyle::Tonal, Some(Msg::LookPreset("clean")))
+                                .key("preset-clean"),
+                            El::button("Floating islands", ButtonStyle::Tonal, Some(Msg::LookPreset("islands")))
+                                .key("preset-islands"),
+                        ],
+                    ),
+                    El::row(
+                        sizes.gap / 2.0,
+                        vec![
+                            El::button("Frosted glass", ButtonStyle::Tonal, Some(Msg::LookPreset("glass")))
+                                .key("preset-glass"),
+                            El::button("Compact", ButtonStyle::Tonal, Some(Msg::LookPreset("compact")))
+                                .key("preset-compact"),
+                        ],
+                    ),
                 ],
             ),
         ]
+    }
+
+    fn apply_look_preset(&mut self, name: &str) {
+        let pairs: Vec<(Key, toml::Value)> = match name {
+            "clean" => vec![
+                (bar_page::LOOK, toml::Value::String("whole".into())),
+                (bar_page::HEIGHT, toml::Value::Float(40.0)),
+                (bar_page::MARGIN, toml::Value::Float(8.0)),
+                (DENSITY, toml::Value::String("normal".into())),
+                (LOOK_RADIUS, toml::Value::Float(8.0)),
+                (LOOK_OPACITY, toml::Value::Float(1.0)),
+                (LOOK_BLUR, toml::Value::Boolean(false)),
+                (LOOK_TOAST_BLUR, toml::Value::Boolean(false)),
+                (LOOK_BAR_BLUR, toml::Value::Boolean(false)),
+                (LOOK_SETTINGS_BLUR, toml::Value::Boolean(false)),
+                (LOOK_REAL_BLUR, toml::Value::Boolean(false)),
+            ],
+            "islands" => vec![
+                (bar_page::LOOK, toml::Value::String("islands".into())),
+                (bar_page::HEIGHT, toml::Value::Float(40.0)),
+                (bar_page::MARGIN, toml::Value::Float(10.0)),
+                (DENSITY, toml::Value::String("normal".into())),
+                (LOOK_RADIUS, toml::Value::Float(14.0)),
+                (LOOK_OPACITY, toml::Value::Float(0.92)),
+                (LOOK_BLUR, toml::Value::Boolean(false)),
+                (LOOK_TOAST_BLUR, toml::Value::Boolean(false)),
+                (LOOK_BAR_BLUR, toml::Value::Boolean(false)),
+                (LOOK_SETTINGS_BLUR, toml::Value::Boolean(false)),
+                (LOOK_REAL_BLUR, toml::Value::Boolean(false)),
+            ],
+            "glass" => vec![
+                (bar_page::LOOK, toml::Value::String("islands".into())),
+                (bar_page::HEIGHT, toml::Value::Float(40.0)),
+                (bar_page::MARGIN, toml::Value::Float(10.0)),
+                (DENSITY, toml::Value::String("normal".into())),
+                (LOOK_RADIUS, toml::Value::Float(16.0)),
+                (LOOK_OPACITY, toml::Value::Float(0.78)),
+                (LOOK_BLUR, toml::Value::Boolean(true)),
+                (LOOK_TOAST_BLUR, toml::Value::Boolean(true)),
+                (LOOK_BAR_BLUR, toml::Value::Boolean(true)),
+                (LOOK_SETTINGS_BLUR, toml::Value::Boolean(true)),
+                (LOOK_REAL_BLUR, toml::Value::Boolean(false)),
+            ],
+            "compact" => vec![
+                (bar_page::LOOK, toml::Value::String("whole".into())),
+                (bar_page::HEIGHT, toml::Value::Float(32.0)),
+                (bar_page::MARGIN, toml::Value::Float(4.0)),
+                (DENSITY, toml::Value::String("compact".into())),
+                (LOOK_RADIUS, toml::Value::Float(6.0)),
+                (LOOK_OPACITY, toml::Value::Float(1.0)),
+                (LOOK_BLUR, toml::Value::Boolean(false)),
+                (LOOK_TOAST_BLUR, toml::Value::Boolean(false)),
+                (LOOK_BAR_BLUR, toml::Value::Boolean(false)),
+                (LOOK_SETTINGS_BLUR, toml::Value::Boolean(false)),
+                (LOOK_REAL_BLUR, toml::Value::Boolean(false)),
+            ],
+            _ => return,
+        };
+        for (key, value) in pairs {
+            if let Err(error) = self.store.set(key, value) {
+                self.problem = Some(error);
+                return;
+            }
+        }
+        self.problem = None;
     }
 
     fn font_control(&self) -> El<Msg> {
