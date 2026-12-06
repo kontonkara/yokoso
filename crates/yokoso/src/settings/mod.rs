@@ -313,6 +313,20 @@ pub enum Msg {
     WallOutputRemove(String),
     WallOutputPath(String, String),
     WallOutputFit(String, usize),
+    /// Custom bar script module controls.
+    ScriptAdd,
+    ScriptRemove(usize),
+    ScriptField(usize, &'static str, String),
+    ScriptSection(usize, usize),
+    /// Custom control center tile controls.
+    CustomTileAdd,
+    CustomTileRemove(usize),
+    CustomTileField(usize, &'static str, String),
+    /// Custom launcher slash-mode controls.
+    ModeAdd,
+    ModeRemove(usize),
+    ModeField(usize, &'static str, String),
+    ModeLive(usize, bool),
     /// A tile dropped in the panel's order, at a place among the others.
     TileDrop(usize, usize),
     /// A tile dragged over an order, where it would go there, or off it:
@@ -498,6 +512,9 @@ pub struct Settings {
     /// Per-monitor wallpaper override drafts.
     wall_output_new: String,
     wall_output_paths: std::collections::HashMap<String, String>,
+    /// Draft fields for custom launcher modes so invalid edits never overwrite overrides.toml.
+    mode_name_drafts: std::collections::HashMap<usize, String>,
+    mode_list_drafts: std::collections::HashMap<usize, String>,
     /// The screens there are, as the app last told; new ones build the
     /// page anew.
     outputs: std::cell::RefCell<Vec<Output>>,
@@ -595,6 +612,8 @@ impl Settings {
             vpn_new: String::new(),
             wall_output_new: String::new(),
             wall_output_paths: std::collections::HashMap::new(),
+            mode_name_drafts: std::collections::HashMap::new(),
+            mode_list_drafts: std::collections::HashMap::new(),
             outputs: std::cell::RefCell::new(Vec::new()),
             outputs_new: std::cell::Cell::new(false),
             kept,
@@ -639,6 +658,13 @@ impl Settings {
                 if sections.contains(&"look") {
                     self.accent = None;
                 }
+                if sections.contains(&"wallpaper") {
+                    self.wall_output_paths.clear();
+                }
+                if sections.contains(&"launcher") {
+                    self.mode_name_drafts.clear();
+                    self.mode_list_drafts.clear();
+                }
             }
             Msg::LookPreset(name) => self.apply_look_preset(name),
             Msg::TrySound => {
@@ -649,6 +675,9 @@ impl Settings {
             Msg::ResetAll if self.confirming => {
                 self.problem = self.store.reset_all().err();
                 self.typed.clear();
+                self.wall_output_paths.clear();
+                self.mode_name_drafts.clear();
+                self.mode_list_drafts.clear();
                 self.confirming = false;
                 self.accent = None;
             }
@@ -833,6 +862,177 @@ impl Settings {
                 outputs.entry(screen).or_default().fit = fit;
                 if let Ok(value) = toml::Value::try_from(&outputs) {
                     self.problem = self.store.set(wallpaper_page::OUTPUTS, value).err();
+                }
+            }
+            Msg::ScriptAdd => {
+                let mut scripts = self.store.config.bar.scripts.clone();
+                let mut n = scripts.len() + 1;
+                while scripts.iter().any(|s| s.name == format!("script-{n}")) {
+                    n += 1;
+                }
+                scripts.push(config::BarScript {
+                    name: format!("script-{n}"),
+                    section: config::BarSection::Right,
+                    command: "echo ok".into(),
+                    every: 5,
+                    icon: String::new(),
+                    on_click: String::new(),
+                    on_right_click: String::new(),
+                });
+                if let Ok(value) = toml::Value::try_from(&scripts) {
+                    self.problem = self.store.set(bar_page::SCRIPTS, value).err();
+                }
+            }
+            Msg::ScriptRemove(at) => {
+                let mut scripts = self.store.config.bar.scripts.clone();
+                if at < scripts.len() {
+                    scripts.remove(at);
+                    if let Ok(value) = toml::Value::try_from(&scripts) {
+                        self.problem = self.store.set(bar_page::SCRIPTS, value).err();
+                    }
+                }
+            }
+            Msg::ScriptField(at, field, text) => {
+                let mut scripts = self.store.config.bar.scripts.clone();
+                if let Some(script) = scripts.get_mut(at) {
+                    match field {
+                        "name" => script.name = text,
+                        "command" => script.command = text,
+                        "icon" => script.icon = text.trim().to_owned(),
+                        "on_click" => script.on_click = text,
+                        "every" => {
+                            if let Ok(secs) = text.trim().parse::<u64>() {
+                                script.every = secs;
+                            } else {
+                                return;
+                            }
+                        }
+                        _ => return,
+                    }
+                    if let Ok(value) = toml::Value::try_from(&scripts) {
+                        self.problem = self.store.set(bar_page::SCRIPTS, value).err();
+                    }
+                }
+            }
+            Msg::ScriptSection(at, idx) => {
+                let section = match idx {
+                    0 => config::BarSection::Left,
+                    1 => config::BarSection::Center,
+                    _ => config::BarSection::Right,
+                };
+                let mut scripts = self.store.config.bar.scripts.clone();
+                if let Some(script) = scripts.get_mut(at) {
+                    script.section = section;
+                    if let Ok(value) = toml::Value::try_from(&scripts) {
+                        self.problem = self.store.set(bar_page::SCRIPTS, value).err();
+                    }
+                }
+            }
+            Msg::CustomTileAdd => {
+                let mut tiles = self.store.config.control.custom.clone();
+                let mut n = tiles.len() + 1;
+                while tiles.iter().any(|t| t.id == format!("tile-{n}")) {
+                    n += 1;
+                }
+                tiles.push(config::CustomTile {
+                    id: format!("tile-{n}"),
+                    title: format!("Tile {n}"),
+                    icon: "tune".into(),
+                    state: "false".into(),
+                    on_click: "true".into(),
+                });
+                if let Ok(value) = toml::Value::try_from(&tiles) {
+                    self.problem = self.store.set(control_page::CUSTOM, value).err();
+                }
+            }
+            Msg::CustomTileRemove(at) => {
+                let mut tiles = self.store.config.control.custom.clone();
+                if at < tiles.len() {
+                    tiles.remove(at);
+                    if let Ok(value) = toml::Value::try_from(&tiles) {
+                        self.problem = self.store.set(control_page::CUSTOM, value).err();
+                    }
+                }
+            }
+            Msg::CustomTileField(at, field, text) => {
+                let mut tiles = self.store.config.control.custom.clone();
+                if let Some(tile) = tiles.get_mut(at) {
+                    match field {
+                        "id" => tile.id = text.trim().to_owned(),
+                        "title" => tile.title = text,
+                        "icon" => tile.icon = text.trim().to_owned(),
+                        "state" => tile.state = text,
+                        "on_click" => tile.on_click = text,
+                        _ => return,
+                    }
+                    if let Ok(value) = toml::Value::try_from(&tiles) {
+                        self.problem = self.store.set(control_page::CUSTOM, value).err();
+                    }
+                }
+            }
+            Msg::ModeAdd => {
+                let mut modes = self.store.config.launcher.modes.clone();
+                let mut n = modes.len() + 1;
+                while modes.iter().any(|m| m.name == format!("custom-{n}")) {
+                    n += 1;
+                }
+                modes.push(config::Custom {
+                    name: format!("custom-{n}"),
+                    list: "printf 'Example\\tdescription\\tvalue\\n'".into(),
+                    run: String::new(),
+                    live: false,
+                    icon: "file".into(),
+                });
+                if let Ok(value) = toml::Value::try_from(&modes) {
+                    self.problem = self.store.set(launcher_page::MODES, value).err();
+                }
+            }
+            Msg::ModeRemove(at) => {
+                self.mode_name_drafts.clear();
+                self.mode_list_drafts.clear();
+                let mut modes = self.store.config.launcher.modes.clone();
+                if at < modes.len() {
+                    modes.remove(at);
+                    if let Ok(value) = toml::Value::try_from(&modes) {
+                        self.problem = self.store.set(launcher_page::MODES, value).err();
+                    }
+                }
+            }
+            Msg::ModeField(at, field, text) => {
+                let mut modes = self.store.config.launcher.modes.clone();
+                let Some(mode) = modes.get_mut(at) else { return };
+                match field {
+                    "name" => {
+                        let trimmed = text.trim().to_owned();
+                        self.mode_name_drafts.insert(at, text);
+                        if crate::modes::check_name(&trimmed).is_err() {
+                            return;
+                        }
+                        mode.name = trimmed;
+                    }
+                    "list" => {
+                        let trimmed = text.trim().to_owned();
+                        self.mode_list_drafts.insert(at, text);
+                        if trimmed.is_empty() {
+                            return;
+                        }
+                        mode.list = trimmed;
+                    }
+                    "run" => mode.run = text,
+                    "icon" => mode.icon = text.trim().to_owned(),
+                    _ => return,
+                }
+                if let Ok(value) = toml::Value::try_from(&modes) {
+                    self.problem = self.store.set(launcher_page::MODES, value).err();
+                }
+            }
+            Msg::ModeLive(at, live) => {
+                let mut modes = self.store.config.launcher.modes.clone();
+                if let Some(mode) = modes.get_mut(at) {
+                    mode.live = live;
+                    if let Ok(value) = toml::Value::try_from(&modes) {
+                        self.problem = self.store.set(launcher_page::MODES, value).err();
+                    }
                 }
             }
             Msg::TileDrop(item, place) => {
@@ -2624,6 +2824,9 @@ impl Settings {
             wallpaper_page::OUTPUTS,
             bar_page::TRAY_PINNED,
             bar_page::TRAY_HIDDEN,
+            bar_page::SCRIPTS,
+            launcher_page::MODES,
+            control_page::CUSTOM,
             greeter_page::USER,
             greeter_page::SESSION,
             greeter_page::SHOW_USERS,

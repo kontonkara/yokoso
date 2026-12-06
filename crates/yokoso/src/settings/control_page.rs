@@ -1,13 +1,14 @@
 //! The control center's page: which tiles its panel has, in what order, how
 //! wide it is, and the night light that a tile turns on.
 
-use yokoso_ui::el::{ButtonStyle, CardStyle, Edges, El, Ink, Size, Type};
+use yokoso_ui::el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type};
 
 use super::{Key, Msg, Settings, word};
 
 pub const TILES: Key = &["control", "tiles"];
 pub const WIDTH: Key = &["control", "width"];
 pub const SIZE: Key = &["control", "size"];
+pub const CUSTOM: Key = &["control", "custom"];
 pub const GAME_FULLSCREEN: Key = &["game", "fullscreen"];
 pub const GAME_BLUR: Key = &["game", "disable_blur"];
 pub const GAME_ANIMATIONS: Key = &["game", "disable_animations"];
@@ -181,7 +182,90 @@ impl Settings {
                     ),
                 ],
             ),
+            self.group(
+                "Custom tiles",
+                vec![self.setting_below(
+                    CUSTOM,
+                    "Scripted quick tiles",
+                    "Shell-backed toggles added to the control center (exit 0 = active; stdout sets subtitle).",
+                    self.custom_tiles(),
+                )],
+            ),
         ]
+    }
+
+    fn custom_tiles(&self) -> El<Msg> {
+        let sizes = &self.theme.sizes;
+        let custom = &self.store.config.control.custom;
+        let mut rows: Vec<El<Msg>> = custom
+            .iter()
+            .enumerate()
+            .map(|(at, tile)| {
+                El::card(
+                    CardStyle::Outlined,
+                    None,
+                    sizes.gap / 2.0,
+                    vec![
+                        El::row(
+                            sizes.gap / 2.0,
+                            vec![
+                                El::field(
+                                    tile.id.clone(),
+                                    "ID",
+                                    Some(move |text: String| Msg::CustomTileField(at, "id", text)),
+                                )
+                                .width(Size::Fixed(110.0))
+                                .key(("ctile-id", at)),
+                                El::field(
+                                    tile.title.clone(),
+                                    "Title",
+                                    Some(move |text: String| Msg::CustomTileField(at, "title", text)),
+                                )
+                                .width(Size::Fill(1.0))
+                                .key(("ctile-title", at)),
+                                El::field(
+                                    tile.icon.clone(),
+                                    "Icon",
+                                    Some(move |text: String| Msg::CustomTileField(at, "icon", text)),
+                                )
+                                .width(Size::Fixed(110.0))
+                                .key(("ctile-icon", at)),
+                                El::press(
+                                    0.0,
+                                    vec![El::icon("close").ink(Ink::OnSurfaceVariant)],
+                                    Some(Msg::CustomTileRemove(at)),
+                                )
+                                .padding(Edges::all(6.0))
+                                .tooltip("Remove custom tile")
+                                .key(("ctile-remove", at)),
+                            ],
+                        )
+                        .align(Align::Center)
+                        .width(Size::Fill(1.0)),
+                        El::field(
+                            tile.state.clone(),
+                            "State command (exit 0 = on)",
+                            Some(move |text: String| Msg::CustomTileField(at, "state", text)),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("ctile-state", at)),
+                        El::field(
+                            tile.on_click.clone(),
+                            "Toggle command (on press)",
+                            Some(move |text: String| Msg::CustomTileField(at, "on_click", text)),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("ctile-click", at)),
+                    ],
+                )
+                .padding(Edges::all(sizes.gap))
+                .width(Size::Fill(1.0))
+            })
+            .collect();
+        rows.push(El::button("Add custom tile", ButtonStyle::Tonal, Some(Msg::CustomTileAdd)).key("ctile-add"));
+        El::column(sizes.gap / 2.0, rows)
+            .align(Align::Start)
+            .width(Size::Fill(1.0))
     }
 
     /// The tiles the panel has, in their order: one dragged elsewhere, the

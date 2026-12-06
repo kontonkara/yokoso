@@ -35,6 +35,7 @@ pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
 pub const TRAY_PASSIVE: Key = &["bar", "tray", "passive"];
 pub const TRAY_PINNED: Key = &["bar", "tray", "pinned"];
 pub const TRAY_HIDDEN: Key = &["bar", "tray", "hidden"];
+pub const SCRIPTS: Key = &["bar", "scripts"];
 pub const WHEEL_LEFT: Key = &["bar", "wheel", "left"];
 pub const WHEEL_CENTER: Key = &["bar", "wheel", "center"];
 pub const WHEEL_RIGHT: Key = &["bar", "wheel", "right"];
@@ -604,6 +605,15 @@ impl Settings {
                     ),
                 ],
             ),
+            self.group(
+                "Custom scripts",
+                vec![self.setting_below(
+                    SCRIPTS,
+                    "Script modules",
+                    "Shell commands printing plain text or JSON {\"text\", \"tooltip\", \"icon\"} to show on the bar.",
+                    self.bar_scripts(),
+                )],
+            ),
         ];
         // What a click runs: for now, and out of the way.
         let mut advanced = vec![
@@ -628,6 +638,97 @@ impl Settings {
             groups.push(El::column(sizes.gap, advanced).align(Align::Start).key("advanced-shut"));
         }
         groups
+    }
+
+    /// Editable list of `[[bar.scripts]]` modules.
+    fn bar_scripts(&self) -> El<Msg> {
+        const SCRIPT_SECTIONS: [(&str, &str); 3] = [("left", "Start"), ("center", "Middle"), ("right", "End")];
+        let sizes = &self.theme.sizes;
+        let scripts = &self.store.config.bar.scripts;
+        let mut rows: Vec<El<Msg>> = scripts
+            .iter()
+            .enumerate()
+            .map(|(at, script)| {
+                let sec_word = word(&script.section);
+                let sec_idx = SCRIPT_SECTIONS.iter().position(|(w, _)| *w == sec_word);
+                El::card(
+                    CardStyle::Outlined,
+                    None,
+                    sizes.gap / 2.0,
+                    vec![
+                        El::row(
+                            sizes.gap / 2.0,
+                            vec![
+                                El::field(
+                                    script.name.clone(),
+                                    "Name",
+                                    Some(move |text: String| Msg::ScriptField(at, "name", text)),
+                                )
+                                .width(Size::Fill(1.0))
+                                .key(("script-name", at)),
+                                El::menu(
+                                    SCRIPT_SECTIONS.iter().map(|(_, label)| (*label).to_owned()).collect(),
+                                    sec_idx,
+                                    "",
+                                    Some(move |idx: usize| Msg::ScriptSection(at, idx)),
+                                )
+                                .width(Size::Fixed(110.0)),
+                                El::field(
+                                    script.every.to_string(),
+                                    "sec",
+                                    Some(move |text: String| Msg::ScriptField(at, "every", text)),
+                                )
+                                .width(Size::Fixed(64.0))
+                                .key(("script-every", at)),
+                                El::press(
+                                    0.0,
+                                    vec![El::icon("close").ink(Ink::OnSurfaceVariant)],
+                                    Some(Msg::ScriptRemove(at)),
+                                )
+                                .padding(Edges::all(6.0))
+                                .tooltip("Remove script")
+                                .key(("script-remove", at)),
+                            ],
+                        )
+                        .align(Align::Center)
+                        .width(Size::Fill(1.0)),
+                        El::field(
+                            script.command.clone(),
+                            "Command (sh -c)",
+                            Some(move |text: String| Msg::ScriptField(at, "command", text)),
+                        )
+                        .width(Size::Fill(1.0))
+                        .key(("script-command", at)),
+                        El::row(
+                            sizes.gap / 2.0,
+                            vec![
+                                El::field(
+                                    script.icon.clone(),
+                                    "Icon (optional)",
+                                    Some(move |text: String| Msg::ScriptField(at, "icon", text)),
+                                )
+                                .width(Size::Fixed(140.0))
+                                .key(("script-icon", at)),
+                                El::field(
+                                    script.on_click.clone(),
+                                    "Left-click action (optional)",
+                                    Some(move |text: String| Msg::ScriptField(at, "on_click", text)),
+                                )
+                                .width(Size::Fill(1.0))
+                                .key(("script-click", at)),
+                            ],
+                        )
+                        .width(Size::Fill(1.0)),
+                    ],
+                )
+                .padding(Edges::all(sizes.gap))
+                .width(Size::Fill(1.0))
+            })
+            .collect();
+        rows.push(El::button("Add bar script", ButtonStyle::Tonal, Some(Msg::ScriptAdd)).key("script-add"));
+        El::column(sizes.gap / 2.0, rows)
+            .align(Align::Start)
+            .width(Size::Fill(1.0))
     }
 
     /// The screens there are, each on or off.
