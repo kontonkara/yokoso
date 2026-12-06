@@ -56,7 +56,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso probe [--window|--lock] [--idle SECONDS]  (a test card on every output, or in a window; --lock, a test tool and no lock screen: the card on the session locked, Escape unlocks; --idle SECONDS, idle timers said as they go off)
        yokoso probe [--clipboard]      (the same card, and the clipboard watched and logged)
        yokoso demo [--layer]           (every element, in a window or as a layer)
-       yokoso settings [page|key]      (the settings window: bar, wallpaper, notifications, osd, clipboard, screenshots, control, lock, look, session, about; or at a setting, as bar.height)
+       yokoso settings [page|key]      (the settings window: look, bar, wallpaper, launcher, control, notifications, osd, clipboard, screenshots, lock, session, greeter, about; or at a setting, as bar.height)
        yokoso validate [file]          (the config and its overrides, or one file)
        yokoso doctor [--json]          (checks config, compositor, GPU, D-Bus services, polkit, PAM, and helpers)
        yokoso apps [query]             (the applications there are to launch, or those a query finds, best first)

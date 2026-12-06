@@ -33,6 +33,8 @@ pub const VPN: Key = &["bar", "network", "vpn"];
 pub const MEDIA_MAX_CHARS: Key = &["bar", "media", "max_chars"];
 pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
 pub const TRAY_PASSIVE: Key = &["bar", "tray", "passive"];
+pub const TRAY_PINNED: Key = &["bar", "tray", "pinned"];
+pub const TRAY_HIDDEN: Key = &["bar", "tray", "hidden"];
 pub const WHEEL_LEFT: Key = &["bar", "wheel", "left"];
 pub const WHEEL_CENTER: Key = &["bar", "wheel", "center"];
 pub const WHEEL_RIGHT: Key = &["bar", "wheel", "right"];
@@ -157,7 +159,12 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (code.is_empty() || crate::currency::resolve_code(code, None).is_some())
                 .then(|| toml::Value::String(code.to_ascii_uppercase()))
         }
-        None if key == super::launcher_page::PINNED || key == super::launcher_page::HIDDEN => {
+        None if key == super::launcher_page::PINNED
+            || key == super::launcher_page::HIDDEN
+            || key == TRAY_PINNED
+            || key == TRAY_HIDDEN
+            || key == super::greeter_page::SESSION_DIRS =>
+        {
             let list: Vec<toml::Value> = text
                 .split(',')
                 .map(str::trim)
@@ -173,7 +180,10 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
         }
         None if key == super::session_page::HELPER
             || key == super::LOOK_FONT
-            || key == super::launcher_page::TERMINAL =>
+            || key == super::launcher_page::TERMINAL
+            || key == super::greeter_page::USER
+            || key == super::greeter_page::SESSION
+            || key == super::greeter_page::OUTPUT =>
         {
             Some(toml::Value::String(text.trim().into()))
         }
@@ -200,6 +210,12 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::launcher_page::CURRENCY => config.launcher.currency.clone(),
         None if key == super::launcher_page::PINNED => config.launcher.pinned.join(", "),
         None if key == super::launcher_page::HIDDEN => config.launcher.hidden.join(", "),
+        None if key == TRAY_PINNED => bar.tray.pinned.join(", "),
+        None if key == TRAY_HIDDEN => bar.tray.hidden.join(", "),
+        None if key == super::greeter_page::USER => config.greeter.user.clone(),
+        None if key == super::greeter_page::SESSION => config.greeter.session.clone(),
+        None if key == super::greeter_page::OUTPUT => config.greeter.output.clone(),
+        None if key == super::greeter_page::SESSION_DIRS => config.greeter.session_dirs.join(", "),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
         None if key == super::LOOK_FONT => config.look.font.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
@@ -521,6 +537,18 @@ impl Settings {
                         "Show passive items",
                         "Include tray icons whose status is Passive.",
                         toggle(TRAY_PASSIVE, bar.tray.passive),
+                    ),
+                    self.setting_below(
+                        TRAY_PINNED,
+                        "Pinned tray items",
+                        "Item IDs kept visible outside the tray drawer (comma-separated).",
+                        self.typed_field(TRAY_PINNED, None, "nm-applet, telegram-desktop", Size::Fill(1.0)),
+                    ),
+                    self.setting_below(
+                        TRAY_HIDDEN,
+                        "Hidden tray items",
+                        "Item IDs hidden completely from the tray (comma-separated).",
+                        self.typed_field(TRAY_HIDDEN, None, "spotify-client", Size::Fill(1.0)),
                     ),
                 ],
             ),

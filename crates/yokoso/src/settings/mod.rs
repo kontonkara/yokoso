@@ -23,6 +23,7 @@ mod bar_page;
 mod clipboard_page;
 mod control_page;
 mod export;
+mod greeter_page;
 mod launcher_page;
 mod lock_page;
 mod session_page;
@@ -50,11 +51,12 @@ pub enum Page {
     Screenshots,
     Lock,
     Session,
+    Greeter,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::Look,
         Page::Bar,
         Page::Wallpaper,
@@ -66,6 +68,7 @@ impl Page {
         Page::Screenshots,
         Page::Lock,
         Page::Session,
+        Page::Greeter,
         Page::About,
     ];
 
@@ -84,7 +87,7 @@ impl Page {
                 Page::Screenshots,
             ],
         ),
-        ("System", &[Page::Lock, Page::Session]),
+        ("System", &[Page::Lock, Page::Session, Page::Greeter]),
     ];
 
     fn name(self) -> &'static str {
@@ -100,6 +103,7 @@ impl Page {
             Page::Screenshots => "Screenshots",
             Page::Lock => "Lock & idle",
             Page::Session => "Session",
+            Page::Greeter => "Greeter",
             Page::About => "Export & About",
         }
     }
@@ -117,6 +121,7 @@ impl Page {
             Page::Screenshots => "camera",
             Page::Lock => "lock",
             Page::Session => "shield",
+            Page::Greeter => "power",
             Page::About => "info",
         }
     }
@@ -135,6 +140,7 @@ impl Page {
             Page::Screenshots => "Folders, delayed capture, hardware-accelerated recording, and audio options.",
             Page::Lock => "Idle dim/lock/suspend timers and lock screen appearance.",
             Page::Session => "Session menu confirmation, visible actions, and polkit authentication agent.",
+            Page::Greeter => "Login screen defaults, monitor pinning, idle fade, UEFI, and boot entries.",
             Page::About => "Live Nix / TOML export of overrides.toml, reset controls, and paths.",
         }
     }
@@ -153,6 +159,7 @@ impl Page {
             Page::Screenshots => &["shot"],
             Page::Lock => &["lock", "idle"],
             Page::Session => &["session", "polkit"],
+            Page::Greeter => &["greeter"],
             Page::About => &[],
         }
     }
@@ -171,6 +178,7 @@ impl Page {
             Page::Screenshots => "screenshots",
             Page::Lock => "lock",
             Page::Session => "session",
+            Page::Greeter => "greeter",
             Page::About => "about",
         }
     }
@@ -299,6 +307,12 @@ pub enum Msg {
     VpnNew(String),
     VpnAdd,
     VpnRemove(usize),
+    /// Per-monitor wallpaper override controls.
+    WallOutputNew(String),
+    WallOutputAdd(Option<String>),
+    WallOutputRemove(String),
+    WallOutputPath(String, String),
+    WallOutputFit(String, usize),
     /// A tile dropped in the panel's order, at a place among the others.
     TileDrop(usize, usize),
     /// A tile dragged over an order, where it would go there, or off it:
@@ -481,6 +495,9 @@ pub struct Settings {
     index: std::cell::RefCell<Vec<Found>>,
     /// A VPN name to add, as typed.
     vpn_new: String,
+    /// Per-monitor wallpaper override drafts.
+    wall_output_new: String,
+    wall_output_paths: std::collections::HashMap<String, String>,
     /// The screens there are, as the app last told; new ones build the
     /// page anew.
     outputs: std::cell::RefCell<Vec<Output>>,
@@ -576,6 +593,8 @@ impl Settings {
             indexing: std::cell::Cell::new(None),
             index: std::cell::RefCell::new(Vec::new()),
             vpn_new: String::new(),
+            wall_output_new: String::new(),
+            wall_output_paths: std::collections::HashMap::new(),
             outputs: std::cell::RefCell::new(Vec::new()),
             outputs_new: std::cell::Cell::new(false),
             kept,
@@ -761,6 +780,60 @@ impl Settings {
                 }
                 let value = toml::Value::Array(names.into_iter().map(toml::Value::String).collect());
                 self.problem = self.store.set(bar_page::VPN, value).err();
+            }
+            Msg::WallOutputNew(text) => self.wall_output_new = text,
+            Msg::WallOutputAdd(explicit) => {
+                let name = explicit
+                    .unwrap_or_else(|| self.wall_output_new.clone())
+                    .trim()
+                    .to_owned();
+                if !name.is_empty() {
+                    let mut outputs = self.store.config.wallpaper.outputs.clone();
+                    outputs.entry(name).or_default();
+                    if let Ok(value) = toml::Value::try_from(&outputs) {
+                        self.problem = self.store.set(wallpaper_page::OUTPUTS, value).err();
+                        if self.problem.is_none() {
+                            self.wall_output_new.clear();
+                        }
+                    }
+                }
+            }
+            Msg::WallOutputRemove(screen) => {
+                self.wall_output_paths.remove(&screen);
+                let mut outputs = self.store.config.wallpaper.outputs.clone();
+                outputs.remove(&screen);
+                if let Ok(value) = toml::Value::try_from(&outputs) {
+                    self.problem = self.store.set(wallpaper_page::OUTPUTS, value).err();
+                }
+            }
+            Msg::WallOutputPath(screen, text) => {
+                let trimmed = text.trim();
+                let valid = trimmed.is_empty()
+                    || ((trimmed.starts_with('/') || trimmed.starts_with("~/")) && wallpaper_page::reads(trimmed));
+                if valid {
+                    let mut outputs = self.store.config.wallpaper.outputs.clone();
+                    let entry = outputs.entry(screen.clone()).or_default();
+                    entry.path = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                    if let Ok(value) = toml::Value::try_from(&outputs) {
+                        self.problem = self.store.set(wallpaper_page::OUTPUTS, value).err();
+                    }
+                }
+                self.wall_output_paths.insert(screen, text);
+            }
+            Msg::WallOutputFit(screen, idx) => {
+                let Some((fit_word, _)) = wallpaper_page::OUTPUT_FITS.get(idx) else {
+                    return;
+                };
+                let fit = if fit_word.is_empty() {
+                    None
+                } else {
+                    serde::Deserialize::deserialize(toml::Value::String((*fit_word).into())).ok()
+                };
+                let mut outputs = self.store.config.wallpaper.outputs.clone();
+                outputs.entry(screen).or_default().fit = fit;
+                if let Ok(value) = toml::Value::try_from(&outputs) {
+                    self.problem = self.store.set(wallpaper_page::OUTPUTS, value).err();
+                }
             }
             Msg::TileDrop(item, place) => {
                 self.tiles_over = None;
@@ -1073,6 +1146,7 @@ impl Settings {
                 Page::Screenshots => content.extend(self.shot_page()),
                 Page::Lock => content.extend(self.lock_page()),
                 Page::Session => content.extend(self.session_page()),
+                Page::Greeter => content.extend(self.greeter_page()),
                 Page::About => content.extend(self.about()),
             }
         }
@@ -1132,6 +1206,7 @@ impl Settings {
             Page::Screenshots,
             Page::Lock,
             Page::Session,
+            Page::Greeter,
         ] {
             self.indexing.set(Some(page));
             let _ = match page {
@@ -1146,6 +1221,7 @@ impl Settings {
                 Page::Screenshots => self.shot_page(),
                 Page::Lock => self.lock_page(),
                 Page::Session => self.session_page(),
+                Page::Greeter => self.greeter_page(),
                 Page::About => Vec::new(),
             };
         }
@@ -2545,6 +2621,19 @@ impl Settings {
             wallpaper_page::FIT,
             wallpaper_page::COLOR,
             wallpaper_page::BACKDROP,
+            wallpaper_page::OUTPUTS,
+            bar_page::TRAY_PINNED,
+            bar_page::TRAY_HIDDEN,
+            greeter_page::USER,
+            greeter_page::SESSION,
+            greeter_page::SHOW_USERS,
+            greeter_page::REMEMBER,
+            greeter_page::SESSION_DIRS,
+            greeter_page::OUTPUT,
+            greeter_page::IDLE,
+            greeter_page::FIRMWARE,
+            greeter_page::BOOT_ENTRIES,
+            greeter_page::SCALE,
             shot_page::NOTIFY,
             shot_page::FOLDER,
             shot_page::VIDEOS,
