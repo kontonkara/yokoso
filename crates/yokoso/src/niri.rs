@@ -120,6 +120,144 @@ pub struct KeyboardLayouts {
     pub current_idx: usize,
 }
 
+/// One hardware display mode reported by niri's `Outputs` IPC query.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct OutputMode {
+    pub width: u16,
+    pub height: u16,
+    /// Refresh rate in millihertz (e.g. `240000` for 240.000 Hz).
+    pub refresh_rate: u32,
+    pub is_preferred: bool,
+}
+
+impl OutputMode {
+    /// Refresh rate in hertz.
+    pub fn hz(&self) -> f64 {
+        f64::from(self.refresh_rate) / 1000.0
+    }
+
+    /// Mode specification accepted by `niri msg output <name> mode <spec>`.
+    pub fn cli_arg(&self) -> String {
+        format!("{}x{}@{:.3}", self.width, self.height, self.hz())
+    }
+
+    /// Resolution formatted as `WxH`.
+    pub fn res_label(&self) -> String {
+        format!("{}\u{00d7}{}", self.width, self.height)
+    }
+
+    /// Refresh rate formatted concisely (e.g. `240 Hz` or `59.95 Hz`).
+    pub fn hz_label(&self) -> String {
+        let hz = self.hz();
+        if (hz - hz.round()).abs() < 0.02 {
+            format!("{:.0} Hz", hz.round())
+        } else {
+            format!("{hz:.2} Hz")
+        }
+    }
+}
+
+/// Active logical geometry of an enabled niri output.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OutputLogical {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale: f64,
+    pub transform: String,
+}
+
+/// Display information reported by niri's `Outputs` IPC query.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OutputInfo {
+    pub name: String,
+    pub make: String,
+    pub model: String,
+    pub serial: Option<String>,
+    pub modes: Vec<OutputMode>,
+    pub current_mode: Option<usize>,
+    pub vrr_supported: bool,
+    pub vrr_enabled: bool,
+    pub logical: Option<OutputLogical>,
+}
+
+impl OutputInfo {
+    /// Whether this output is currently powered on.
+    pub fn enabled(&self) -> bool {
+        self.logical.is_some()
+    }
+
+    /// Currently active hardware mode, if any.
+    pub fn active_mode(&self) -> Option<&OutputMode> {
+        self.current_mode.and_then(|idx| self.modes.get(idx))
+    }
+
+    /// Active logical scale factor, defaulting to `1.0` when disabled.
+    pub fn scale(&self) -> f64 {
+        self.logical.as_ref().map_or(1.0, |l| l.scale)
+    }
+
+    /// Active transform string normalized to niri CLI values (`normal`, `90`, `180`, `270`).
+    pub fn transform_cli(&self) -> &'static str {
+        let raw = self.logical.as_ref().map_or("Normal", |l| l.transform.as_str());
+        match raw.trim_start_matches('_').to_ascii_lowercase().as_str() {
+            "90" => "90",
+            "180" => "180",
+            "270" => "270",
+            _ => "normal",
+        }
+    }
+
+    /// Human-readable make/model description, if available.
+    pub fn description(&self) -> String {
+        let make = self.make.trim();
+        let model = self.model.trim();
+        let brand = make.split_whitespace().next().unwrap_or("");
+        match (make.is_empty(), model.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => model.to_owned(),
+            (false, true) => make.to_owned(),
+            (false, false) if brand.len() >= 2 && model.to_ascii_lowercase().contains(&brand.to_ascii_lowercase()) => {
+                model.to_owned()
+            }
+            (false, false) => format!("{make} {model}"),
+        }
+    }
+}
+
+/// One live output configuration change applied via `niri msg output`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum OutputChange {
+    Power(bool),
+    Mode(String),
+    Scale(f64),
+    Transform(&'static str),
+    Vrr(bool),
+}
+
+impl OutputChange {
+    /// Arguments passed after `niri msg output <name>`.
+    pub fn args(&self) -> Vec<String> {
+        match self {
+            Self::Power(true) => vec!["on".into()],
+            Self::Power(false) => vec!["off".into()],
+            Self::Mode(spec) => vec!["mode".into(), spec.clone()],
+            Self::Scale(scale) => {
+                let s = format!("{scale:.2}");
+                let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+                vec!["scale".into(), trimmed.to_owned()]
+            }
+            Self::Transform(t) => vec!["transform".into(), (*t).to_owned()],
+            Self::Vrr(true) => vec!["vrr".into(), "on".into()],
+            Self::Vrr(false) => vec!["vrr".into(), "off".into()],
+        }
+    }
+}
+
 /// One change, as niri tells it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -447,6 +585,86 @@ pub fn listen(send: impl Fn(Event) -> bool + Send + 'static) {
     }
 }
 
+/// Parses a niri `Outputs` IPC reply into a stably ordered list of outputs
+/// (built-in laptop panels first, then alphabetical by connector name).
+pub fn parse_outputs(reply: &str) -> Option<Vec<OutputInfo>> {
+    let val: Value = serde_json::from_str(reply).ok()?;
+    let map = val.get("Ok")?.get("Outputs")?.as_object()?;
+    let mut list: Vec<OutputInfo> = map
+        .iter()
+        .filter_map(|(key, v)| {
+            let mut info: OutputInfo = serde_json::from_value(v.clone()).ok()?;
+            if info.name.is_empty() {
+                info.name = key.clone();
+            }
+            Some(info)
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        let builtin = |n: &str| n.starts_with("eDP") || n.starts_with("LVDS") || n.starts_with("DSI");
+        builtin(&b.name)
+            .cmp(&builtin(&a.name))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Some(list)
+}
+
+/// Synchronously queries niri's connected outputs over `$NIRI_SOCKET`.
+pub fn outputs() -> Option<Vec<OutputInfo>> {
+    let path = socket()?;
+    let reply = UnixStream::connect(&path)
+        .and_then(|mut stream| {
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            writeln!(stream, "\"Outputs\"")?;
+            let mut reply = String::new();
+            BufReader::new(stream).read_line(&mut reply)?;
+            Ok(reply)
+        })
+        .ok()?;
+    parse_outputs(&reply)
+}
+
+/// Queries niri's outputs on a background thread and passes the result to `send`.
+pub fn fetch_outputs(send: impl FnOnce(Option<Vec<OutputInfo>>) + Send + 'static) {
+    if socket().is_none() {
+        send(None);
+        return;
+    }
+    let _ = std::thread::Builder::new().name("niri-outputs".into()).spawn(move || {
+        send(outputs());
+    });
+}
+
+/// Applies a live output configuration change via `niri msg output` on a
+/// background thread, then re-fetches current outputs.
+pub fn configure_output(
+    name: String,
+    change: OutputChange,
+    done: impl FnOnce(Result<Vec<OutputInfo>, String>) + Send + 'static,
+) {
+    let _ = std::thread::Builder::new().name("niri-output".into()).spawn(move || {
+        let mut cmd = std::process::Command::new("niri");
+        cmd.args(["msg", "output", &name]).args(change.args());
+        let result = match cmd.output() {
+            Ok(out) if out.status.success() => outputs().ok_or_else(|| "Could not refresh outputs".to_owned()),
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                let msg = if !stderr.is_empty() {
+                    stderr
+                } else if !stdout.is_empty() {
+                    stdout
+                } else {
+                    format!("niri exited with {}", out.status)
+                };
+                Err(msg)
+            }
+            Err(error) => Err(format!("Failed to run niri: {error}")),
+        };
+        done(result);
+    });
+}
+
 /// Parses a niri `PickColor` IPC reply into 8-bit RGB channels.
 fn parse_picked_color(reply: &str) -> Option<[u8; 3]> {
     let val: Value = serde_json::from_str(reply).ok()?;
@@ -738,5 +956,39 @@ mod tests {
         // Lost: nothing is known any more.
         state.apply(Event::Lost);
         assert!(state.layouts.names.is_empty() && !state.there);
+    }
+
+    #[test]
+    fn parses_outputs_and_formats_mode_and_changes() {
+        let reply = r#"{"Ok":{"Outputs":{
+            "HDMI-A-1":{"name":"HDMI-A-1","make":"Dell Inc.","model":"DELL U2720Q","serial":"123",
+                "modes":[{"width":3840,"height":2160,"refresh_rate":60000,"is_preferred":true}],
+                "current_mode":0,"vrr_supported":true,"vrr_enabled":false,
+                "logical":{"x":2560,"y":0,"width":2560,"height":1440,"scale":1.5,"transform":"_90"}},
+            "eDP-1":{"name":"eDP-1","make":"BOE","model":"0x0ABC","serial":null,
+                "modes":[
+                    {"width":2560,"height":1440,"refresh_rate":240000,"is_preferred":true},
+                    {"width":2560,"height":1440,"refresh_rate":59950,"is_preferred":false}
+                ],
+                "current_mode":0,"vrr_supported":false,"vrr_enabled":false,
+                "logical":{"x":0,"y":0,"width":1707,"height":960,"scale":1.5,"transform":"Normal"}}
+        }}}"#;
+        let list = parse_outputs(reply).expect("valid outputs");
+        assert_eq!(list.len(), 2);
+        // Built-in panel comes first, then external monitors alphabetically.
+        assert_eq!(list[0].name, "eDP-1");
+        assert_eq!(list[1].name, "HDMI-A-1");
+        assert_eq!(list[0].description(), "BOE 0x0ABC");
+        assert_eq!(list[1].description(), "DELL U2720Q");
+        assert_eq!(list[0].transform_cli(), "normal");
+        assert_eq!(list[1].transform_cli(), "90");
+        assert_eq!(list[0].modes[0].cli_arg(), "2560x1440@240.000");
+        assert_eq!(list[0].modes[0].hz_label(), "240 Hz");
+        assert_eq!(list[0].modes[1].hz_label(), "59.95 Hz");
+        assert_eq!(OutputChange::Scale(1.5).args(), vec!["scale", "1.5"]);
+        assert_eq!(OutputChange::Scale(2.0).args(), vec!["scale", "2"]);
+        assert_eq!(OutputChange::Scale(1.25).args(), vec!["scale", "1.25"]);
+        assert_eq!(OutputChange::Vrr(true).args(), vec!["vrr", "on"]);
+        assert_eq!(OutputChange::Power(false).args(), vec!["off"]);
     }
 }

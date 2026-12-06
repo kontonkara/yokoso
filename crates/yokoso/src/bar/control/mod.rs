@@ -12,6 +12,7 @@
 //! shrinks to the page.
 
 pub mod bluetooth;
+pub mod displays;
 pub mod night;
 pub mod power;
 pub mod probe;
@@ -81,6 +82,7 @@ pub enum Msg {
     Sound(sound::Msg),
     Power(power::Msg),
     Night(night::Msg),
+    Displays(displays::Msg),
     Probe(probe::Msg),
 }
 
@@ -104,6 +106,7 @@ pub enum Heard {
     Sound(sound::Heard),
     Power(power::Heard),
     Night(night::Heard),
+    Displays(displays::Heard),
     Probe(probe::Heard),
 }
 
@@ -117,6 +120,7 @@ pub struct Control {
     pub sound: sound::State,
     pub power: power::State,
     pub night: night::State,
+    pub displays: displays::State,
     pub probe: probe::State,
     /// Airplane mode as it was asked for, until the radios say so.
     airplane_asked: Option<bool>,
@@ -137,7 +141,7 @@ impl Control {
 }
 
 /// The words the pages are asked for by, written yet or not.
-const IDS: [&str; 5] = ["wifi", "bluetooth", "sound", "power", "night"];
+const IDS: [&str; 6] = ["wifi", "bluetooth", "sound", "power", "night", "displays"];
 /// A slider's row and a page's head: how tall each is.
 const ROW: f32 = 34.0;
 const HEAD: f32 = 36.0;
@@ -154,6 +158,7 @@ pub fn pages() -> Vec<Page> {
         sound::page(),
         power::page(),
         night::page(),
+        displays::page(),
         probe::page(),
     ]
     .into_iter()
@@ -173,6 +178,7 @@ pub fn start(ui: &mut Ui<Bar>, bar: &mut Bar) {
     sound::start(ui, bar);
     power::start(ui, bar);
     night::start(ui, bar);
+    displays::start(ui, bar);
     probe::start(ui, bar);
 }
 
@@ -192,6 +198,7 @@ pub fn heard(bar: &mut Bar, ui: &mut Ui<Bar>, heard: Heard) {
         Heard::Sound(heard) => sound::heard(bar, ui, heard),
         Heard::Power(heard) => power::heard(bar, ui, heard),
         Heard::Night(heard) => night::heard(bar, ui, heard),
+        Heard::Displays(heard) => displays::heard(bar, ui, heard),
         Heard::Probe(heard) => probe::heard(bar, ui, heard),
     }
     refresh(bar, ui);
@@ -241,6 +248,7 @@ pub fn act(bar: &mut Bar, ui: &mut Ui<Bar>, output: Option<OutputId>, msg: &Msg)
         Msg::Sound(msg) => sound::update(bar, ui, msg),
         Msg::Power(msg) => power::update(bar, ui, msg),
         Msg::Night(msg) => night::update(bar, ui, msg),
+        Msg::Displays(msg) => displays::update(bar, ui, msg),
         Msg::Probe(msg) => probe::update(bar, ui, msg),
     }
     refresh(bar, ui);
@@ -357,6 +365,11 @@ pub fn ask(bar: &mut Bar, ui: &mut Ui<Bar>, words: &[String]) -> Result<Value, S
     Ok(json!(null))
 }
 
+/// Whether the control center is currently open on the displays sub-page.
+pub fn showing_displays(bar: &Bar) -> bool {
+    matches!(showing(bar), Some((_, Some("displays"))))
+}
+
 /// The screen it is open on, and the page it shows there.
 fn showing(bar: &Bar) -> Option<(OutputId, Option<&'static str>)> {
     let open = bar.popup.as_ref().filter(|open| open.panel.open)?;
@@ -420,6 +433,9 @@ fn open(bar: &mut Bar, ui: &mut Ui<Bar>, output: OutputId, page: Option<&'static
     }
     if page.is_none() {
         poll_custom(bar, ui);
+    }
+    if page == Some("displays") {
+        displays::refresh(bar, ui);
     }
 }
 
@@ -659,6 +675,7 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
         "bluetooth" => paged("bluetooth", "bluetooth", "Bluetooth", None),
         "night" => paged("night", "moon", "Night light", None),
         "power" => paged("power", "bolt", "Power", None),
+        "displays" => paged("displays", "screen", "Displays", None),
         "probe" if page("probe").is_some() => paged("probe", "tune", "Probe", None),
         "airplane" => Shown {
             id: "airplane".into(),
@@ -770,6 +787,18 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
             );
         }
     }
+    if bar.brightness.is_none() && page("displays").is_some() {
+        head.push(
+            El::press(
+                0.0,
+                vec![El::icon("screen").ink(Ink::OnSurfaceVariant)],
+                Some(Sent::Control(Msg::Page("displays"))),
+            )
+            .padding(Edges::all(6.0))
+            .tooltip("Displays")
+            .key("control:displays"),
+        );
+    }
     head.push(
         El::press(
             0.0,
@@ -821,6 +850,15 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
         ),
     });
     if let Some(brightness) = bar.brightness {
+        let displays_more = match page("displays") {
+            Some(_) => round(
+                "chevron-right",
+                "control:displays",
+                Some(Sent::Control(Msg::Page("displays"))),
+            )
+            .tooltip("Displays"),
+            None => room(),
+        };
         rows.push(level(
             round("sun", "control:sun", None),
             El::slider(
@@ -831,7 +869,7 @@ fn home(bar: &Bar) -> Vec<El<Sent>> {
                 Some(|percent: f32| Sent::Control(Msg::Brightness(percent / 100.0))),
             )
             .key("control:brightness"),
-            room(),
+            displays_more,
             gap,
         ));
     }
@@ -969,6 +1007,7 @@ pub fn dump(bar: &Bar) -> Value {
         "level": bar.brightness,
         "back": keyed("control:back"),
         "battery": keyed("control:battery"),
+        "displays": keyed("control:displays"),
         "settings": keyed("control:settings"),
         "awake": bar.control.awake(),
         "tiles": tiles(bar).iter().map(|shown| json!({

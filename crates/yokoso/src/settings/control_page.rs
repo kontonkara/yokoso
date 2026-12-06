@@ -21,7 +21,7 @@ pub const UNTIL: Key = &["night", "until"];
 pub const FADE: Key = &["night", "fade"];
 
 /// The tiles there are, by their config's word, their name and icon.
-pub const KINDS: [(&str, &str, &str); 7] = [
+pub const KINDS: [(&str, &str, &str); 8] = [
     ("wifi", "Wi-Fi", "wifi"),
     ("bluetooth", "Bluetooth", "bluetooth"),
     ("airplane", "Airplane", "airplane"),
@@ -29,6 +29,7 @@ pub const KINDS: [(&str, &str, &str); 7] = [
     ("power", "Power", "bolt"),
     ("awake", "Keep awake", "eye"),
     ("game", "Game mode", "gamepad"),
+    ("displays", "Displays", "screen"),
 ];
 
 /// `item` moved from where it is in `tiles` to `place` among the others.

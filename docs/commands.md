@@ -9,7 +9,7 @@
 | `yokoso validate [file]` | Validate `config.toml` and `overrides.toml`, or a single TOML file. |
 | `yokoso doctor [--json]` | Run environment diagnostics (config, niri IPC and rules include, iGPU/Mesa setup, PipeWire, system D-Bus services, polkit, PAM, recorders, and optional helpers). |
 | `yokoso launcher [toggle\|open\|close] [text]` | Toggle, open (optionally pre-filled with `text`), or close the launcher. |
-| `yokoso control [toggle\|open\|close] [page]` | Toggle, open (optionally at `wifi`, `bluetooth`, `sound`, `power`, or `night`), or close the control center. |
+| `yokoso control [toggle\|open\|close] [page]` | Toggle, open (optionally at `wifi`, `bluetooth`, `sound`, `power`, `night`, or `displays`), or close the control center. |
 | `yokoso session [toggle\|open\|close]` | Toggle, open, or close the session menu. |
 | `yokoso lock` | Lock the session until unlocked via PAM. If already locked by yokoso, exits cleanly. |
 | `yokoso greeter` | Run the `greetd` login screen. |

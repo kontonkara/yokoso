@@ -226,7 +226,7 @@ icon = "file"
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order (`wifi`, `bluetooth`, `airplane`, `night`, `power`, `awake`, `game`, or custom tile IDs). |
+| `control.tiles` | string[] | `["wifi", "bluetooth", "airplane", "night", "power", "awake"]` | Quick-toggle tiles shown in the control center, in order (`wifi`, `bluetooth`, `airplane`, `night`, `power`, `awake`, `game`, `displays`, or custom tile IDs). |
 | `control.width` | number | `400` | Control center panel width in logical pixels. |
 | `control.size` | `"large"` \| `"small"` | `"large"` | Tile layout: `large` (2 wide tiles per row with status lines) or `small` (3 compact tiles per row). |
 

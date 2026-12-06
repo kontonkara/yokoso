@@ -3492,6 +3492,9 @@ impl Shell for Bar {
                 ui.dirty(Place::Session(output));
             }
         }
+        if control::showing_displays(self) {
+            control::displays::refresh(self, ui);
+        }
         ui.refresh_surfaces();
     }
 
