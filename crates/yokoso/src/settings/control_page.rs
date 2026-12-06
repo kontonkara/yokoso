@@ -18,6 +18,8 @@ pub const TEMPERATURE: Key = &["night", "temperature"];
 pub const MODE: Key = &["night", "mode"];
 pub const FROM: Key = &["night", "from"];
 pub const UNTIL: Key = &["night", "until"];
+pub const LATITUDE: Key = &["night", "latitude"];
+pub const LONGITUDE: Key = &["night", "longitude"];
 pub const FADE: Key = &["night", "fade"];
 
 /// The tiles there are, by their config's word, their name and icon.
@@ -55,18 +57,50 @@ impl Settings {
         let game = &self.store.config.game;
         let night = &self.store.config.night;
         let toggle = |key: Key, on: bool| El::toggle(on, false, Some(Msg::Set(key, toml::Value::Boolean(!on))));
-        // When it is a schedule, its stretch of the day on a bar of its hours.
+        // When it is a schedule, its stretch of the day on a bar of its hours;
+        // when solar, offline NOAA sunrise/sunset coordinates and today's preview.
         let mut when = vec![self.setting(
             MODE,
             "When",
-            "On all the time, or within a stretch of the day.",
+            "On all the time, within a clock schedule, or from local sunset to sunrise.",
             self.choice(
                 MODE,
-                &[("manual", "Manual"), ("schedule", "Schedule")],
+                &[
+                    ("manual", "Manual"),
+                    ("schedule", "Schedule"),
+                    ("solar", "Solar (sunrise/sunset)"),
+                ],
                 &word(&night.mode),
             ),
         )];
-        if let Some((from, until)) = minutes(&night.from).zip(minutes(&night.until)) {
+        if night.mode == crate::config::NightMode::Solar {
+            when.push(self.setting(
+                LATITUDE,
+                "Latitude",
+                "Degrees north (negative for south, -90 to 90).",
+                self.typed_field(LATITUDE, None, "51.5074", Size::Fixed(120.0)),
+            ));
+            when.push(self.setting(
+                LONGITUDE,
+                "Longitude",
+                "Degrees east (negative for west, -180 to 180).",
+                self.typed_field(LONGITUDE, None, "-0.1278", Size::Fixed(120.0)),
+            ));
+            let preview = match crate::night::solar_today(night.latitude, night.longitude) {
+                crate::night::SolarDay::Normal { sunrise, sunset } => format!(
+                    "Today: sunset {} \u{b7} sunrise {} (offline solar calculation)",
+                    crate::night::format_minutes(sunset),
+                    crate::night::format_minutes(sunrise),
+                ),
+                crate::night::SolarDay::PolarDay => "Today: polar day (sun does not set)".into(),
+                crate::night::SolarDay::PolarNight => "Today: polar night (sun does not rise)".into(),
+            };
+            when.push(
+                El::text(preview, Type::Small)
+                    .ink(Ink::OnSurfaceVariant)
+                    .width(Size::Fill(1.0)),
+            );
+        } else if let Some((from, until)) = minutes(&night.from).zip(minutes(&night.until)) {
             when.push(
                 El::day(from, until, Some(Msg::NightDay))
                     .width(Size::Fill(1.0))

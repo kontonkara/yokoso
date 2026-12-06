@@ -198,6 +198,14 @@ impl Bar {
         let state = &self.night.state;
         let info = ui.gamma_info();
         let refused = !info.outputs.is_empty() && info.outputs.iter().all(|(_, failed)| *failed);
+        let solar = (state.set.mode == config::NightMode::Solar).then(|| match state.solar() {
+            crate::night::SolarDay::Normal { sunrise, sunset } => json!({
+                "sunrise": crate::night::format_minutes(sunrise),
+                "sunset": crate::night::format_minutes(sunset),
+            }),
+            crate::night::SolarDay::PolarDay => json!("polar-day"),
+            crate::night::SolarDay::PolarNight => json!("polar-night"),
+        });
         json!({
             "offered": info.offered,
             "available": (info.offered && !refused),
@@ -206,6 +214,9 @@ impl Bar {
             "temperature": state.set.temperature,
             "from": state.set.from,
             "until": state.set.until,
+            "latitude": state.set.latitude,
+            "longitude": state.set.longitude,
+            "solar": solar,
             "fade": state.set.fade,
             "active": state.active(),
             "over": state.over,

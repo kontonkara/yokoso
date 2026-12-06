@@ -1758,9 +1758,11 @@ pub enum NightMode {
     Manual,
     /// On from one time of day until another.
     Schedule,
+    /// On from local sunset until sunrise (computed offline from latitude/longitude).
+    Solar,
 }
 
-/// Night light: the screens warmer, by hand or from one time until another.
+/// Night light: the screens warmer, by hand, by clock schedule, or by sunrise/sunset.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Night {
@@ -1769,7 +1771,7 @@ pub struct Night {
     /// How warm, kelvin: 1000 the warmest, 6500 the screens as they are.
     #[serde(deserialize_with = "kelvin")]
     pub temperature: u32,
-    /// `manual`, or `schedule` for on at `from` and off at `until`.
+    /// `manual`, `schedule` (`from`..`until`), or `solar` (sunset..sunrise).
     pub mode: NightMode,
     /// The schedule's times of day, as "20:00" and "07:00": over midnight
     /// where the second comes first.
@@ -1777,6 +1779,12 @@ pub struct Night {
     pub from: String,
     #[serde(deserialize_with = "time_of_day")]
     pub until: String,
+    /// Geographic latitude in degrees (`-90` to `90`) for `mode = "solar"`.
+    #[serde(deserialize_with = "latitude")]
+    pub latitude: f64,
+    /// Geographic longitude in degrees (`-180` to `180`) for `mode = "solar"`.
+    #[serde(deserialize_with = "longitude")]
+    pub longitude: f64,
     /// Seconds a change of warmth takes; 0 for at once.
     pub fade: f32,
 }
@@ -1789,9 +1797,31 @@ impl Default for Night {
             mode: NightMode::Manual,
             from: "20:00".into(),
             until: "07:00".into(),
+            latitude: 0.0,
+            longitude: 0.0,
             fade: 4.0,
         }
     }
+}
+
+fn latitude<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    let lat = f64::deserialize(deserializer)?;
+    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return Err(serde::de::Error::custom(format!(
+            "{lat} is not a latitude from -90 to 90"
+        )));
+    }
+    Ok(lat)
+}
+
+fn longitude<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    let lon = f64::deserialize(deserializer)?;
+    if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
+        return Err(serde::de::Error::custom(format!(
+            "{lon} is not a longitude from -180 to 180"
+        )));
+    }
+    Ok(lon)
 }
 
 fn kelvin<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {

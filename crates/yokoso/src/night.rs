@@ -79,6 +79,78 @@ pub fn next_change(now: u32, from: u32, until: u32) -> Option<u32> {
     Some(to(from).min(to(until)))
 }
 
+/// Solar daylight classification for a calendar day at a geographic coordinate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolarDay {
+    /// Standard day with local sunrise and sunset in minutes since midnight (`0..1440`).
+    Normal { sunrise: u32, sunset: u32 },
+    /// Sun never sets (midnight sun): night light stays inactive.
+    PolarDay,
+    /// Sun never rises (polar night): night light stays active.
+    PolarNight,
+}
+
+/// Formats minutes since midnight (`0..1440`) as `"HH:MM"`.
+pub fn format_minutes(mins: u32) -> String {
+    let m = mins % (24 * 60);
+    format!("{:02}:{:02}", m / 60, m % 60)
+}
+
+/// Computes local sunrise and sunset using NOAA's offline solar equations
+/// (standard zenith 90.833° including refraction and solar disc radius).
+pub fn solar_times(date: chrono::NaiveDate, utc_offset_minutes: i32, latitude: f64, longitude: f64) -> SolarDay {
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("unix epoch");
+    let unix_days = date.signed_duration_since(epoch).num_days() as f64;
+    // Julian Day at 12:00 UTC on `date` (1970-01-01 00:00 UTC is JD 2440587.5).
+    let jd = unix_days + 2_440_588.0;
+    let jc = (jd - 2_451_545.0) / 36_525.0;
+
+    let l0 = (280.46646 + jc * (36000.76983 + jc * 0.0003032)).rem_euclid(360.0);
+    let m = 357.52911 + jc * (35999.05029 - 0.0001537 * jc);
+    let e = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc);
+
+    let l0_rad = l0.to_radians();
+    let m_rad = m.to_radians();
+    let eq_center = m_rad.sin() * (1.914602 - jc * (0.004817 + 0.000014 * jc))
+        + (2.0 * m_rad).sin() * (0.019993 - 0.000101 * jc)
+        + (3.0 * m_rad).sin() * 0.000289;
+    let true_lon = l0 + eq_center;
+    let omega = (125.04 - 1934.136 * jc).to_radians();
+    let apparent_lon = true_lon - 0.00569 - 0.00478 * omega.sin();
+
+    let obliq0 = 23.0 + (26.0 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0;
+    let obliq = (obliq0 + 0.00256 * omega.cos()).to_radians();
+    let decl = (obliq.sin() * apparent_lon.to_radians().sin()).asin();
+
+    let y = (obliq / 2.0).tan().powi(2);
+    let eq_time = 4.0
+        * (y * (2.0 * l0_rad).sin() - 2.0 * e * m_rad.sin() + 4.0 * e * y * m_rad.sin() * (2.0 * l0_rad).cos()
+            - 0.5 * y * y * (4.0 * l0_rad).sin()
+            - 1.25 * e * e * (2.0 * m_rad).sin())
+        .to_degrees();
+
+    let lat_rad = latitude.clamp(-89.99, 89.99).to_radians();
+    let cos_ha = 90.833_f64.to_radians().cos() / (lat_rad.cos() * decl.cos()) - lat_rad.tan() * decl.tan();
+    if cos_ha > 1.0 {
+        return SolarDay::PolarNight;
+    }
+    if cos_ha < -1.0 {
+        return SolarDay::PolarDay;
+    }
+    let ha_deg = cos_ha.acos().to_degrees();
+    let solar_noon = 720.0 - 4.0 * longitude - eq_time + f64::from(utc_offset_minutes);
+    let sunrise = (solar_noon - 4.0 * ha_deg).round().rem_euclid(1440.0) as u32;
+    let sunset = (solar_noon + 4.0 * ha_deg).round().rem_euclid(1440.0) as u32;
+    SolarDay::Normal { sunrise, sunset }
+}
+
+/// Computes today's local solar sunrise/sunset for `(latitude, longitude)`.
+pub fn solar_today(latitude: f64, longitude: f64) -> SolarDay {
+    let now = chrono::Local::now();
+    let offset_mins = now.offset().local_minus_utc() / 60;
+    solar_times(now.date_naive(), offset_mins, latitude, longitude)
+}
+
 /// A fade under way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Fade {
@@ -144,11 +216,40 @@ impl Night {
         (self.set.temperature as f32).clamp(WARMEST, DAY)
     }
 
+    /// Today's local sunrise/sunset for the configured coordinates.
+    pub fn solar(&self) -> SolarDay {
+        solar_today(self.set.latitude, self.set.longitude)
+    }
+
+    /// Evaluates whether the active schedule wants night light on now and when
+    /// the next scheduled transition occurs.
+    fn schedule_state(&self, now: u32) -> (bool, Option<u32>) {
+        match self.set.mode {
+            NightMode::Manual => (false, None),
+            NightMode::Schedule => {
+                let (from, until) = self.span();
+                (scheduled(now / 60, from, until), next_change(now, from, until))
+            }
+            NightMode::Solar => match self.solar() {
+                SolarDay::Normal { sunrise, sunset } => {
+                    (scheduled(now / 60, sunset, sunrise), next_change(now, sunset, sunrise))
+                }
+                SolarDay::PolarNight => {
+                    let until_midnight = (DAY_SECONDS - now % DAY_SECONDS).max(60);
+                    (true, Some(until_midnight))
+                }
+                SolarDay::PolarDay => {
+                    let until_midnight = (DAY_SECONDS - now % DAY_SECONDS).max(60);
+                    (false, Some(until_midnight))
+                }
+            },
+        }
+    }
+
     /// Looks at the schedule at `now`, seconds since midnight: once it has
     /// changed, what was asked by hand against it is over.
     pub fn look(&mut self, now: u32) {
-        let (from, until) = self.span();
-        let due = self.set.mode == NightMode::Schedule && scheduled(now / 60, from, until);
+        let (due, _) = self.schedule_state(now);
         if due != self.due {
             self.due = due;
             self.over = None;
@@ -160,26 +261,23 @@ impl Night {
         self.set.enabled
             && match self.set.mode {
                 NightMode::Manual => true,
-                NightMode::Schedule => self.over.unwrap_or(self.due),
+                NightMode::Schedule | NightMode::Solar => self.over.unwrap_or(self.due),
             }
     }
 
     /// Seconds from `now` until the schedule is to be looked at again; None
     /// where nothing goes by the clock.
     pub fn next(&self, now: u32) -> Option<u32> {
-        let (from, until) = self.span();
-        (self.set.enabled && self.set.mode == NightMode::Schedule)
-            .then(|| next_change(now, from, until))
-            .flatten()
+        self.set.enabled.then(|| self.schedule_state(now).1).flatten()
     }
 
     /// Asked for by hand, on or off. By hand it is simply that; on a
-    /// schedule, off is for the night that is on and on for now until the
-    /// schedule next changes, and the evening after it is back as set.
+    /// schedule or solar cycle, off is for the night that is on and on for
+    /// now until the next transition, and after that it is back as set.
     pub fn ask(&mut self, on: bool) {
         match self.set.mode {
             NightMode::Manual => self.set.enabled = on,
-            NightMode::Schedule => {
+            NightMode::Schedule | NightMode::Solar => {
                 if on {
                     self.set.enabled = true;
                 }
@@ -466,5 +564,60 @@ mod tests {
         night.pretend(20 * 3600 - 2);
         let now = night.clock();
         assert!((20 * 3600 - 2..=20 * 3600).contains(&now), "{now}");
+    }
+
+    #[test]
+    fn solar_times_matches_equinox_solstices_and_polar_extremes() {
+        let equinox = chrono::NaiveDate::from_ymd_opt(2026, 3, 20).unwrap();
+        // London at vernal equinox (UTC+0): sunrise ~06:03, sunset ~18:13.
+        match solar_times(equinox, 0, 51.5074, -0.1278) {
+            SolarDay::Normal { sunrise, sunset } => {
+                assert!((358..=368).contains(&sunrise), "London sunrise {sunrise}");
+                assert!((1088..=1098).contains(&sunset), "London sunset {sunset}");
+            }
+            other => panic!("expected Normal, got {other:?}"),
+        }
+        // Tokyo at vernal equinox (UTC+9 = +540): sunrise ~05:44, sunset ~17:52.
+        match solar_times(equinox, 540, 35.6762, 139.6503) {
+            SolarDay::Normal { sunrise, sunset } => {
+                assert!((339..=349).contains(&sunrise), "Tokyo sunrise {sunrise}");
+                assert!((1067..=1077).contains(&sunset), "Tokyo sunset {sunset}");
+            }
+            other => panic!("expected Normal, got {other:?}"),
+        }
+        // Svalbard (78.22°N): polar day at June solstice, polar night at December solstice.
+        let summer = chrono::NaiveDate::from_ymd_opt(2026, 6, 21).unwrap();
+        let winter = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        assert_eq!(solar_times(summer, 120, 78.2232, 15.6267), SolarDay::PolarDay);
+        assert_eq!(solar_times(winter, 60, 78.2232, 15.6267), SolarDay::PolarNight);
+        assert_eq!(format_minutes(362), "06:02");
+        assert_eq!(format_minutes(1093), "18:13");
+    }
+
+    #[test]
+    fn solar_mode_activates_at_night_and_allows_manual_override() {
+        let mut night = Night::new(config::Night {
+            enabled: true,
+            mode: NightMode::Solar,
+            latitude: 0.0,
+            longitude: 0.0,
+            ..config::Night::default()
+        });
+        let SolarDay::Normal { sunrise, sunset } = night.solar() else {
+            panic!("equator always has sunrise and sunset");
+        };
+        let midday = ((sunrise + sunset) / 2) * 60;
+        let midnight = ((sunset + 60) % (24 * 60)) * 60;
+        night.look(midday);
+        assert!(!night.active());
+        assert!(night.next(midday).is_some());
+        night.look(midnight);
+        assert!(night.active());
+        // Manual override off holds until sunrise.
+        night.ask(false);
+        assert!(!night.active());
+        assert_eq!(night.over, Some(false));
+        night.look(midday);
+        assert!(!night.active() && night.over.is_none());
     }
 }

@@ -77,6 +77,16 @@ fn tile(bar: &Bar) -> Tile {
         format!("{} K", state.set.temperature)
     } else if state.set.enabled && state.set.mode == NightMode::Schedule {
         format!("{}\u{2013}{}", state.set.from, state.set.until)
+    } else if state.set.enabled && state.set.mode == NightMode::Solar {
+        match state.solar() {
+            crate::night::SolarDay::Normal { sunrise, sunset } => format!(
+                "{}\u{2013}{}",
+                crate::night::format_minutes(sunset),
+                crate::night::format_minutes(sunrise),
+            ),
+            crate::night::SolarDay::PolarDay => "Polar day".into(),
+            crate::night::SolarDay::PolarNight => "Polar night".into(),
+        }
     } else {
         "Off".into()
     };
@@ -154,6 +164,15 @@ fn view(bar: &Bar) -> El<Sent> {
     let schedule = match state.set.mode {
         NightMode::Manual => "Mode: manual".into(),
         NightMode::Schedule => format!("Schedule: {} \u{2013} {}", state.set.from, state.set.until),
+        NightMode::Solar => match state.solar() {
+            crate::night::SolarDay::Normal { sunrise, sunset } => format!(
+                "Solar: sunset {} \u{2013} sunrise {}",
+                crate::night::format_minutes(sunset),
+                crate::night::format_minutes(sunrise),
+            ),
+            crate::night::SolarDay::PolarDay => "Solar: polar day".into(),
+            crate::night::SolarDay::PolarNight => "Solar: polar night".into(),
+        },
     };
 
     El::column(

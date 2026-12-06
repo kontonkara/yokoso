@@ -188,6 +188,18 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
         {
             Some(toml::Value::String(text.trim().into()))
         }
+        None if key == super::control_page::LATITUDE => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v))
+            .map(toml::Value::Float),
+        None if key == super::control_page::LONGITUDE => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
+            .map(toml::Value::Float),
         None => time_ok(text).then(|| toml::Value::String(text.into())),
     }
 }
@@ -229,6 +241,8 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::lock_page::CLOCK => config.lock.clock_format.clone(),
         None if key == super::lock_page::DATE => config.lock.date_format.clone(),
         None if key == super::lock_page::PAM => config.lock.pam_service.clone(),
+        None if key == super::control_page::LATITUDE => config.night.latitude.to_string(),
+        None if key == super::control_page::LONGITUDE => config.night.longitude.to_string(),
         None if key == super::QUIET_FROM => n.quiet_from.clone(),
         None => n.quiet_until.clone(),
     }

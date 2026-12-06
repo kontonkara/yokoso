@@ -208,9 +208,11 @@ icon = "file"
 | --- | --- | --- | --- |
 | `night.enabled` | bool | `false` | Enable night light (gamma warmth). |
 | `night.temperature` | integer | `4000` | Color temperature in kelvin (`1000` to `6500`). |
-| `night.mode` | `"manual"` \| `"schedule"` | `"manual"` | `manual` stays active while enabled; `schedule` activates between `from` and `until`. |
+| `night.mode` | `"manual"` \| `"schedule"` \| `"solar"` | `"manual"` | `manual` stays active while enabled; `schedule` activates between `from` and `until`; `solar` computes local sunset and sunrise offline from `latitude` and `longitude`. |
 | `night.from` | string | `"20:00"` | Schedule start time (`"HH:MM"`). |
 | `night.until` | string | `"07:00"` | Schedule end time (`"HH:MM"`). Crosses midnight when earlier than `from`. |
+| `night.latitude` | number | `0` | Geographic latitude in degrees (`-90` to `90`) used when `night.mode = "solar"`. |
+| `night.longitude` | number | `0` | Geographic longitude in degrees (`-180` to `180`) used when `night.mode = "solar"`. |
 | `night.fade` | number | `4` | Transition duration in seconds (`0` for instant). |
 
 ## `[lock]`
