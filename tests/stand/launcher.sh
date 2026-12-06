@@ -92,10 +92,10 @@ first=$(niri msg -j windows | jq '[.[] | select(.is_focused | not)][0].id')
 "$binary" launcher
 until_shown 1
 sleep 0.5
-# A lone slash: the eight built-in slash-modes.
+# A lone slash: the nine built-in slash-modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Windows,mode:Calc,mode:Emoji,mode:Capture,mode:Clipboard,mode:Wallpaper,mode:Processes,mode:Color" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Windows,mode:Calc,mode:Emoji,mode:Capture,mode:Clipboard,mode:Wallpaper,mode:Processes,mode:Color,mode:Keys" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # Tab on a highlighted mode enters it; Backspace on empty query exits back to Apps.
 wtype -k Tab
 sleep 0.3

@@ -44,7 +44,7 @@ sleep 0.3
 until_shown 1
 sleep 0.5
 wtype "/"
-until_is 'hits | join("|")' "mode:Windows|mode:Calc|mode:Emoji|mode:Capture|mode:Clipboard|mode:Wallpaper|mode:Processes|mode:Color|mode:Zyxw-notes|mode:Zyxw-live|mode:Zyxw-slow|mode:Zyxw-broken"
+until_is 'hits | join("|")' "mode:Windows|mode:Calc|mode:Emoji|mode:Capture|mode:Clipboard|mode:Wallpaper|mode:Processes|mode:Color|mode:Keys|mode:Zyxw-notes|mode:Zyxw-live|mode:Zyxw-slow|mode:Zyxw-broken"
 sleep 0.4
 shot slash
 wtype "zyxw-n"
