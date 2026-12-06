@@ -428,9 +428,11 @@ fn profile_rows(state: &State, card: &BtCard, faint: Ink) -> Vec<(El<Sent>, f32)
                 El::press(
                     0.0,
                     vec![
+                        El::spacer(),
                         El::text(profile.short_label(), Type::Small)
                             .ink(if selected { Ink::Primary } else { faint })
                             .ellipsis(),
+                        El::spacer(),
                     ],
                     on_press,
                 )

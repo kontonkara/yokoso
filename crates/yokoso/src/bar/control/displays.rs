@@ -292,10 +292,12 @@ fn chip(
     El::press(
         0.0,
         vec![
+            El::spacer(),
             El::text(label, Type::Label)
                 .ink(if selected { Ink::Primary } else { faint })
                 .tabular()
                 .ellipsis(),
+            El::spacer(),
         ],
         (!busy).then_some(msg).flatten().map(say),
     )
