@@ -144,6 +144,10 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             (folder.is_empty() || absolute(folder)).then(|| toml::Value::String(folder.into()))
         }
         None if key == super::shot_page::RECORDER => Some(toml::Value::String(text.trim().into())),
+        None if key == super::shot_page::RECORD_DEVICE => {
+            let dev = text.trim();
+            (dev.is_empty() || dev.starts_with("/dev/")).then(|| toml::Value::String(dev.into()))
+        }
         None if key == super::lock_page::PAM => {
             (!text.trim().is_empty()).then(|| toml::Value::String(text.trim().into()))
         }
@@ -204,6 +208,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::shot_page::FOLDER => config.shot.folder.clone(),
         None if key == super::shot_page::VIDEOS => config.shot.videos.clone(),
         None if key == super::shot_page::RECORDER => config.shot.recorder.clone(),
+        None if key == super::shot_page::RECORD_DEVICE => config.shot.record.device.clone(),
         None if key == super::lock_page::CLOCK => config.lock.clock_format.clone(),
         None if key == super::lock_page::DATE => config.lock.date_format.clone(),
         None if key == super::lock_page::PAM => config.lock.pam_service.clone(),
