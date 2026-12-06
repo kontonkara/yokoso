@@ -15,7 +15,10 @@ use super::{
     super::{Bar, Message, Msg as Sent},
     Page, Tile,
 };
-use crate::bluez::{self, Ask, Asked, Blue, Device, Prompt, Reply, Said};
+use crate::{
+    bluez::{self, Ask, Asked, Blue, Device, Prompt, Reply, Said},
+    pw::{self, BtCard},
+};
 
 /// The page's edges, the room between its parts, and how tall the switch's
 /// row, a line of words, a device's row and a row of buttons are.
@@ -24,6 +27,7 @@ const GAP: f32 = 8.0;
 const SWITCH: f32 = 36.0;
 const LINE: f32 = 18.0;
 const ROW: f32 = 44.0;
+const PROFILE_ROW: f32 = 28.0;
 const BUTTONS: f32 = 36.0;
 
 /// What the page keeps, as `bar.control.bluetooth`.
@@ -48,6 +52,10 @@ pub struct State {
     /// This page asked BlueZ to look for devices: what it stops, when it
     /// stops showing, is only its own looking, never another's.
     pub looking: bool,
+    /// PipeWire Bluetooth audio cards matched to connected devices by MAC.
+    pub cards: Vec<BtCard>,
+    /// Pending audio profile change `(card_id, profile_index)` until confirmed by PipeWire.
+    pub profile_asked: Option<(u64, u32)>,
 }
 
 /// What its controls send.
@@ -59,6 +67,8 @@ pub enum Msg {
     Disconnect(String),
     Pair(String),
     Forget(String),
+    /// Switch PipeWire audio profile `(card_id, profile_index)` for a connected device.
+    Profile(u64, u32),
     /// The PIN or passkey as typed.
     Code(String),
     /// Yes or no to what the agent asks; no to a code shown calls the
@@ -169,12 +179,45 @@ fn take(state: &mut State, said: Said) {
     }
 }
 
+/// Updates PipeWire Bluetooth audio cards and clears any confirmed pending switch.
+pub fn set_cards(state: &mut State, cards: Vec<BtCard>) {
+    if let Some((card_id, profile_idx)) = state.profile_asked {
+        let confirmed = cards
+            .iter()
+            .find(|c| c.id == card_id)
+            .is_none_or(|c| c.active == Some(profile_idx));
+        if confirmed {
+            state.profile_asked = None;
+        }
+    }
+    state.cards = cards;
+}
+
+/// Matching PipeWire audio card for a connected Bluetooth device, if any.
+fn card_for<'a>(state: &'a State, device: &Device) -> Option<&'a BtCard> {
+    if !device.connected {
+        return None;
+    }
+    state
+        .cards
+        .iter()
+        .find(|card| card.address.eq_ignore_ascii_case(&device.address))
+}
+
 /// Does what its controls ask.
 pub fn update(bar: &mut Bar, _ui: &mut Ui<Bar>, msg: &Msg) {
+    if let Msg::Profile(card_id, index) = *msg {
+        bar.control.bluetooth.profile_asked = Some((card_id, index));
+        pw::set_profile(card_id, index);
+        return;
+    }
     act(&mut bar.control.bluetooth, msg);
 }
 
 fn act(state: &mut State, msg: &Msg) {
+    if matches!(msg, Msg::Profile(..)) {
+        return;
+    }
     // With no adapter there is nothing to ask: it would wait for one, and
     // be done whenever one came.
     if !matches!(state.blue, Blue::Up(_)) && !matches!(msg, Msg::Code(_) | Msg::Answer(_)) {
@@ -189,6 +232,7 @@ fn act(state: &mut State, msg: &Msg) {
         Msg::Disconnect(path) => (path.clone(), "disconnect", Ask::Disconnect(path.clone())),
         Msg::Pair(path) => (path.clone(), "pair", Ask::Pair(path.clone())),
         Msg::Forget(path) => (path.clone(), "forget", Ask::Forget(path.clone())),
+        Msg::Profile(..) => return,
         Msg::Code(code) => {
             state.code = code.clone();
             return;
@@ -365,6 +409,57 @@ fn row(state: &State, device: &Device) -> El<Sent> {
         .height(Size::Fixed(ROW))
 }
 
+/// Audio profile switcher chips (A2DP / HFP-HSP / Off) shown beneath a
+/// connected Bluetooth audio device when PipeWire offers multiple profiles.
+fn profile_rows(state: &State, card: &BtCard, faint: Ink) -> Vec<(El<Sent>, f32)> {
+    let active = state
+        .profile_asked
+        .filter(|(id, _)| *id == card.id)
+        .map(|(_, idx)| idx)
+        .or(card.active);
+    let mut rows = Vec::new();
+    for chunk in card.profiles.chunks(3) {
+        let mut chips: Vec<El<Sent>> = chunk
+            .iter()
+            .map(|profile| {
+                let selected = active == Some(profile.index);
+                let pending = state.profile_asked == Some((card.id, profile.index));
+                let on_press = (!selected).then(|| say(Msg::Profile(card.id, profile.index)));
+                El::press(
+                    0.0,
+                    vec![
+                        El::text(profile.short_label(), Type::Small)
+                            .ink(if selected { Ink::Primary } else { faint })
+                            .ellipsis(),
+                    ],
+                    on_press,
+                )
+                .pill()
+                .selected(selected)
+                .pending(pending)
+                .padding(Edges::xy(8.0, 4.0))
+                .tooltip(profile.description.clone())
+                .width(Size::Fill(1.0))
+                .key(("bluetooth:profile", card.id, profile.index))
+            })
+            .collect();
+        while chips.len() < 3 && card.profiles.len() > 3 {
+            chips.push(El::spacer().width(Size::Fill(1.0)));
+        }
+        rows.push((
+            El::row(4.0, chips)
+                .padding(Edges {
+                    left: 28.0,
+                    ..Edges::default()
+                })
+                .width(Size::Fill(1.0))
+                .height(Size::Fixed(PROFILE_ROW)),
+            PROFILE_ROW,
+        ));
+    }
+    rows
+}
+
 /// The pairing's question: its words, the code or a field to type it, and
 /// the answers; each part with how tall it is.
 fn asking(state: &State, prompt: &Prompt) -> Vec<(El<Sent>, f32)> {
@@ -431,10 +526,18 @@ fn parts(bar: &Bar) -> Vec<(El<Sent>, f32)> {
             if let Some(prompt) = &state.prompt {
                 parts.extend(asking(state, prompt));
             }
+            let faint = Ink::Own(bar.theme.colors.on_surface.alpha(0.62));
             let (paired, nearby) = lists(state);
             if !paired.is_empty() {
                 parts.push((note("Devices", "bluetooth:paired"), LINE));
-                parts.extend(paired.into_iter().map(|device| (row(state, device), ROW)));
+                for device in paired {
+                    parts.push((row(state, device), ROW));
+                    if let Some(card) = card_for(state, device)
+                        && card.profiles.len() > 1
+                    {
+                        parts.extend(profile_rows(state, card, faint));
+                    }
+                }
             }
             if radio.discovering || !nearby.is_empty() {
                 parts.push((note("Available", "bluetooth:nearby"), LINE));
@@ -466,6 +569,18 @@ fn dump(bar: &Bar) -> Value {
     let tile = tile(bar);
     let (paired, nearby) = lists(state);
     let device = |device: &Device| {
+        let card = card_for(state, device).map(|card| {
+            json!({
+                "id": card.id,
+                "active": card.active,
+                "profiles": card.profiles.iter().map(|p| json!({
+                    "index": p.index,
+                    "name": p.name,
+                    "label": p.short_label(),
+                    "description": p.description,
+                })).collect::<Vec<_>>(),
+            })
+        });
         json!({
             "path": device.path,
             "address": device.address,
@@ -478,6 +593,7 @@ fn dump(bar: &Bar) -> Value {
             "battery": device.battery,
             "busy": doing(state, &device.path),
             "line": line(state, device),
+            "audio_card": card,
         })
     };
     let (blue, discovering) = match &state.blue {
@@ -521,12 +637,26 @@ pub fn asked(state: &State, words: &[String]) -> Result<Option<Msg>, String> {
         ["disconnect", address] => Msg::Disconnect(path(address)?),
         ["pair", address] => Msg::Pair(path(address)?),
         ["forget", address] => Msg::Forget(path(address)?),
+        ["profile", address, index] => {
+            let index = index
+                .parse::<u32>()
+                .map_err(|_| format!("profile index must be a number, not {index}"))?;
+            let dev = devices(state)
+                .iter()
+                .find(|device| device.address.eq_ignore_ascii_case(address))
+                .ok_or_else(|| format!("no device {address}"))?;
+            let card = card_for(state, dev).ok_or_else(|| format!("no audio profiles for {address}"))?;
+            if !card.profiles.iter().any(|p| p.index == index) {
+                return Err(format!("no profile {index} for {address}"));
+            }
+            Msg::Profile(card.id, index)
+        }
         ["pin", code] => Msg::Code(code.to_owned()),
         ["confirm", "yes"] => Msg::Answer(true),
         ["confirm", "no"] => Msg::Answer(false),
         _ => {
             return Err("control bluetooth [list | power on|off | discover on|off | \
-                        connect|disconnect|pair|forget <address> | pin <code> | confirm yes|no]"
+                        connect|disconnect|pair|forget <address> | profile <address> <index> | pin <code> | confirm yes|no]"
                 .into());
         }
     };
@@ -737,5 +867,40 @@ mod tests {
         assert_eq!(asked(&state, &words(&["confirm", "yes"])), Ok(Some(Msg::Answer(true))));
         assert!(asked(&state, &words(&["pair", "AA:00:00:00:00:09"])).is_err());
         assert!(asked(&state, &words(&["dance"])).is_err());
+    }
+
+    #[test]
+    fn audio_profiles_attach_to_connected_device_and_clear_pending() {
+        let buds = gadget("01", "Buds", true, true);
+        let (mut state, _) = up(true, false, vec![buds.clone()]);
+        let card = BtCard {
+            id: 91,
+            address: "AA:00:00:00:00:01".into(),
+            active: Some(2),
+            profiles: vec![
+                pw::CardProfile {
+                    index: 2,
+                    name: "a2dp-sink-ldac".into(),
+                    description: "A2DP LDAC".into(),
+                },
+                pw::CardProfile {
+                    index: 3,
+                    name: "headset-head-unit-msbc".into(),
+                    description: "HFP mSBC".into(),
+                },
+            ],
+        };
+        set_cards(&mut state, vec![card.clone()]);
+        assert_eq!(card_for(&state, &buds), Some(&card));
+        assert_eq!(
+            asked(&state, &words(&["profile", "aa:00:00:00:00:01", "3"])),
+            Ok(Some(Msg::Profile(91, 3)))
+        );
+        assert!(asked(&state, &words(&["profile", "aa:00:00:00:00:01", "99"])).is_err());
+        state.profile_asked = Some((91, 3));
+        let mut updated = card;
+        updated.active = Some(3);
+        set_cards(&mut state, vec![updated]);
+        assert_eq!(state.profile_asked, None);
     }
 }

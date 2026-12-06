@@ -47,6 +47,75 @@ pub enum Use {
     Camera(String),
 }
 
+/// One selectable PipeWire audio card profile (e.g. A2DP Sink, HFP/HSP, Off).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardProfile {
+    pub index: u32,
+    pub name: String,
+    pub description: String,
+}
+
+impl CardProfile {
+    /// Concise button label for compact UI chips (full description stays in tooltip).
+    pub fn short_label(&self) -> String {
+        if self.name == "off" {
+            return "Off".into();
+        }
+        if let Some(rest) = self.name.strip_prefix("a2dp-sink") {
+            let codec = rest.trim_start_matches('-');
+            if codec.is_empty() {
+                return "A2DP".into();
+            }
+            let pretty = match codec {
+                "sbc" => "SBC",
+                "sbc_xq" => "SBC-XQ",
+                "aac" => "AAC",
+                "ldac" => "LDAC",
+                "aptx" => "aptX",
+                "aptx_hd" => "aptX HD",
+                "aptx_ll" => "aptX LL",
+                "opus_g" | "opus_05" => "Opus",
+                other => other,
+            };
+            return format!("A2DP ({pretty})");
+        }
+        if let Some(rest) = self.name.strip_prefix("headset-head-unit") {
+            let codec = rest.trim_start_matches('-');
+            if codec.is_empty() {
+                return "HFP / Mic".into();
+            }
+            let pretty = match codec {
+                "msbc" => "mSBC",
+                "cvsd" => "CVSD",
+                "lc3" => "LC3",
+                other => other,
+            };
+            return format!("HFP ({pretty})");
+        }
+        if self.name.starts_with("bap-") {
+            return "LE Audio".into();
+        }
+        if !self.description.is_empty() {
+            self.description.clone()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// A PipeWire Bluetooth audio card matched to a BlueZ device by MAC address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BtCard {
+    /// PipeWire object ID passed to `wpctl set-profile <id> <index>`.
+    pub id: u64,
+    /// Uppercase colon-separated Bluetooth MAC address (`AA:BB:CC:DD:EE:FF`).
+    pub address: String,
+    /// Currently active profile index.
+    pub active: Option<u32>,
+    /// Available profiles in display order.
+    pub profiles: Vec<CardProfile>,
+}
+
 /// All PipeWire says that the bar shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Heard {
@@ -56,6 +125,8 @@ pub struct Heard {
     pub mic: Sound,
     /// Every device and every application playing or recording.
     pub mix: mixer::Mix,
+    /// Bluetooth audio cards with selectable PipeWire profiles (A2DP / HFP-HSP).
+    pub bt_cards: Vec<BtCard>,
 }
 
 /// Everything `pw-dump` has said so far, by object.
@@ -148,6 +219,81 @@ impl Dump {
         self.default_of("Audio/Source", "default.audio.source")
     }
 
+    /// Bluetooth audio cards and their available PipeWire profiles.
+    pub fn bt_cards(&self) -> Vec<BtCard> {
+        let mut cards = Vec::new();
+        for object in self.objects.values() {
+            if object.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Device") {
+                continue;
+            }
+            let Some(id) = object.get("id").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Some(props) = object.pointer("/info/props") else {
+                continue;
+            };
+            let Some(address) = bt_card_address(props) else {
+                continue;
+            };
+            let active = object
+                .pointer("/info/params/Profile/0/index")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok());
+            let mut profiles: Vec<(u8, u64, CardProfile)> = object
+                .pointer("/info/params/EnumProfile")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    if entry.get("available").and_then(Value::as_str) == Some("no") {
+                        return None;
+                    }
+                    let index = u32::try_from(entry.get("index")?.as_u64()?).ok()?;
+                    let name = entry.get("name").and_then(Value::as_str)?.to_owned();
+                    let description = entry
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&name)
+                        .to_owned();
+                    let priority = entry.get("priority").and_then(Value::as_u64).unwrap_or(0);
+                    let group = if name.starts_with("a2dp-sink") {
+                        0
+                    } else if name.starts_with("bap-") {
+                        1
+                    } else if name.starts_with("headset-head-unit") {
+                        2
+                    } else if name == "off" {
+                        4
+                    } else {
+                        3
+                    };
+                    Some((
+                        group,
+                        priority,
+                        CardProfile {
+                            index,
+                            name,
+                            description,
+                        },
+                    ))
+                })
+                .collect();
+            profiles.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.index.cmp(&b.2.index))
+            });
+            cards.push(BtCard {
+                id,
+                address,
+                active,
+                profiles: profiles.into_iter().map(|(_, _, p)| p).collect(),
+            });
+        }
+        cards.sort_by(|a, b| (&a.address, a.id).cmp(&(&b.address, b.id)));
+        cards
+    }
+
     /// The default node of `class`, as metadata `key` names it, else the
     /// first there is.
     fn default_of(&self, class: &str, key: &str) -> Sound {
@@ -226,6 +372,7 @@ pub fn listen(send: impl Fn(Heard) -> bool + Send + 'static) {
                                 using: dump.using(),
                                 mic: dump.mic(),
                                 mix: dump.mix(),
+                                bt_cards: dump.bt_cards(),
                             };
                             if last.as_ref() != Some(&sound) {
                                 if !send(sound.clone()) {
@@ -307,6 +454,48 @@ pub fn toggle_mic() {
         "set-mute".into(),
         "@DEFAULT_AUDIO_SOURCE@".into(),
         "toggle".into(),
+    ]);
+}
+
+/// Extracts a normalized uppercase MAC address (`AA:BB:CC:DD:EE:FF`) from a
+/// PipeWire Bluetooth device's properties, or `None` for non-Bluetooth cards.
+pub fn bt_card_address(props: &Value) -> Option<String> {
+    let api = props.get("device.api").and_then(Value::as_str);
+    let bus = props.get("device.bus").and_then(Value::as_str);
+    let name = props.get("device.name").and_then(Value::as_str);
+    let is_bt = api == Some("bluez5") || bus == Some("bluetooth") || name.is_some_and(|n| n.starts_with("bluez_card."));
+    if !is_bt {
+        return None;
+    }
+    if let Some(addr) = props.get("api.bluez5.address").and_then(Value::as_str)
+        && let Some(mac) = normalize_mac(addr)
+    {
+        return Some(mac);
+    }
+    let suffix = name?.strip_prefix("bluez_card.")?;
+    let head = suffix.split('.').next().unwrap_or(suffix);
+    normalize_mac(&head.replace('_', ":"))
+}
+
+fn normalize_mac(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() != 6
+        || !parts
+            .iter()
+            .all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    Some(trimmed.to_ascii_uppercase())
+}
+
+/// Switches a PipeWire device (such as a Bluetooth audio card) to `profile_index`.
+pub fn set_profile(device_id: u64, profile_index: u32) {
+    wpctl(vec![
+        "set-profile".into(),
+        device_id.to_string(),
+        profile_index.to_string(),
     ]);
 }
 
@@ -429,5 +618,53 @@ mod tests {
         assert_eq!((input.name.as_str(), input.muted), ("mic", true));
         let Sound::Out(output) = dump.sound() else { panic!() };
         assert_eq!(output.name, "speakers");
+    }
+
+    #[test]
+    fn parses_bluetooth_card_profiles_and_matches_mac_addresses() {
+        let mut dump = Dump::default();
+        dump.take(vec![
+            json!({
+                "id": 57,
+                "type": "PipeWire:Interface:Device",
+                "info": {
+                    "props": {
+                        "device.name": "alsa_card.pci-0000_06_00.6",
+                        "device.bus": "pci",
+                        "device.api": "alsa"
+                    },
+                    "params": { "Profile": [{ "index": 1 }], "EnumProfile": [{ "index": 0, "name": "off", "description": "Off", "available": "yes" }] }
+                }
+            }),
+            json!({
+                "id": 91,
+                "type": "PipeWire:Interface:Device",
+                "info": {
+                    "props": {
+                        "device.name": "bluez_card.aa_bb_cc_dd_ee_ff",
+                        "device.bus": "bluetooth",
+                        "device.api": "bluez5"
+                    },
+                    "params": {
+                        "Profile": [{ "index": 2, "name": "a2dp-sink-ldac", "description": "High Fidelity Playback (A2DP Sink, codec LDAC)" }],
+                        "EnumProfile": [
+                            { "index": 0, "name": "off", "description": "Off", "priority": 0, "available": "yes" },
+                            { "index": 1, "name": "a2dp-sink-sbc", "description": "A2DP SBC", "priority": 18, "available": "yes" },
+                            { "index": 2, "name": "a2dp-sink-ldac", "description": "A2DP LDAC", "priority": 24, "available": "yes" },
+                            { "index": 3, "name": "headset-head-unit-msbc", "description": "Handsfree (HFP, codec mSBC)", "priority": 2, "available": "yes" },
+                            { "index": 4, "name": "headset-head-unit-cvsd", "description": "Handsfree (CVSD)", "priority": 1, "available": "no" }
+                        ]
+                    }
+                }
+            }),
+        ]);
+        let cards = dump.bt_cards();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].id, 91);
+        assert_eq!(cards[0].address, "AA:BB:CC:DD:EE:FF");
+        assert_eq!(cards[0].active, Some(2));
+        // Unavailable profile (index 4) filtered out; A2DP sorted by priority before HFP, then Off.
+        let labels: Vec<String> = cards[0].profiles.iter().map(CardProfile::short_label).collect();
+        assert_eq!(labels, vec!["A2DP (LDAC)", "A2DP (SBC)", "HFP (mSBC)", "Off"]);
     }
 }

@@ -3259,6 +3259,10 @@ impl Shell for Bar {
             }
             Message::Sound(heard) => {
                 self.control.sound.mix = heard.mix;
+                if heard.bt_cards != self.control.bluetooth.cards {
+                    control::bluetooth::set_cards(&mut self.control.bluetooth, heard.bt_cards);
+                    control::refresh(self, ui);
+                }
                 if heard.sound != self.sound || heard.using != self.using || heard.mic != self.mic {
                     let said = osd::sound_change(&self.sound, &heard.sound, &self.mic, &heard.mic);
                     self.sound = heard.sound;

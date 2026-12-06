@@ -38,7 +38,7 @@ Open with `yokoso control toggle` or by clicking the control module on the bar.
 
 - **Quick sliders** for output volume and screen brightness.
 - **Quick tiles** (configurable via `control.tiles`, `large` 2/row or `small` 3/row via `control.size`): Wi-Fi, Bluetooth, Airplane mode, Night light, Power profile, Keep awake, and Game mode (disables blur/animations, silences toasts, keeps awake, with optional fullscreen auto-trigger).
-- **Sub-pages** for full Wi-Fi network scanning/joining, Bluetooth pairing/connection management, per-stream PipeWire sound mixer, display configuration (resolution, refresh rate, scale, rotation, VRR, power), power profile selection, and night light schedule/temperature.
+- **Sub-pages** for full Wi-Fi network scanning/joining, Bluetooth pairing/connection management (including A2DP / HFP-HSP audio profile switching via PipeWire), per-stream PipeWire sound mixer, display configuration (resolution, refresh rate, scale, rotation, VRR, power), power profile selection, and night light schedule/temperature.
 
 ## Launcher
 
