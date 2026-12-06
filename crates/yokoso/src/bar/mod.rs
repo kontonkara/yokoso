@@ -373,6 +373,8 @@ pub struct Bar {
     session_on: Option<OutputId>,
     /// Screenshots asked for, and the recording going on.
     shot: shot::Shot,
+    /// 1-second tick refreshing the elapsed recording timer on the bar (active only while recording).
+    record_tick: Option<yokoso_ui::calloop::RegistrationToken>,
     /// The clipboard's history.
     clips: clipboard::Clips,
     backdrop: crate::wallpaper::Wallpaper,
@@ -509,6 +511,7 @@ impl Bar {
             session: session::Session::default(),
             session_on: None,
             shot: shot::Shot::default(),
+            record_tick: None,
             clips: clipboard::Clips::default(),
             backdrop: crate::wallpaper::Wallpaper::blurred(),
             wallpaper_timer: None,
@@ -2334,7 +2337,7 @@ impl Bar {
         self.launcher.pinned = self.config.launcher.pinned.clone();
         self.launcher.hidden = self.config.launcher.hidden.clone();
         self.launcher.custom = self.config.launcher.modes.clone();
-        self.launcher.capture = self.shot.offer(&self.config.shot.recorder, self.config.shot.delay);
+        self.launcher.capture = self.shot.offer(&self.config.shot);
         self.launcher.wallpapers = crate::wallpaper::resolve_folder(&self.config.wallpaper)
             .map(|dir| crate::wallpaper::list(&dir))
             .unwrap_or_default();
@@ -2848,7 +2851,7 @@ impl Bar {
         let mut center = parts(&bar.center);
         center.extend(script_parts(crate::config::BarSection::Center));
         let mut right = Vec::new();
-        right.extend(capture::part(self.shot.recording.is_some(), &self.theme).map(|part| part.glide().roams()));
+        right.extend(capture::part(self.shot.recording.as_ref(), &self.theme).map(|part| part.glide().roams()));
         right.extend(script_parts(crate::config::BarSection::Right));
         right.extend(parts(&bar.right));
 

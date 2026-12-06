@@ -1449,6 +1449,129 @@ impl Default for Session {
     }
 }
 
+/// Screen recorder backend selection.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecordBackend {
+    /// Auto-detect: prefers `gpu-screen-recorder`, then `wl-screenrec`, then `wf-recorder`.
+    #[default]
+    Auto,
+    GpuScreenRecorder,
+    WfRecorder,
+    WlScreenrec,
+}
+
+/// Hardware/software video codec for screen recording.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordCodec {
+    #[default]
+    Auto,
+    H264,
+    Hevc,
+    Av1,
+}
+
+/// Encoding quality preset for screen recording.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RecordQuality {
+    Medium,
+    #[default]
+    High,
+    VeryHigh,
+}
+
+/// Audio tracks captured during screen recording.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordAudio {
+    None,
+    #[default]
+    System,
+    Mic,
+    Both,
+}
+
+/// Output container format for screen recordings.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum RecordFormat {
+    #[default]
+    Mp4,
+    Mkv,
+}
+
+impl RecordFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            RecordFormat::Mp4 => "mp4",
+            RecordFormat::Mkv => "mkv",
+        }
+    }
+}
+
+/// Structured screen recording options (ignored when `shot.recorder` sets a custom command).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Record {
+    /// Recorder backend: `auto`, `gpu-screen-recorder`, `wf-recorder`, or `wl-screenrec`.
+    pub backend: RecordBackend,
+    /// Video codec: `auto`, `h264`, `hevc`, or `av1`.
+    pub codec: RecordCodec,
+    /// Capture frame rate (`15` to `240`).
+    #[serde(deserialize_with = "record_fps")]
+    pub fps: u32,
+    /// Visual quality preset: `medium`, `high`, or `very-high`.
+    pub quality: RecordQuality,
+    /// Audio source: `none`, `system`, `mic`, or `both`.
+    pub audio: RecordAudio,
+    /// Include the pointer cursor in recordings.
+    pub cursor: bool,
+    /// Output container format: `mp4` or `mkv`.
+    pub format: RecordFormat,
+    /// Explicit DRM render device for VAAPI encoding (e.g. `"/dev/dri/renderD128"`).
+    /// Empty auto-selects the integrated GPU so discrete GPUs stay suspended.
+    #[serde(deserialize_with = "render_device")]
+    pub device: String,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            backend: RecordBackend::Auto,
+            codec: RecordCodec::Auto,
+            fps: 60,
+            quality: RecordQuality::High,
+            audio: RecordAudio::System,
+            cursor: true,
+            format: RecordFormat::Mp4,
+            device: String::new(),
+        }
+    }
+}
+
+fn record_fps<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    let fps = u32::deserialize(deserializer)?;
+    if !(15..=240).contains(&fps) {
+        return Err(serde::de::Error::custom(format!(
+            "{fps} is not a frame rate from 15 to 240 fps"
+        )));
+    }
+    Ok(fps)
+}
+
+fn render_device<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let dev = String::deserialize(deserializer)?;
+    let trimmed = dev.trim();
+    if !trimmed.is_empty() && !trimmed.starts_with("/dev/") {
+        return Err(serde::de::Error::custom(format!(
+            "{trimmed} must be empty or a /dev/... DRM render node"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Screenshots and screen recording.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -1458,14 +1581,16 @@ pub struct Shot {
     pub folder: String,
     /// The folder recordings are saved in.
     pub videos: String,
-    /// What records the screen, with `{file}` where it writes; empty for
-    /// `wf-recorder`, else `gpu-screen-recorder`, whichever is installed.
+    /// Optional custom recorder command template with `{file}` (and optional `{geometry}`).
+    /// When empty, yokoso builds an optimized hardware-accelerated command from `[shot.record]`.
     pub recorder: String,
     /// Seconds the launcher's delayed rows wait before the picture; 0 for
     /// none of those rows.
     pub delay: u32,
     /// A notification for each screenshot and recording saved.
     pub notify: bool,
+    /// Hardware-accelerated recording preferences when `shot.recorder` is empty.
+    pub record: Record,
 }
 
 impl Default for Shot {
@@ -1476,6 +1601,7 @@ impl Default for Shot {
             recorder: String::new(),
             delay: 3,
             notify: true,
+            record: Record::default(),
         }
     }
 }

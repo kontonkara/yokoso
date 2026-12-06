@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     app::Ui,
     calloop::timer::{TimeoutAction, Timer},
-    el::{Edges, El, Ink, Size},
+    el::{Edges, El, Ink, Size, Type},
     theme::Theme,
 };
 
@@ -21,24 +21,32 @@ use crate::{files, notify, shot};
 /// from the picture.
 const AFTER_LAUNCHER: f32 = 0.5;
 
-/// The part; None while nothing is recorded.
-pub fn part(recording: bool, theme: &Theme) -> Option<El<Msg>> {
+/// The bar recording indicator with live elapsed time; `None` while idle.
+pub fn part(recording: Option<&shot::Recording>, theme: &Theme) -> Option<El<Msg>> {
+    let rec = recording?;
     let pad = Edges {
         left: theme.sizes.pad * 0.375,
         right: theme.sizes.pad * 0.375,
         ..Edges::default()
     };
-    recording.then(|| {
+    let elapsed = shot::format_elapsed(rec.elapsed_secs());
+    let tip = format!("Recording {elapsed} \u{b7} {} \u{b7} Click to stop", rec.summary);
+    Some(
         El::press(
-            4.0,
-            vec![El::icon("record").ink(Ink::Own(theme.colors.error))],
+            5.0,
+            vec![
+                El::icon("record").ink(Ink::Own(theme.colors.error)),
+                El::text(elapsed, Type::Small)
+                    .tabular()
+                    .ink(Ink::Own(theme.colors.error)),
+            ],
             Some(Msg::RecordStop),
         )
         .key("recording")
         .padding(pad)
         .height(Size::Fill(1.0))
-        .tooltip("The screen is recorded \u{b7} A click stops it")
-    })
+        .tooltip(tip),
+    )
 }
 
 impl Bar {
@@ -50,9 +58,46 @@ impl Bar {
         });
     }
 
+    /// Arms or drops the 1-second bar timer while a screen recording is active.
+    pub(super) fn sync_record_tick(&mut self, ui: &mut Ui<Self>) {
+        if self.shot.recording.is_none() {
+            if let Some(token) = self.record_tick.take() {
+                ui.handle().remove(token);
+            }
+            return;
+        }
+        if self.record_tick.is_some() {
+            return;
+        }
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_secs(1)), |_, _, app| {
+                if app.shell.shot.recording.is_none() {
+                    app.shell.record_tick = None;
+                    return TimeoutAction::Drop;
+                }
+                app.shell.changed(&mut app.ui);
+                TimeoutAction::ToDuration(Duration::from_secs(1))
+            })
+        {
+            self.record_tick = Some(token);
+        }
+    }
+
+    fn start_recording(&mut self, ui: &mut Ui<Self>, region: Option<shot::Region>) -> Result<(), String> {
+        let sender = ui.sender();
+        let videos = files::root(&self.config.shot.videos);
+        self.shot.record(&self.config.shot, &videos, region, move |said| {
+            sender.send(Message::Shot(said)).is_ok()
+        })?;
+        self.sync_record_tick(ui);
+        self.changed(ui);
+        Ok(())
+    }
+
     /// What `yokoso msg shot` asks: a screenshot of an area, a screen or a
-    /// window, now or after seconds; the recording started or stopped; the
-    /// folder opened.
+    /// window, now or after seconds; the recording started (`screen` or `area`)
+    /// or stopped; the folder opened.
     pub(super) fn shot_ask(&mut self, ui: &mut Ui<Self>, words: &[String]) -> Result<Value, String> {
         let first = words.first().map(String::as_str);
         if let Some(kind) = first.and_then(shot::Kind::parse) {
@@ -72,15 +117,15 @@ impl Bar {
             return Ok(json!(null));
         }
         match first {
-            Some("record") if self.shot.recording.is_none() => {
-                let sender = ui.sender();
-                let config = &self.config.shot;
-                self.shot
-                    .record(&config.recorder, &files::root(&config.videos), move |said| {
-                        sender.send(Message::Shot(said)).is_ok()
-                    })?;
-                self.changed(ui);
-            }
+            Some("record") if self.shot.recording.is_none() => match words.get(1).map(String::as_str) {
+                None | Some("screen") => self.start_recording(ui, None)?,
+                Some("area") => {
+                    let sender = ui.sender();
+                    shot::pick_area(move |said| sender.send(Message::Shot(said)).is_ok())?;
+                    return Ok(json!("picking"));
+                }
+                Some(other) => return Err(format!("screen or area, not {other}")),
+            },
             Some("record" | "stop") => {
                 self.shot.stop();
             }
@@ -98,6 +143,7 @@ impl Bar {
             // A row that can do nothing: no recorder.
             None => {}
             Some("stop" | "folder") => self.shot_asked(ui, &words),
+            Some("record") => self.shot_later(ui, AFTER_LAUNCHER, words),
             Some(_) if words.len() > 1 => self.shot_asked(ui, &words),
             Some(_) => self.shot_later(ui, AFTER_LAUNCHER, words),
         }
@@ -139,10 +185,20 @@ impl Bar {
                     .notify
                     .then(|| self.shot.note("Screenshot saved", named(&path), Some(&path), picture))
             }
+            shot::Said::Region(Some(region)) => {
+                if let Err(error) = self.start_recording(ui, Some(region)) {
+                    tracing::warn!(%error, "area recording");
+                    Some(self.shot.note("Recording failed", error, None, None))
+                } else {
+                    None
+                }
+            }
+            shot::Said::Region(None) => None,
             shot::Said::Ended(file) => {
                 let Some(recording) = self.shot.recording.take() else {
                     return;
                 };
+                self.sync_record_tick(ui);
                 self.changed(ui);
                 if file.metadata().is_ok_and(|file| file.len() > 0) {
                     self.shot.last = Some(file.clone());

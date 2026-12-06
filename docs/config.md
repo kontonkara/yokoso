@@ -297,9 +297,24 @@ Optional timeout overrides applied while discharging on battery power. Unset fie
 | --- | --- | --- | --- |
 | `shot.folder` | string | `"~/Pictures/Screenshots"` | Directory where screenshots are saved and watched. |
 | `shot.videos` | string | `"~/Videos/Recordings"` | Directory where screen recordings are saved. |
-| `shot.recorder` | string | `""` | Custom recorder command with `{file}` placeholder. Empty auto-detects `wf-recorder` or `gpu-screen-recorder`. |
+| `shot.recorder` | string | `""` | Optional custom recorder command override with `{file}` (and optional `{geometry}`) placeholder. When empty, yokoso builds an optimized hardware-accelerated command from `[shot.record]`. |
 | `shot.delay` | integer | `3` | Delay in seconds for delayed screenshot rows in the launcher (`0` hides delayed rows). |
 | `shot.notify` | bool | `true` | Send a notification when a screenshot or recording is saved. |
+
+### `[shot.record]`
+
+Hardware-accelerated screen recording preferences used whenever `shot.recorder` is empty.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `shot.record.backend` | `"auto"` \| `"gpu-screen-recorder"` \| `"wf-recorder"` \| `"wl-screenrec"` | `"auto"` | Recorder backend (`auto` prefers `gpu-screen-recorder`, then `wl-screenrec`, then `wf-recorder`). |
+| `shot.record.codec` | `"auto"` \| `"h264"` \| `"hevc"` \| `"av1"` | `"auto"` | Video codec (automatically paired with VAAPI hardware encoding on `wf-recorder` when a render device is available). |
+| `shot.record.fps` | integer | `60` | Capture frame rate (`15` to `240`). |
+| `shot.record.quality` | `"medium"` \| `"high"` \| `"very-high"` | `"high"` | Encoding quality preset. |
+| `shot.record.audio` | `"none"` \| `"system"` \| `"mic"` \| `"both"` | `"system"` | Audio tracks captured with the recording. |
+| `shot.record.cursor` | bool | `true` | Include the pointer cursor in recordings. |
+| `shot.record.format` | `"mp4"` \| `"mkv"` | `"mp4"` | Output container format. |
+| `shot.record.device` | string | `""` | Explicit DRM render node for VAAPI encoding (e.g. `"/dev/dri/renderD128"`). Empty auto-selects the integrated GPU so discrete GPUs stay suspended. |
 
 ## `[clipboard]`
 

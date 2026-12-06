@@ -28,7 +28,7 @@ The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as 
 
 Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
 
-While screen recording is active, a red recording indicator appears automatically on the bar; clicking it stops the recording.
+While screen recording is active, a red recording indicator with a live elapsed timer appears automatically on the bar; clicking it stops the recording.
 
 ## Control center
 

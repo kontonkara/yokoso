@@ -14,7 +14,7 @@
 | `yokoso lock` | Lock the session until unlocked via PAM. If already locked by yokoso, exits cleanly. |
 | `yokoso greeter` | Run the `greetd` login screen. |
 | `yokoso shot area\|screen\|window [seconds]` | Take a screenshot via niri, optionally after a delay. |
-| `yokoso shot record\|stop\|folder` | Start/stop screen recording, or open the screenshots folder. |
+| `yokoso shot record [screen\|area]\|stop\|folder` | Start/stop screen or area recording (using `[shot.record]` hardware settings or `shot.recorder`), or open the screenshots folder. |
 | `yokoso dmenu [options]` | Read choices from stdin and print the selected line to stdout. Options: `-p`/`--prompt`, `--password`, `--index`, `--only-match`, `--select <line>`. |
 | `yokoso apps [query]` | List installed desktop applications, or rank matches for `query`. |
 | `yokoso launch <id[/action]> [typed]` | Launch an application (or desktop action) in its own systemd scope. |
