@@ -73,6 +73,8 @@ pub struct Bar {
     pub hover_switch: bool,
     /// Hide the bar until the pointer reaches its screen edge or a panel opens.
     pub auto_hide: bool,
+    /// Condition for `bar.auto_hide`: `always`, `fullscreen`, or `occupied`.
+    pub auto_hide_mode: AutoHideMode,
     /// How a panel opens: out of its part, or down from the bar's edge.
     pub panels: Panels,
     pub clock: Clock,
@@ -111,6 +113,7 @@ impl Default for Bar {
             ],
             hover_switch: true,
             auto_hide: false,
+            auto_hide_mode: AutoHideMode::Always,
             panels: Panels::default(),
             clock: Clock::default(),
             tray: Tray::default(),
@@ -285,6 +288,19 @@ impl Default for Wheel {
             brightness_step: 5.0,
         }
     }
+}
+
+/// When `bar.auto_hide = true`, which condition hides the bar automatically.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum AutoHideMode {
+    /// Hide whenever the pointer is away and no panel is open.
+    #[default]
+    Always,
+    /// Stay visible unless a fullscreen window is active on that output.
+    Fullscreen,
+    /// Stay visible on an empty workspace; hide whenever windows are present.
+    Occupied,
 }
 
 /// How a panel opens from the bar.

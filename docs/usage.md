@@ -2,7 +2,7 @@
 
 ## The bar
 
-The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as `whole`, `islands`, or `capsules`, with optional `bar.auto_hide`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
+The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as `whole`, `islands`, or `capsules`, with optional `bar.auto_hide` and `bar.auto_hide_mode` as `always`, `fullscreen`, or `occupied`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
 
 | Module | Click / Wheel / Middle-click |
 | --- | --- |

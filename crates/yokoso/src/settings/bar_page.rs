@@ -13,6 +13,7 @@ pub const HEIGHT: Key = &["bar", "height"];
 pub const MARGIN: Key = &["bar", "margin"];
 pub const SCREENS: Key = &["bar", "screens"];
 pub const AUTO_HIDE: Key = &["bar", "auto_hide"];
+pub const AUTO_HIDE_MODE: Key = &["bar", "auto_hide_mode"];
 pub const WS_APPS: Key = &["bar", "workspaces", "apps"];
 pub const WS_LABELS: Key = &["bar", "workspaces", "labels"];
 pub const WS_SHAPE: Key = &["bar", "workspaces", "shape"];
@@ -371,6 +372,20 @@ impl Settings {
                         "Auto-hide",
                         "Hide the bar until the pointer touches its screen edge.",
                         toggle(AUTO_HIDE, bar.auto_hide),
+                    ),
+                    self.setting(
+                        AUTO_HIDE_MODE,
+                        "Auto-hide condition",
+                        "Hide always, only when a fullscreen window is open, or whenever the workspace has windows.",
+                        self.choice(
+                            AUTO_HIDE_MODE,
+                            &[
+                                ("always", "Always"),
+                                ("fullscreen", "On fullscreen"),
+                                ("occupied", "When occupied"),
+                            ],
+                            &word(&bar.auto_hide_mode),
+                        ),
                     ),
                     self.setting_below(SCREENS, "Screens", "None chosen: the main one alone.", self.screens()),
                 ],
@@ -983,6 +998,7 @@ impl Settings {
             HEIGHT,
             MARGIN,
             AUTO_HIDE,
+            AUTO_HIDE_MODE,
             WS_APPS,
             WS_LABELS,
             WS_SHAPE,

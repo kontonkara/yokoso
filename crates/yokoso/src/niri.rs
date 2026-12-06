@@ -499,6 +499,37 @@ impl State {
         })
     }
 
+    /// Whether the active workspace on `output` currently has a fullscreen window
+    /// (a non-floating window filling `size`).
+    pub fn output_has_fullscreen(&self, output: &str, size: (f32, f32)) -> bool {
+        let Some(ws) = self
+            .workspaces
+            .values()
+            .find(|ws| ws.is_active && ws.output.as_deref() == Some(output))
+        else {
+            return false;
+        };
+        let (ow, oh) = (size.0.round() as i32, size.1.round() as i32);
+        self.windows.values().any(|w| {
+            !w.is_floating
+                && w.workspace_id == Some(ws.id)
+                && w.layout.window_size.0 >= ow - 1
+                && w.layout.window_size.1 >= oh - 1
+        })
+    }
+
+    /// Whether the active workspace on `output` currently contains any window.
+    pub fn output_is_occupied(&self, output: &str) -> bool {
+        let Some(ws) = self
+            .workspaces
+            .values()
+            .find(|ws| ws.is_active && ws.output.as_deref() == Some(output))
+        else {
+            return false;
+        };
+        self.windows.values().any(|w| w.workspace_id == Some(ws.id))
+    }
+
     /// What of it shows, its words on resting aside: windows without their
     /// titles, which a terminal or a browser changes all the time.
     pub fn shown(&self) -> State {
@@ -990,5 +1021,20 @@ mod tests {
         assert_eq!(OutputChange::Scale(1.25).args(), vec!["scale", "1.25"]);
         assert_eq!(OutputChange::Vrr(true).args(), vec!["vrr", "on"]);
         assert_eq!(OutputChange::Power(false).args(), vec!["off"]);
+    }
+
+    #[test]
+    fn detects_per_output_fullscreen_and_workspace_occupancy() {
+        let windows = format!(
+            r#"{{"WindowsChanged":{{"windows":[{}]}}}}"#,
+            r#"{"id":1,"title":"game","app_id":"game","pid":1,"workspace_id":2,"is_focused":false,"is_floating":false,"is_urgent":false,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[1920.0,1080.0],"window_size":[1920,1080],"tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]}}"#
+        );
+        let state = fed(&[WORKSPACES, &windows]);
+        // eDP-1 active workspace (id 2) has a 1920x1080 window; HDMI-A-1 active workspace (id 5) is empty.
+        assert!(state.output_is_occupied("eDP-1"));
+        assert!(!state.output_is_occupied("HDMI-A-1"));
+        assert!(state.output_has_fullscreen("eDP-1", (1920.0, 1080.0)));
+        assert!(!state.output_has_fullscreen("eDP-1", (2560.0, 1440.0)));
+        assert!(!state.output_has_fullscreen("HDMI-A-1", (1920.0, 1080.0)));
     }
 }

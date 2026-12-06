@@ -926,7 +926,8 @@ impl Bar {
                             config.wallpaper.backdrop,
                         )
                     };
-                    let auto_hide_changed = config.bar.auto_hide != self.config.bar.auto_hide;
+                    let auto_hide_changed = config.bar.auto_hide != self.config.bar.auto_hide
+                        || config.bar.auto_hide_mode != self.config.bar.auto_hide_mode;
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
                     }
@@ -962,12 +963,7 @@ impl Bar {
                         for (_, token) in self.auto_hide_timers.drain() {
                             ui.handle().remove(token);
                         }
-                        let target = if self.config.bar.auto_hide { 0.0 } else { 1.0 };
-                        for (place, surface) in &mut self.surfaces {
-                            if matches!(place, Place::Screen(_)) {
-                                surface.reveal.to(target);
-                            }
-                        }
+                        self.sync_auto_hide(ui);
                     }
                     self.night_config(ui);
                     self.idle_count(ui);
@@ -1029,14 +1025,58 @@ impl Bar {
         }
     }
 
+    /// Whether `bar.auto_hide` wants the bar on `output` hidden right now,
+    /// before considering pointer hover or an open popup.
+    fn bar_should_hide(&self, output: OutputId) -> bool {
+        if !self.config.bar.auto_hide || self.window {
+            return false;
+        }
+        match self.config.bar.auto_hide_mode {
+            crate::config::AutoHideMode::Always => true,
+            crate::config::AutoHideMode::Fullscreen => {
+                let Some((name, w, h)) = self.screens.borrow().get(&output).cloned() else {
+                    return false;
+                };
+                self.niri.output_has_fullscreen(&name, (w, h))
+            }
+            crate::config::AutoHideMode::Occupied => {
+                let Some((name, _, _)) = self.screens.borrow().get(&output).cloned() else {
+                    return false;
+                };
+                self.niri.output_is_occupied(&name)
+            }
+        }
+    }
+
     fn bar_revealed(&self, output: OutputId) -> bool {
-        !self.config.bar.auto_hide
-            || self.window
+        !self.bar_should_hide(output)
             || self
                 .popup
                 .as_ref()
                 .is_some_and(|open| open.panel.open && open.output == output)
             || self.auto_hide_shown.contains(&output)
+    }
+
+    /// Updates reveal spring targets across bar surfaces whenever `auto_hide_mode`
+    /// or niri window/workspace state changes.
+    fn sync_auto_hide(&mut self, ui: &mut Ui<Self>) {
+        let outputs: Vec<OutputId> = self
+            .surfaces
+            .keys()
+            .filter_map(|place| match place {
+                Place::Screen(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        for output in outputs {
+            let target = if self.bar_revealed(output) { 1.0 } else { 0.0 };
+            if let Some(surface) = self.surfaces.get_mut(&Place::Screen(output))
+                && (surface.reveal.target - target).abs() > 1e-4
+            {
+                surface.reveal.to(target);
+                ui.dirty(Place::Screen(output));
+            }
+        }
     }
 
     fn reveal_bar(&mut self, ui: &mut Ui<Self>, output: OutputId, show: bool) {
@@ -3393,6 +3433,11 @@ impl Shell for Bar {
                 if self.niri.apply(event) {
                     self.refresh_ws_icons();
                     self.sync_game(ui);
+                    if self.config.bar.auto_hide
+                        && self.config.bar.auto_hide_mode != crate::config::AutoHideMode::Always
+                    {
+                        self.sync_auto_hide(ui);
+                    }
                     if let Some(output) = self.launcher_on {
                         let windows = self.launcher_windows();
                         self.launcher.set_windows(windows);
