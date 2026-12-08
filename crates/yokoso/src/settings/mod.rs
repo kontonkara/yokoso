@@ -368,6 +368,8 @@ const LOOK_TOAST_BLUR: Key = &["look", "toast_blur"];
 const LOOK_BAR_BLUR: Key = &["look", "bar_blur"];
 const LOOK_SETTINGS_BLUR: Key = &["look", "settings_blur"];
 const LOOK_REAL_BLUR: Key = &["look", "real_blur"];
+const LOOK_SYNC_NIRI: Key = &["look", "sync_niri_colors"];
+pub const LOOK_PALETTE_HOOK: Key = &["look", "on_palette_change"];
 const ACCENT: Key = &["look", "accent"];
 const PRESET: Key = &["motion", "preset"];
 const SPEED: Key = &["motion", "speed"];
@@ -1890,6 +1892,35 @@ impl Settings {
                 ],
             ),
             self.group(
+                "Sync",
+                vec![
+                    self.setting(
+                        LOOK_SYNC_NIRI,
+                        "Sync niri border colors",
+                        "Write active, inactive, and urgent focus-ring and border colors into niri.kdl.",
+                        El::toggle(
+                            config.look.sync_niri_colors,
+                            false,
+                            Some(Msg::Set(
+                                LOOK_SYNC_NIRI,
+                                toml::Value::Boolean(!config.look.sync_niri_colors),
+                            )),
+                        ),
+                    ),
+                    self.setting_below(
+                        LOOK_PALETTE_HOOK,
+                        "Palette change hook",
+                        "Shell command run after writing $XDG_STATE_HOME/yokoso/palette.{json,css}.",
+                        self.typed_field(
+                            LOOK_PALETTE_HOOK,
+                            None,
+                            "e.g. ~/.local/bin/apply-theme",
+                            Size::Fill(1.0),
+                        ),
+                    ),
+                ],
+            ),
+            self.group(
                 "Motion",
                 vec![
                     self.setting(
@@ -2783,6 +2814,8 @@ impl Settings {
             LOOK_BAR_BLUR,
             LOOK_SETTINGS_BLUR,
             LOOK_REAL_BLUR,
+            LOOK_SYNC_NIRI,
+            LOOK_PALETTE_HOOK,
             ACCENT,
             PRESET,
             SPEED,

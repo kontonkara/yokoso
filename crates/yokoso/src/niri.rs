@@ -806,6 +806,15 @@ pub fn float_own(app_id: &'static str) {
     });
 }
 
+/// Optional window focus-ring, border, and tab-indicator colors written to
+/// `niri.kdl` when `look.sync_niri_colors` is enabled.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BorderColors {
+    pub active: String,
+    pub inactive: String,
+    pub urgent: String,
+}
+
 /// What yokoso needs of niri's config, in a file of its own for niri to
 /// take in with `include optional=true "~/.local/state/yokoso/niri.kdl"`:
 /// the settings window floats, and the wallpaper's blurred copy goes behind
@@ -813,7 +822,7 @@ pub fn float_own(app_id: &'static str) {
 /// Activation tokens need no line here: niri honors the ones asked for
 /// from the shell's layers by an input's serial as they are, with no
 /// `honor-xdg-activation-with-invalid-serial`.
-pub fn rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> String {
+pub fn rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool, colors: Option<&BorderColors>) -> String {
     let mut out = format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\
          window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n}}\n\
@@ -840,15 +849,39 @@ pub fn rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> String {
             "}\n",
         ));
     }
+    if let Some(colors) = colors {
+        out.push_str(&format!(
+            "layout {{\n\
+             \x20   focus-ring {{\n\
+             \x20       active-color \"{active}\"\n\
+             \x20       inactive-color \"{inactive}\"\n\
+             \x20       urgent-color \"{urgent}\"\n\
+             \x20   }}\n\
+             \x20   border {{\n\
+             \x20       active-color \"{active}\"\n\
+             \x20       inactive-color \"{inactive}\"\n\
+             \x20       urgent-color \"{urgent}\"\n\
+             \x20   }}\n\
+             \x20   tab-indicator {{\n\
+             \x20       active-color \"{active}\"\n\
+             \x20       inactive-color \"{inactive}\"\n\
+             \x20       urgent-color \"{urgent}\"\n\
+             \x20   }}\n\
+             }}\n",
+            active = colors.active,
+            inactive = colors.inactive,
+            urgent = colors.urgent,
+        ));
+    }
     out
 }
 
 /// The rules written where the include looks, unless they are there already:
 /// niri reads the file again each time it changes.
 /// Whether they were written now.
-pub fn write_rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool) -> bool {
+pub fn write_rules(settings_app_id: &str, blur: bool, bar_auto_hide: bool, colors: Option<&BorderColors>) -> bool {
     let path = crate::notes::Store::path().with_file_name("niri.kdl");
-    let rules = rules(settings_app_id, blur, bar_auto_hide);
+    let rules = rules(settings_app_id, blur, bar_auto_hide, colors);
     if std::fs::read_to_string(&path).is_ok_and(|now| now == rules) {
         return false;
     }
@@ -875,17 +908,32 @@ mod tests {
 
     #[test]
     fn the_rules_float_the_settings_window_by_its_app_id() {
-        let plain = rules("yokoso-settings", false, false);
+        let plain = rules("yokoso-settings", false, false, None);
         assert!(plain.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
         assert!(plain.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
         assert!(!plain.contains("xray false"));
+        assert!(!plain.contains("focus-ring"));
         assert!(plain.starts_with("// "));
-        let blurred = rules("yokoso-settings", true, false);
+        let blurred = rules("yokoso-settings", true, false, None);
         assert!(blurred.contains("    match namespace=\"^yokoso-panel$\"\n"));
         assert!(!blurred.contains("yokoso-bar"));
         assert!(blurred.contains("        xray false\n"));
-        let auto_hide = rules("yokoso-settings", true, true);
+        let auto_hide = rules("yokoso-settings", true, true, None);
         assert!(auto_hide.contains("    match namespace=\"^yokoso-bar$\"\n"));
+        let colored = rules(
+            "yokoso-settings",
+            false,
+            false,
+            Some(&BorderColors {
+                active: "#f3a17a".into(),
+                inactive: "#45475a".into(),
+                urgent: "#f38ba8".into(),
+            }),
+        );
+        assert!(colored.contains("layout {\n"));
+        assert!(colored.contains("        active-color \"#f3a17a\"\n"));
+        assert!(colored.contains("        inactive-color \"#45475a\"\n"));
+        assert!(colored.contains("        urgent-color \"#f38ba8\"\n"));
     }
 
     fn fed(lines: &[&str]) -> State {

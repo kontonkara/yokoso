@@ -32,6 +32,7 @@ mod nm;
 mod nm_wifi;
 mod notes;
 mod notify;
+mod palette;
 mod pam;
 mod panel;
 mod polkit;
@@ -356,7 +357,18 @@ fn shell(window: bool) -> Result<(), String> {
         tracing::warn!(%error, "config not read: the defaults are in force");
         config::Config::default()
     });
-    let _ = niri::write_rules(settings::APP_ID, config.look.real_blur, config.bar.auto_hide);
+    let theme = config.theme();
+    let exported = palette::export(&theme);
+    if exported && !config.look.on_palette_change.is_empty() {
+        palette::run_hook(&config.look.on_palette_change, &theme);
+    }
+    let borders = config.look.sync_niri_colors.then(|| palette::border_colors(&theme));
+    let _ = niri::write_rules(
+        settings::APP_ID,
+        config.look.real_blur,
+        config.bar.auto_hide,
+        borders.as_ref(),
+    );
     let mut socket = None;
     let done = yokoso_ui::app::run(bar::Bar::new(window, config), |app| {
         socket = Some(ipc::listen(&app.ui, "yokoso")?);
@@ -448,9 +460,15 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         Err(None) => {}
     }
     let dir = config::dir();
-    let (real_blur, auto_hide) = config::load(&dir).map_or((false, false), |c| (c.look.real_blur, c.bar.auto_hide));
+    let cfg = config::load(&dir).unwrap_or_default();
+    let borders = cfg.look.sync_niri_colors.then(|| palette::border_colors(&cfg.theme()));
     // Written just now, niri may take them in only after the window opens.
-    if niri::write_rules(settings::APP_ID, real_blur, auto_hide) {
+    if niri::write_rules(
+        settings::APP_ID,
+        cfg.look.real_blur,
+        cfg.bar.auto_hide,
+        borders.as_ref(),
+    ) {
         niri::float_own(settings::APP_ID);
     }
     let mut socket = None;

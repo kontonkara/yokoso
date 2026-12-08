@@ -540,6 +540,10 @@ pub struct Look {
     pub settings_blur: bool,
     /// Include live windows behind blurred panels/toasts/OSD (`xray false` in niri.kdl).
     pub real_blur: bool,
+    /// Sync active/inactive/urgent window border and focus-ring colors into `niri.kdl`.
+    pub sync_niri_colors: bool,
+    /// Optional shell command (`sh -c`) run whenever the active theme palette changes.
+    pub on_palette_change: String,
 }
 
 impl Default for Look {
@@ -559,6 +563,8 @@ impl Default for Look {
             bar_blur: false,
             settings_blur: false,
             real_blur: false,
+            sync_niri_colors: false,
+            on_palette_change: String::new(),
         }
     }
 }

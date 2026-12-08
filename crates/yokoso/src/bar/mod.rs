@@ -930,6 +930,12 @@ impl Bar {
                     if placed(&config) != placed(&self.config) {
                         ui.refresh_surfaces();
                     }
+                    let palette_changed = theme.palette != self.theme.palette || theme.colors != self.theme.colors;
+                    let hook_changed = config.look.on_palette_change != self.config.look.on_palette_change;
+                    let niri_rules_changed = config.look.real_blur != self.config.look.real_blur
+                        || config.bar.auto_hide != self.config.bar.auto_hide
+                        || config.look.sync_niri_colors != self.config.look.sync_niri_colors
+                        || (config.look.sync_niri_colors && palette_changed);
                     self.theme = theme;
                     // Seconds shown now, or no longer: the clock ticks as its format has it.
                     let clocked = config.bar.clock != self.config.bar.clock;
@@ -946,17 +952,29 @@ impl Bar {
                     let modules_changed = config.bar.left != self.config.bar.left
                         || config.bar.center != self.config.bar.center
                         || config.bar.right != self.config.bar.right;
-                    let blur_rules_changed = config.look.real_blur != self.config.look.real_blur
-                        || config.bar.auto_hide != self.config.bar.auto_hide;
                     self.config = config;
                     if !self.config.wallpaper.backdrop {
                         self.backdrop.clear();
                     }
-                    if blur_rules_changed {
+                    let palette_exported = if palette_changed {
+                        crate::palette::export(&self.theme)
+                    } else {
+                        false
+                    };
+                    if (palette_exported || hook_changed) && !self.config.look.on_palette_change.is_empty() {
+                        crate::palette::run_hook(&self.config.look.on_palette_change, &self.theme);
+                    }
+                    if niri_rules_changed {
+                        let borders = self
+                            .config
+                            .look
+                            .sync_niri_colors
+                            .then(|| crate::palette::border_colors(&self.theme));
                         let _ = crate::niri::write_rules(
                             crate::settings::APP_ID,
                             self.config.look.real_blur,
                             self.config.bar.auto_hide,
+                            borders.as_ref(),
                         );
                     }
                     if auto_hide_changed {

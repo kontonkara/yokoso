@@ -182,6 +182,7 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
         }
         None if key == super::session_page::HELPER
             || key == super::LOOK_FONT
+            || key == super::LOOK_PALETTE_HOOK
             || key == super::launcher_page::TERMINAL
             || key == super::greeter_page::USER
             || key == super::greeter_page::SESSION
@@ -232,6 +233,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::greeter_page::SESSION_DIRS => config.greeter.session_dirs.join(", "),
         None if key == super::session_page::HELPER => config.polkit.helper.clone(),
         None if key == super::LOOK_FONT => config.look.font.clone(),
+        None if key == super::LOOK_PALETTE_HOOK => config.look.on_palette_change.clone(),
         None if key == super::wallpaper_page::PATH => config.wallpaper.path.clone(),
         None if key == super::wallpaper_page::COLOR => config.wallpaper.color.clone(),
         None if key == super::wallpaper_page::FOLDER => config.wallpaper.folder.clone(),

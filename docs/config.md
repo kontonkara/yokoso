@@ -346,6 +346,8 @@ Hardware-accelerated screen recording preferences used whenever `shot.recorder` 
 | `look.bar_blur` | bool | `false` | Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost). |
 | `look.settings_blur` | bool | `false` | Blur behind the `yokoso settings` window (`ext-background-effect-v1`). |
 | `look.real_blur` | bool | `false` | Blur live windows behind overlays (and an auto-hidden bar) via `xray false` in `niri.kdl`; a reserved bar keeps cached wallpaper blur. |
+| `look.sync_niri_colors` | bool | `false` | Write active, inactive, and urgent window focus-ring, border, and tab-indicator colors from the active palette into `$XDG_STATE_HOME/yokoso/niri.kdl`. |
+| `look.on_palette_change` | string | `""` | Optional shell command (`sh -c`) run whenever the active theme palette changes and `$XDG_STATE_HOME/yokoso/palette.{json,css}` are written. Receives `YOKOSO_PALETTE_JSON`, `YOKOSO_PALETTE_CSS`, `YOKOSO_THEME`, `YOKOSO_SEED`, `YOKOSO_PRIMARY`, `YOKOSO_SURFACE`, `YOKOSO_ON_SURFACE`, `YOKOSO_ERROR`, and `YOKOSO_OUTLINE`. |
 
 ## `[motion]`
 

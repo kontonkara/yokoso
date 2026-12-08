@@ -52,3 +52,23 @@ click
 sleep 0.1
 [ "$(dump | jq -c '.popup | .shape == .to')" = true ] || fail "with motion off the calendar still grows: $(dump | jq -c '.popup | [.shape, .to]')"
 shot off
+
+# Palette export, niri border sync, and palette-change hook.
+state=$XDG_STATE_HOME/yokoso
+[ -s "$state/palette.json" ] || fail "palette.json not written"
+[ -s "$state/palette.css" ] || fail "palette.css not written"
+primary=$("$binary" msg palette | jq -r .primary)
+[ "$(jq -r .primary "$state/palette.json")" = "$primary" ] || fail "palette.json primary mismatch"
+grep -q -- "--yokoso-primary: $primary;" "$state/palette.css" || fail "palette.css missing primary $primary"
+
+hook_out=$XDG_STATE_HOME/palette-hook.out
+printf '[look]\ntheme = "dark"\naccent = "#22aa88"\nsync_niri_colors = true\non_palette_change = "printf %%s:%%s \\"$YOKOSO_THEME\\" \\"$YOKOSO_PRIMARY\\" > %s"\n' "$hook_out" >"$conf"
+i=0
+while [ ! -s "$hook_out" ]; do
+	i=$((i + 1))
+	[ $i -lt 50 ] || fail "palette hook did not run"
+	sleep 0.1
+done
+new_primary=$("$binary" msg palette | jq -r .primary)
+[ "$(cat "$hook_out")" = "dark:$new_primary" ] || fail "hook wrote $(cat "$hook_out"), expected dark:$new_primary"
+grep -q "active-color \"$new_primary\"" "$state/niri.kdl" || fail "niri.kdl missing synced active-color $new_primary"

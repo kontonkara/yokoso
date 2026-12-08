@@ -78,6 +78,7 @@ impl crate::ipc::Answer for Bar {
                 Ok(json!(null))
             }
             Some("wallpaper") => self.wallpaper_ask(ui, &words[1..]),
+            Some("palette") => Ok(crate::palette::value(&self.theme)),
             // A pill to see how it looks, as the settings window asks: the
             // first kind the config does not hide, as things are now.
             Some("osd") if words.get(1).map(String::as_str) == Some("try") => {
