@@ -16,6 +16,7 @@
 | `yokoso shot area\|screen\|window [seconds]` | Take a screenshot via niri, optionally after a delay. |
 | `yokoso shot record [screen\|area]\|stop\|folder` | Start/stop screen or area recording (using `[shot.record]` hardware settings or `shot.recorder`), or open the screenshots folder. |
 | `yokoso dmenu [options]` | Read choices from stdin and print the selected line to stdout. Options: `-p`/`--prompt`, `--password`, `--index`, `--only-match`, `--select <line>`. |
+| `yokoso notify [options] <summary> [body]` | Send a desktop notification directly to the running yokoso shell (`-u`/`--urgency low\|normal\|critical`, `-a`/`--app <name>`, `-i`/`--icon <name>`, `-t`/`--timeout <ms>`, `--transient`). |
 | `yokoso apps [query]` | List installed desktop applications, or rank matches for `query`. |
 | `yokoso launch <id[/action]> [typed]` | Launch an application (or desktop action) in its own systemd scope. |
 | `yokoso probe [--window\|--lock\|--clipboard] [--idle SECONDS]` | Diagnostic surface for GPU, scale, lock protocol, clipboard, and idle testing. |
@@ -33,6 +34,7 @@ The shell listens on `$XDG_RUNTIME_DIR/yokoso-<WAYLAND_DISPLAY>.sock` (one JSON 
 - `yokoso msg dump` — returns full JSON state of the running shell (useful for bug reports).
 - `yokoso msg reload` — reload `config.toml` and `overrides.toml` immediately.
 - `yokoso msg bar [show|hide|toggle]` — show, hide, or toggle the bar.
+- `yokoso msg palette` — returns the active Material 3 palette JSON (also exported to `$XDG_STATE_HOME/yokoso/palette.{json,css}`).
 - `yokoso msg settings [page]` — open the settings window.
 - `yokoso msg lock` — spawn `yokoso lock`.
 

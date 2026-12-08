@@ -2,14 +2,15 @@
 
 ## The bar
 
-The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as `whole`, `islands`, or `capsules`, with optional `bar.auto_hide` and `bar.auto_hide_mode` as `always`, `fullscreen`, or `occupied`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
+The bar sits on any edge of your screen (`bar.position` as `top`, `bottom`, `left`, or `right`; `bar.look` as `whole`, `islands`, or `capsules`, with optional `bar.auto_hide` and `bar.auto_hide_mode` as `always`, `fullscreen`, or `occupied`) and renders the modules configured in `bar.left`, `bar.center`, and `bar.right`.
 
 | Module | Click / Wheel / Middle-click |
 | --- | --- |
 | `launcher` | Click toggles the launcher. |
 | `workspaces` | Shows niri workspaces and window columns (or app icons with `bar.workspaces.apps = true`). Click switches workspace; scroll wheel cycles workspaces. |
 | `media` | Shows current MPRIS track. Click opens the media player popup (cover art, seek slider, player switcher, shuffle/repeat); right-click toggles play/pause; middle-click skips to the next track; scroll wheel switches previous/next track. |
-| `clock` | Click opens the calendar popup (with a built-in Pomodoro/countdown timer); scroll wheel changes months. |
+| `clock` | Click opens the calendar popup (with local `.ics` events via `bar.clock.calendars` and a built-in Pomodoro/countdown timer); scroll wheel changes months. |
+| `weather` | Optional local weather icon and temperature powered by Open-Meteo (disk-cached, zero network when omitted from the bar). Click opens conditions and a 4-day forecast popup. |
 | `privacy` | Appears in red when microphone, camera, or screen sharing is active. Click mutes/unmutes microphone (dimmed when muted) or stops PipeWire screen casts; scroll adjusts mic gain; middle-click opens the sound mixer (or runs `bar.privacy.on_click`). |
 | `tray` | StatusNotifierItem icons. Click activates; right-click opens the item menu. Supports optional collapsed drawer (`bar.tray.drawer`). |
 | `layout` | Shows current keyboard layout. Click or scroll wheel switches layout. |
@@ -26,7 +27,7 @@ The bar sits at the top or bottom of your screen (`bar.position`, `bar.look` as 
 | `locks` | Optional Caps Lock / Num Lock indicator (hidden when both locks are off). |
 | `session` | Power button that opens the session menu. |
 
-Right-clicking empty space on the bar opens a context menu with quick access to bar settings. Scrolling on empty space in the left, center, or right bar zones can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
+Right-clicking a module or empty space on the bar opens a context menu with a direct jump to that module's settings section and general Bar settings. Scrolling on empty space in the start, middle, or end bar thirds can be bound to volume, brightness, workspace, or media actions via `[bar.wheel]`. When a bar panel is open and `bar.hover_switch = true`, moving the pointer onto another module with a panel switches directly to it.
 
 While screen recording is active, a red recording indicator with a live elapsed timer appears automatically on the bar; clicking it stops the recording.
 
@@ -52,7 +53,8 @@ Default search finds desktop applications, evaluates math expressions and curren
 | --- | --- | --- |
 | Windows | `/win` | Switch focus to open niri windows (`Shift+Return` closes the selected window). |
 | Calc | `/calc` | Evaluate math expressions and conversions; `Return` copies the result. |
-| Emoji | `/emoji` | Search and type/copy emoji (`Shift+Return` copies without typing). |
+| Emoji | `/emoji` | Search emoji, typographic/math symbols, and Unicode codepoints (`u+2192` / `0x2192`); `Shift+Return` copies without typing. |
+| Files | `/files` | Async file search under `$HOME` (`fd` with pure-Rust fallback); `Return` opens with `xdg-open`, `Shift+Return` copies path, `Ctrl+Return` opens parent folder. |
 | Capture | `/shot` | Take area/screen/window screenshots (immediate or delayed) and start/stop screen recording. |
 | Clipboard | `/clip` | Browse, search, copy (`Return`), direct-paste (`Ctrl+Return`), pin (`Ctrl+P`), delete (`Shift+Return`), pause, or clear text and image clipboard history. |
 | Wallpapers | `/wall` | Browse and apply wallpapers from `wallpaper.folder` (or the current wallpaper's directory) with smooth cross-fade. |
@@ -93,7 +95,7 @@ Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, 
 
 ## Lock screen, idle, and session menu
 
-- `yokoso lock` locks all outputs using `ext-session-lock-v1` and authenticates via PAM (`lock.pam_service`). It runs as a separate process so a shell restart never drops the lock.
+- `yokoso lock` locks all outputs using `ext-session-lock-v1` and authenticates via PAM (`lock.pam_service`) and optional `fprintd` fingerprint verification (`lock.fingerprint`), with optional media playback controls (`lock.show_media`). It runs as a separate process so a shell restart never drops the lock.
 - Idle management (`[idle]`) dims screens, locks the session, turns monitors off, and optionally suspends after configured timeouts. Active media playback (`idle.playing_holds`) or the Control Center **Keep awake** tile pauses idle steps.
 - `yokoso session toggle` opens the session overlay (lock, logout, suspend, hibernate, reboot, poweroff). Destructive actions require a second confirmation click when `session.confirm = true`.
 
