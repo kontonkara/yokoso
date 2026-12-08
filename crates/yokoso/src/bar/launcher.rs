@@ -121,7 +121,7 @@ impl Mode {
         match self {
             Mode::Windows => "/win · Switch to an open window (Shift+Return closes)".into(),
             Mode::Calc => "/calc · Math and currency conversion".into(),
-            Mode::Emoji => "/emoji · Search and type emoji (Shift+Return copies)".into(),
+            Mode::Emoji => "/emoji · Search emoji, symbols, or u+codepoint (Shift+Return copies)".into(),
             Mode::Capture => "/shot · Screenshots and screen recording".into(),
             Mode::Clipboard => "/clip · Clipboard history (text and images)".into(),
             Mode::Wallpaper => "/wall · Browse and apply wallpapers".into(),
@@ -137,7 +137,7 @@ impl Mode {
         match self {
             Mode::Windows => "Switch to window…".into(),
             Mode::Calc => "Math or currency (e.g. 100 usd to eur)…".into(),
-            Mode::Emoji => "Search emoji…".into(),
+            Mode::Emoji => "Search emoji, symbols, or u+hex…".into(),
             Mode::Capture => "Capture screen…".into(),
             Mode::Clipboard => "Search clipboard…".into(),
             Mode::Wallpaper => "Search wallpapers…".into(),
@@ -210,6 +210,12 @@ enum Row {
         copy: String,
     },
     Emoji(&'static emojis::Emoji),
+    /// A Unicode symbol or explicit `u+XXXX` codepoint in `/emoji` mode.
+    Symbol {
+        glyph: String,
+        name: String,
+        code: String,
+    },
     /// A line given to choose from, by its place.
     Line(usize),
     /// A screenshot or the recording, by its place among what is offered.
@@ -529,6 +535,133 @@ fn url_words(words: &str) -> String {
     out
 }
 
+/// Built-in typographic, math, arrow, currency, Greek, and keycap symbols
+/// searchable alongside emoji in `/emoji` mode.
+const SYMBOLS: &[(&str, &str, &str)] = &[
+    ("\u{2014}", "Em dash", "dash long typography"),
+    ("\u{2013}", "En dash", "dash range typography"),
+    ("\u{2026}", "Horizontal ellipsis", "dots three"),
+    ("\u{00b7}", "Middle dot", "interpunct dot separator"),
+    ("\u{2022}", "Bullet", "dot list item"),
+    ("\u{00ab}", "Left guillemet", "angle quote russian french"),
+    ("\u{00bb}", "Right guillemet", "angle quote russian french"),
+    ("\u{201c}", "Left double quotation mark", "smart quote open"),
+    ("\u{201d}", "Right double quotation mark", "smart quote close"),
+    ("\u{2018}", "Left single quotation mark", "smart apostrophe"),
+    ("\u{2019}", "Right single quotation mark", "smart apostrophe"),
+    ("\u{2192}", "Rightwards arrow", "arrow right ->"),
+    ("\u{2190}", "Leftwards arrow", "arrow left <-"),
+    ("\u{2191}", "Upwards arrow", "arrow up"),
+    ("\u{2193}", "Downwards arrow", "arrow down"),
+    ("\u{2194}", "Left right arrow", "arrow both <->"),
+    ("\u{2197}", "North east arrow", "arrow diagonal up right"),
+    ("\u{2198}", "South east arrow", "arrow diagonal down right"),
+    ("\u{21d2}", "Rightwards double arrow", "implies => arrow"),
+    ("\u{21d0}", "Leftwards double arrow", "implied by <= arrow"),
+    ("\u{21d4}", "Left right double arrow", "iff <=> arrow"),
+    ("\u{00b1}", "Plus-minus sign", "plus minus math +-"),
+    ("\u{00d7}", "Multiplication sign", "times multiply cross math"),
+    ("\u{00f7}", "Division sign", "divide math"),
+    ("\u{2260}", "Not equal to", "neq != math"),
+    ("\u{2248}", "Almost equal to", "approx ~= math"),
+    ("\u{2264}", "Less-than or equal to", "leq <= math"),
+    ("\u{2265}", "Greater-than or equal to", "geq >= math"),
+    ("\u{221e}", "Infinity", "inf forever math"),
+    ("\u{221a}", "Square root", "sqrt radical math"),
+    ("\u{2211}", "N-ary summation", "sum sigma math"),
+    ("\u{220f}", "N-ary product", "prod pi math"),
+    ("\u{222b}", "Integral", "calculus math"),
+    ("\u{2202}", "Partial differential", "partial derivative math"),
+    ("\u{2207}", "Nabla", "gradient del math"),
+    ("\u{2208}", "Element of", "in set member math"),
+    ("\u{2209}", "Not an element of", "not in set math"),
+    ("\u{2282}", "Subset of", "subset set math"),
+    ("\u{222a}", "Union", "set union math"),
+    ("\u{2229}", "Intersection", "set intersect math"),
+    ("\u{2205}", "Empty set", "null void math"),
+    ("\u{2200}", "For all", "universal quantifier logic math"),
+    ("\u{2203}", "There exists", "existential quantifier logic math"),
+    ("\u{00ac}", "Not sign", "negation logic math"),
+    ("\u{2227}", "Logical and", "conjunction logic math"),
+    ("\u{2228}", "Logical or", "disjunction logic math"),
+    ("\u{00b0}", "Degree sign", "degrees temperature angle"),
+    ("\u{2032}", "Prime", "feet minutes derivative"),
+    ("\u{2033}", "Double prime", "inches seconds"),
+    ("\u{2030}", "Per mille sign", "permille percent"),
+    ("\u{00a0}", "No-break space", "nbsp whitespace"),
+    ("\u{20ac}", "Euro sign", "currency eur"),
+    ("\u{00a3}", "Pound sign", "currency gbp"),
+    ("\u{00a5}", "Yen sign", "currency jpy cny"),
+    ("\u{20bd}", "Ruble sign", "currency rub rouble"),
+    ("\u{20b4}", "Hryvnia sign", "currency uah"),
+    ("\u{20b9}", "Indian rupee sign", "currency inr"),
+    ("\u{20bf}", "Bitcoin sign", "currency btc crypto"),
+    ("\u{00a2}", "Cent sign", "currency cent"),
+    ("\u{00a9}", "Copyright sign", "legal copy"),
+    ("\u{00ae}", "Registered sign", "legal reg"),
+    ("\u{2122}", "Trade mark sign", "legal tm"),
+    ("\u{00a7}", "Section sign", "paragraph legal"),
+    ("\u{00b6}", "Pilcrow sign", "paragraph"),
+    ("\u{2020}", "Dagger", "footnote"),
+    ("\u{2021}", "Double dagger", "footnote"),
+    ("\u{2116}", "Numero sign", "number no"),
+    ("\u{2713}", "Check mark", "tick done ok yes"),
+    ("\u{2717}", "Ballot X", "cross fail no"),
+    ("\u{2605}", "Black star", "star filled"),
+    ("\u{2606}", "White star", "star outline"),
+    ("\u{2318}", "Command key", "super meta macos"),
+    ("\u{2325}", "Option key", "alt modifier"),
+    ("\u{21e7}", "Shift key", "modifier"),
+    ("\u{2303}", "Control key", "ctrl modifier"),
+    ("\u{23ce}", "Return symbol", "enter key"),
+    ("\u{232b}", "Erase to the left", "backspace key"),
+    ("\u{238b}", "Broken circle arrow", "escape esc key"),
+    ("\u{21e5}", "Rightwards tab arrow", "tab key"),
+    ("\u{03b1}", "Greek small letter alpha", "alpha greek math"),
+    ("\u{03b2}", "Greek small letter beta", "beta greek math"),
+    ("\u{03b3}", "Greek small letter gamma", "gamma greek math"),
+    ("\u{03b4}", "Greek small letter delta", "delta greek math"),
+    ("\u{03b5}", "Greek small letter epsilon", "epsilon greek math"),
+    ("\u{03b8}", "Greek small letter theta", "theta greek math"),
+    ("\u{03bb}", "Greek small letter lambda", "lambda greek math"),
+    ("\u{03bc}", "Greek small letter mu", "micro mu greek math"),
+    ("\u{03c0}", "Greek small letter pi", "pi greek math"),
+    ("\u{03c3}", "Greek small letter sigma", "sigma greek math"),
+    ("\u{03c4}", "Greek small letter tau", "tau greek math"),
+    ("\u{03c6}", "Greek small letter phi", "phi greek math"),
+    ("\u{03c9}", "Greek small letter omega", "omega greek math"),
+    ("\u{0394}", "Greek capital letter Delta", "delta greek math"),
+    ("\u{03a9}", "Greek capital letter Omega", "ohm omega greek math"),
+];
+
+/// Parses an explicit Unicode codepoint query (`u+2014`, `U+1F680`, `0x2192`)
+/// into a printable scalar character.
+fn parse_codepoint(query: &str) -> Option<(char, String)> {
+    let hex = query
+        .strip_prefix("u+")
+        .or_else(|| query.strip_prefix("U+"))
+        .or_else(|| query.strip_prefix("0x"))
+        .or_else(|| query.strip_prefix("0X"))?;
+    if hex.is_empty() || hex.len() > 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    let ch = char::from_u32(value)?;
+    if ch.is_control() {
+        return None;
+    }
+    Some((ch, format!("U+{value:04X}")))
+}
+
+/// Formats the `U+XXXX` codepoint tag for a single-character glyph.
+fn codepoint_label(glyph: &str) -> String {
+    glyph
+        .chars()
+        .next()
+        .map(|ch| format!("U+{:04X}", ch as u32))
+        .unwrap_or_default()
+}
+
 impl Launcher {
     /// Where it opens on a screen `width` by `height`: its search line,
     /// and all of it, a little above the middle.
@@ -721,7 +854,7 @@ impl Launcher {
             }
             Some(Mode::Windows) => self.windows_found(&query).into_iter().map(Row::Window).collect(),
             Some(Mode::Calc) => self.sum(&query).into_iter().collect(),
-            Some(Mode::Emoji) => self.emoji_found(&query).into_iter().map(Row::Emoji).collect(),
+            Some(Mode::Emoji) => self.emoji_and_symbol_rows(&query),
             Some(Mode::Capture) => {
                 let lowered = query.to_lowercase();
                 self.capture
@@ -1011,27 +1144,94 @@ impl Launcher {
         }
     }
 
-    /// The emoji `query` fits by name or shortcode, best first; with
-    /// nothing typed, the ones picked lately first, then all.
-    fn emoji_found(&self, query: &str) -> Vec<&'static emojis::Emoji> {
-        let query = query.to_lowercase();
-        if query.is_empty() {
-            let recent = self.launches.emoji.iter().filter_map(|known| emojis::get(known));
-            let rest = emojis::iter().filter(|emoji| !self.launches.emoji.iter().any(|known| known == emoji.as_str()));
-            return recent.chain(rest).collect();
+    /// Emoji, built-in typographic/math symbols, and explicit `u+XXXX` codepoints.
+    fn emoji_and_symbol_rows(&self, query: &str) -> Vec<Row> {
+        let trimmed = query.trim();
+        let lowered = trimmed.to_lowercase();
+        if lowered.is_empty() {
+            let mut rows = Vec::new();
+            for known in &self.launches.emoji {
+                if let Some(emoji) = emojis::get(known) {
+                    rows.push(Row::Emoji(emoji));
+                } else if let Some((glyph, name, _)) = SYMBOLS.iter().find(|(g, ..)| g == known) {
+                    rows.push(Row::Symbol {
+                        glyph: (*glyph).into(),
+                        name: (*name).into(),
+                        code: codepoint_label(glyph),
+                    });
+                } else if known.chars().count() == 1 {
+                    rows.push(Row::Symbol {
+                        glyph: known.clone(),
+                        name: "Unicode character".into(),
+                        code: codepoint_label(known),
+                    });
+                }
+            }
+            rows.extend(
+                emojis::iter()
+                    .filter(|emoji| !self.launches.emoji.iter().any(|known| known == emoji.as_str()))
+                    .map(Row::Emoji),
+            );
+            return rows;
         }
-        let mut found: Vec<(&'static emojis::Emoji, u8)> = emojis::iter()
+        let mut rows = Vec::new();
+        let mut exact_glyph = None;
+        if let Some((ch, code)) = parse_codepoint(trimmed) {
+            let glyph = ch.to_string();
+            exact_glyph = Some(glyph.clone());
+            let name = emojis::get(&glyph)
+                .map(|e| e.name().to_owned())
+                .or_else(|| SYMBOLS.iter().find(|(g, ..)| *g == glyph).map(|(_, n, _)| (*n).into()))
+                .unwrap_or_else(|| "Unicode character".into());
+            rows.push(Row::Symbol { glyph, name, code });
+        }
+        let mut symbols: Vec<(&'static str, &'static str, u8)> = SYMBOLS
+            .iter()
+            .filter(|(glyph, ..)| exact_glyph.as_deref() != Some(*glyph))
+            .filter_map(|(glyph, name, tags)| {
+                let code = codepoint_label(glyph).to_lowercase();
+                let level = fit(&name.to_lowercase(), &lowered)
+                    .max(fit(tags, &lowered))
+                    .max(fit(&code, &lowered));
+                (level >= 2).then_some((*glyph, *name, level))
+            })
+            .collect();
+        symbols.sort_by_key(|s| std::cmp::Reverse(s.2));
+        let mut emojis_hit: Vec<(&'static emojis::Emoji, u8)> = emojis::iter()
+            .filter(|emoji| exact_glyph.as_deref() != Some(emoji.as_str()))
             .filter_map(|emoji| {
                 let level = std::iter::once(emoji.name())
                     .chain(emoji.shortcodes())
-                    .map(|field| fit(&field.to_lowercase(), &query))
+                    .map(|field| fit(&field.to_lowercase(), &lowered))
                     .max()
                     .unwrap_or(0);
                 (level >= 2).then_some((emoji, level))
             })
             .collect();
-        found.sort_by_key(|found| std::cmp::Reverse(found.1));
-        found.into_iter().map(|(emoji, _)| emoji).collect()
+        emojis_hit.sort_by_key(|e| std::cmp::Reverse(e.1));
+        // Interleave symbols and emoji by match score, prioritizing exact hits.
+        let mut si = 0;
+        let mut ei = 0;
+        while si < symbols.len() || ei < emojis_hit.len() {
+            let take_sym = match (symbols.get(si), emojis_hit.get(ei)) {
+                (Some(s), Some(e)) => s.2 >= e.1,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            if take_sym {
+                let (glyph, name, _) = symbols[si];
+                si += 1;
+                rows.push(Row::Symbol {
+                    glyph: glyph.into(),
+                    name: name.into(),
+                    code: codepoint_label(glyph),
+                });
+            } else {
+                rows.push(Row::Emoji(emojis_hit[ei].0));
+                ei += 1;
+            }
+        }
+        rows
     }
 
     /// The windows `query` fits, best first; all of them for nothing typed.
@@ -1169,6 +1369,11 @@ impl Launcher {
                 self.launches.save();
                 Done::Type(emoji.as_str().to_owned())
             }
+            Row::Symbol { glyph, .. } => {
+                self.launches.picked(&glyph);
+                self.launches.save();
+                Done::Type(glyph)
+            }
             Row::Clip(id) => Done::Clip(ClipDo::Use(id)),
             Row::ClipDo(what) => Done::Clip(what),
             Row::Wallpaper(at) => match self.wallpapers.get(at) {
@@ -1286,6 +1491,9 @@ impl Launcher {
             let sub = (!codes.is_empty()).then(|| format!(":{}:", codes.join(": :")));
             return (Face::Glyph(emoji.as_str().to_owned()), emoji.name().to_owned(), sub);
         }
+        if let Row::Symbol { glyph, name, code } = row {
+            return (Face::Glyph(glyph), name, Some(code));
+        }
         if let Row::Clip(id) = row {
             let history = self.clips.borrow();
             let entry = history.list.iter().find(|entry| entry.id == id);
@@ -1322,7 +1530,7 @@ impl Launcher {
             return (face, name, sub);
         }
         let (icon, own, name, sub) = match row {
-            Row::Emoji(_) | Row::Clip(_) | Row::Wallpaper(_) => unreachable!("shown above"),
+            Row::Emoji(_) | Row::Symbol { .. } | Row::Clip(_) | Row::Wallpaper(_) => unreachable!("shown above"),
             Row::ClipDo(what) => {
                 let history = self.clips.borrow();
                 match what {
@@ -1627,12 +1835,14 @@ impl Launcher {
                     };
                 }
                 Keysym::Return | Keysym::KP_Enter
-                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::Emoji(_))) =>
+                    if key.mods.shift
+                        && matches!(self.rows.get(self.chosen), Some(Row::Emoji(_) | Row::Symbol { .. })) =>
                 {
-                    let Some(Row::Emoji(emoji)) = self.rows.get(self.chosen) else {
-                        return Done::Nothing;
+                    let glyph = match self.rows.get(self.chosen) {
+                        Some(Row::Emoji(emoji)) => emoji.as_str().to_owned(),
+                        Some(Row::Symbol { glyph, .. }) => glyph.clone(),
+                        _ => return Done::Nothing,
                     };
-                    let glyph = emoji.as_str().to_owned();
                     self.launches.picked(&glyph);
                     self.launches.save();
                     return Done::Copy(glyph);
@@ -1774,6 +1984,7 @@ impl Launcher {
                         .map_or_else(String::new, |entry| entry.ask.join(" "))
                 ),
                 Row::Emoji(emoji) => format!("emoji:{}", emoji.as_str()),
+                Row::Symbol { glyph, .. } => format!("emoji:{glyph}"),
                 Row::Line(at) => format!(
                     "line:{}",
                     self.dmenu.as_ref().map_or("", |dmenu| dmenu.lines[*at].as_str())
@@ -2004,5 +2215,33 @@ mod tests {
         launcher.typed("kitty".into());
         assert_eq!(launcher.rows, [Row::Key(0)]);
         assert_eq!(launcher.use_row(0), Done::Copy("Mod+T".into()));
+    }
+
+    #[test]
+    fn emoji_mode_finds_unicode_codepoints_and_symbols() {
+        assert_eq!(parse_codepoint("u+2014"), Some(('\u{2014}', "U+2014".into())));
+        assert_eq!(parse_codepoint("U+1f680"), Some(('\u{1f680}', "U+1F680".into())));
+        assert_eq!(parse_codepoint("0x2192"), Some(('\u{2192}', "U+2192".into())));
+        assert_eq!(parse_codepoint("u+0000"), None, "control characters are skipped");
+        assert_eq!(parse_codepoint("u+zzzz"), None);
+
+        let mut launcher = Launcher {
+            mode: Some(Mode::Emoji),
+            ..Launcher::default()
+        };
+        launcher.typed("u+2014".into());
+        assert_eq!(
+            launcher.rows.first(),
+            Some(&Row::Symbol {
+                glyph: "\u{2014}".into(),
+                name: "Em dash".into(),
+                code: "U+2014".into(),
+            })
+        );
+        launcher.typed("infinity".into());
+        assert!(launcher.rows.iter().any(|row| matches!(
+            row,
+            Row::Symbol { glyph, .. } if glyph == "\u{221e}"
+        )));
     }
 }
