@@ -15,6 +15,7 @@ mod demo;
 mod doctor;
 mod face;
 mod files;
+mod fprint;
 mod greetd;
 mod greeter;
 mod icon_theme;

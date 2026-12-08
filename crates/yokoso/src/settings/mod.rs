@@ -2907,6 +2907,7 @@ impl Settings {
             lock_page::DATE,
             lock_page::BATTERY,
             lock_page::MEDIA,
+            lock_page::FINGERPRINT,
             lock_page::PAM,
         ];
         for key in keys {

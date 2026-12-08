@@ -2026,6 +2026,8 @@ pub struct Lock {
     pub show_battery: bool,
     /// Show a compact MPRIS media playback card below the password field when media is active.
     pub show_media: bool,
+    /// Enable optional fingerprint unlock via `fprintd` when enrolled fingers exist.
+    pub fingerprint: bool,
 }
 
 impl Default for Lock {
@@ -2036,6 +2038,7 @@ impl Default for Lock {
             date_format: String::new(),
             show_battery: true,
             show_media: false,
+            fingerprint: true,
         }
     }
 }

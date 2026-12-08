@@ -238,6 +238,7 @@ icon = "file"
 | `lock.date_format` | string | `""` | `strftime` format for the lock screen date. Empty inherits `bar.clock.date_format`. |
 | `lock.show_battery` | bool | `true` | Show the battery indicator in the top-right corner when a battery is present. |
 | `lock.show_media` | bool | `false` | Show an MPRIS media playback card (title, artist, previous/play-pause/next) below the password field when media is active. |
+| `lock.fingerprint` | bool | `true` | Listen for enrolled fingerprints via `fprintd` on the system bus alongside password entry (silently inactive if unavailable). |
 
 ## `[control]`
 

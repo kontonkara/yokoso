@@ -21,6 +21,7 @@ pub const CLOCK: Key = &["lock", "clock_format"];
 pub const DATE: Key = &["lock", "date_format"];
 pub const BATTERY: Key = &["lock", "show_battery"];
 pub const MEDIA: Key = &["lock", "show_media"];
+pub const FINGERPRINT: Key = &["lock", "fingerprint"];
 pub const PAM: Key = &["lock", "pam_service"];
 
 impl Settings {
@@ -174,6 +175,12 @@ impl Settings {
                         "Media controls",
                         "Show the active media track with playback controls on the lock screen.",
                         toggle(MEDIA, lock.show_media),
+                    ),
+                    self.setting(
+                        FINGERPRINT,
+                        "Fingerprint unlock",
+                        "Verify enrolled fingerprints via fprintd alongside password entry.",
+                        toggle(FINGERPRINT, lock.fingerprint),
                     ),
                     El::button("Lock now", ButtonStyle::Tonal, Some(Msg::LockNow)).key("lock-now"),
                 ],

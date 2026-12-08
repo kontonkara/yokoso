@@ -82,6 +82,7 @@ pub fn spawn() -> Result<(), String> {
 /// What its services send it.
 pub enum Message {
     Pam(Outcome),
+    Fingerprint(crate::fprint::Said),
     Power(Power),
     Niri(niri::Event),
     Media(Vec<crate::mpris::Playing>),
@@ -314,6 +315,10 @@ pub struct Lock {
     media_prev_rect: Cell<Option<Rect>>,
     media_play_rect: Cell<Option<Rect>>,
     media_next_rect: Cell<Option<Rect>>,
+    /// Optional `fprintd` fingerprint verifier handle and UI state.
+    fprint: Option<crate::fprint::Guard>,
+    fp_ready: bool,
+    fp_status: Option<(String, bool)>,
 }
 
 impl Lock {
@@ -371,6 +376,9 @@ impl Lock {
             media_prev_rect: Cell::new(None),
             media_play_rect: Cell::new(None),
             media_next_rect: Cell::new(None),
+            fprint: None,
+            fp_ready: false,
+            fp_status: None,
         }
     }
 
@@ -399,6 +407,12 @@ impl Lock {
             lock.media_asks = Some(crate::mpris::listen(move |players| {
                 sender.send(Message::Media(players)).is_ok()
             }));
+        }
+        if lock.config.lock.fingerprint {
+            let sender = ui.sender();
+            lock.fprint = crate::fprint::start(lock.user.clone(), move |said| {
+                sender.send(Message::Fingerprint(said)).is_ok()
+            });
         }
         let sender = ui.sender();
         niri::listen(move |event| sender.send(Message::Niri(event)).is_ok());
@@ -496,10 +510,37 @@ impl Lock {
             return Some(broken.clone());
         }
         let caps = self.entry.caps_lock.then(|| "Caps Lock is on".to_owned());
-        match (self.entry.says(), caps) {
+        let main = self
+            .entry
+            .says()
+            .or_else(|| self.fp_status.as_ref().map(|(msg, _)| msg.clone()))
+            .or_else(|| self.fp_ready.then(|| "Touch fingerprint sensor".to_owned()));
+        match (main, caps) {
             (Some(said), Some(caps)) => Some(format!("{said} \u{b7} {caps}")),
             (said, caps) => said.or(caps),
         }
+    }
+
+    fn begin_unlock(&mut self, ui: &mut Ui<Self>) {
+        if self.unlocking {
+            return;
+        }
+        self.fprint = None;
+        self.fp_ready = false;
+        self.entry.clear();
+        if self.theme.motion.mode == Mode::Off {
+            ui.unlock();
+            return;
+        }
+        self.unlocking = true;
+        self.outro_from = None;
+        self.outro = 0.0;
+        let delay = Duration::from_secs_f64(OUTRO_FOR / f64::from(self.theme.motion.speed.max(0.1)));
+        let _ = ui.handle().insert_source(Timer::from_duration(delay), |_, _, app| {
+            app.ui.unlock();
+            TimeoutAction::Drop
+        });
+        ui.dirty_all();
     }
 
     /// For `yokoso msg`-like questions on its socket: what it shows, never
@@ -523,6 +564,7 @@ impl Lock {
             "typed": self.entry.len(),
             "failed": self.entry.failed,
             "caps_lock": self.entry.caps_lock,
+            "fingerprint": self.fp_ready,
             "says": self.status(),
             "time": self.says.0,
             "date": self.says.1,
@@ -562,24 +604,39 @@ impl Shell for Lock {
             Message::Pam(outcome) => {
                 if self.entry.answered(outcome) {
                     tracing::info!("unlocked");
-                    if self.theme.motion.mode == Mode::Off {
-                        ui.unlock();
-                        return;
-                    }
-                    self.unlocking = true;
-                    self.outro_from = None;
-                    self.outro = 0.0;
-                    let delay = Duration::from_secs_f64(OUTRO_FOR / f64::from(self.theme.motion.speed.max(0.1)));
-                    let _ = ui.handle().insert_source(Timer::from_duration(delay), |_, _, app| {
-                        app.ui.unlock();
-                        TimeoutAction::Drop
-                    });
-                    ui.dirty_all();
+                    self.begin_unlock(ui);
                     return;
                 }
                 if matches!(self.entry.state, State::Wrong | State::Error(_)) {
                     tracing::warn!(failed = self.entry.failed, "a password refused");
                     self.shake_due = self.theme.motion.mode == Mode::Normal;
+                }
+                ui.dirty_all();
+            }
+            Message::Fingerprint(said) => {
+                match said {
+                    crate::fprint::Said::Ready => {
+                        self.fp_ready = true;
+                        self.fp_status = None;
+                    }
+                    crate::fprint::Said::Matched => {
+                        tracing::info!("unlocked via fingerprint");
+                        self.begin_unlock(ui);
+                        return;
+                    }
+                    crate::fprint::Said::Retry { message, wrong } => {
+                        self.fp_status = Some((message, wrong));
+                        if wrong {
+                            self.shake_due = self.theme.motion.mode == Mode::Normal;
+                        }
+                    }
+                    crate::fprint::Said::Unavailable(reason) => {
+                        self.fp_ready = false;
+                        self.fprint = None;
+                        if let Some(msg) = reason {
+                            self.fp_status = Some((msg, true));
+                        }
+                    }
                 }
                 ui.dirty_all();
             }
@@ -650,17 +707,20 @@ impl Shell for Lock {
                 ui.dirty_all();
             }
             LockEvent::Denied => {
+                self.fprint = None;
                 crate::logind::locked_hint(false);
                 self.end.set(End::Denied);
                 ui.quit();
             }
             LockEvent::Lost => {
+                self.fprint = None;
                 crate::logind::locked_hint(false);
                 self.end.set(End::Lost);
                 ui.quit();
             }
             // Heard by the compositor: only now may it go.
             LockEvent::Unlocked => {
+                self.fprint = None;
                 crate::logind::locked_hint(false);
                 self.end.set(End::Unlocked);
                 ui.quit();
@@ -708,6 +768,9 @@ impl Shell for Lock {
             Input::Key(pressed) => {
                 if self.unlocking {
                     return;
+                }
+                if pressed.state != KeyState::Released {
+                    self.fp_status = None;
                 }
                 let before = (self.entry.len(), self.entry.state.clone(), self.entry.caps_lock);
                 if let Some(password) = self.entry.key(pressed) {
@@ -1150,12 +1213,32 @@ impl Shell for Lock {
                 }
             }
             if let Some(status) = status {
-                let color = if refused {
+                let fp_err = self.entry.says().is_none() && self.fp_status.as_ref().is_some_and(|(_, wrong)| *wrong);
+                let color = if refused || fp_err {
                     colors.error
                 } else {
                     colors.on_surface_variant
                 };
-                frame.text(status, centered(status), field.bottom() + 12.0, color.alpha(field_a));
+                if self.fp_ready {
+                    let icon_s = 16.0;
+                    let gap = 6.0;
+                    let total_w = icon_s + gap + status.width();
+                    let sx = ((view.width - total_w) / 2.0).round();
+                    let sy = field.bottom() + 12.0;
+                    let icon_tint = if refused || fp_err {
+                        colors.error
+                    } else {
+                        colors.primary
+                    };
+                    frame.icon(
+                        "fingerprint",
+                        Rect::new(sx, sy + (status.height() - icon_s) / 2.0, icon_s, icon_s),
+                        icon_tint.alpha(field_a),
+                    );
+                    frame.text(status, sx + icon_s + gap, sy, color.alpha(field_a));
+                } else {
+                    frame.text(status, centered(status), field.bottom() + 12.0, color.alpha(field_a));
+                }
             }
 
             if self.config.lock.show_media
