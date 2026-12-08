@@ -85,7 +85,7 @@ pub fn looks(net: &Net, named: &[String], show_label: bool) -> (&'static str, bo
 }
 
 /// What it says on resting.
-pub fn about(net: &Net, named: &[String]) -> String {
+pub fn about(net: &Net, named: &[String], tailscale: Option<&crate::tailscale::Status>) -> String {
     let Net::Up(network) = net else {
         return "No word from NetworkManager".into();
     };
@@ -109,6 +109,9 @@ pub fn about(net: &Net, named: &[String]) -> String {
     if !up.is_empty() {
         said.push_str(&format!(" \u{b7} VPN: {}", up.join(", ")));
     }
+    if let Some(note) = tailscale.and_then(crate::tailscale::Status::tooltip_note) {
+        said.push_str(&format!(" \u{b7} {note}"));
+    }
     said
 }
 
@@ -117,6 +120,7 @@ pub fn view(
     net: &Net,
     named: &[String],
     show_label: bool,
+    tailscale: Option<&crate::tailscale::Status>,
     theme: &Theme,
     pad: Edges,
     on_click: Option<Msg>,
@@ -139,9 +143,9 @@ pub fn view(
             Link::None => vec![El::icon("wifi-off")],
         },
     };
-    if let Net::Up(network) = net
-        && !vpns(network, named).is_empty()
-    {
+    let vpn_active = matches!(net, Net::Up(network) if !vpns(network, named).is_empty())
+        || tailscale.is_some_and(|ts| ts.available && ts.backend.is_running());
+    if vpn_active {
         parts.push(El::icon("shield").ink(Ink::Primary));
     }
     let label = show_label.then(|| short_label(net)).flatten();
@@ -155,7 +159,7 @@ pub fn view(
         .key("network")
         .padding(pad)
         .height(Size::Fill(1.0))
-        .tooltip(about(net, named))
+        .tooltip(about(net, named, tailscale))
 }
 
 #[cfg(test)]
@@ -200,11 +204,11 @@ mod tests {
     fn it_says_where_it_is_connected_and_which_vpn_is_up() {
         let named = vec!["myvpn".to_owned()];
         assert_eq!(
-            about(&Net::Up(wifi(72)), &named),
+            about(&Net::Up(wifi(72)), &named, None),
             "HomeWiFi5G \u{b7} 72% \u{b7} 192.168.1.5 \u{b7} VPN: myvpn"
         );
         assert_eq!(
-            about(&Net::Up(wifi(72)), &[]),
+            about(&Net::Up(wifi(72)), &[], None),
             "HomeWiFi5G \u{b7} 72% \u{b7} 192.168.1.5"
         );
         let connecting = Network {
@@ -212,14 +216,14 @@ mod tests {
             wireless: true,
             ..Network::default()
         };
-        assert_eq!(about(&Net::Up(connecting), &[]), "Connecting to Cafe");
+        assert_eq!(about(&Net::Up(connecting), &[], None), "Connecting to Cafe");
         let off = Network::default();
-        assert_eq!(about(&Net::Up(off), &[]), "Wi-Fi is off");
+        assert_eq!(about(&Net::Up(off), &[], None), "Wi-Fi is off");
         let airplane = Network {
             airplane: true,
             ..Network::default()
         };
-        assert_eq!(about(&Net::Up(airplane), &[]), "Airplane mode");
-        assert_eq!(about(&Net::Unknown, &[]), "No word from NetworkManager");
+        assert_eq!(about(&Net::Up(airplane), &[], None), "Airplane mode");
+        assert_eq!(about(&Net::Unknown, &[], None), "No word from NetworkManager");
     }
 }

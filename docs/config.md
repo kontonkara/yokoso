@@ -60,6 +60,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.network.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the Wi-Fi page. |
 | `bar.network.vpn` | string[] | `[]` | NetworkManager connection names to treat as VPN tunnels. |
 | `bar.network.label` | `"always"` \| `"hover"` \| `"never"` \| bool | `"never"` | When to show connected Wi-Fi SSID or link name beside the network icon (`true`/`false` are accepted as aliases for `"always"`/`"never"`). |
+| `bar.network.tailscale` | bool | `false` | Poll local Tailscale status (`tailscale status --json`) to show its shield indicator/tooltip on the bar and a quick toggle in Control Center. |
 
 ### `[bar.sound]`
 

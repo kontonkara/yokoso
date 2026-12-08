@@ -486,6 +486,8 @@ pub struct Network {
     pub vpn: Vec<String>,
     /// Show SSID or connection name beside the network icon (`"always"`, `"hover"`, `"never"`, or bool).
     pub label: LabelMode,
+    /// Poll local Tailscale status (`tailscale status --json`) and expose a quick toggle in Control Center.
+    pub tailscale: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

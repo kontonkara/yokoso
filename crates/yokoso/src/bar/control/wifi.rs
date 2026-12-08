@@ -90,6 +90,7 @@ pub enum Msg {
     Forget(String),
     Qr(String),
     Vpn(String, bool),
+    TailscaleToggle(bool),
 }
 
 /// By its name alone: one of them carries a password.
@@ -107,6 +108,7 @@ impl std::fmt::Debug for Msg {
             Msg::Forget(_) => "Forget",
             Msg::Qr(_) => "Qr",
             Msg::Vpn(..) => "Vpn",
+            Msg::TailscaleToggle(_) => "TailscaleToggle",
         })
     }
 }
@@ -238,6 +240,16 @@ pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
             }
         }
         Msg::Vpn(name, on) => state.ask(Ask::Vpn(name.clone(), *on)),
+        Msg::TailscaleToggle(up) => {
+            let up = *up;
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new()
+                .name("tailscale-toggle".into())
+                .spawn(move || {
+                    let status = crate::tailscale::toggle(up);
+                    let _ = sender.send(Message::Tailscale(status));
+                });
+        }
     }
 }
 
@@ -496,6 +508,48 @@ fn view(bar: &Bar) -> El<Sent> {
                 .height(Size::Fixed(LABEL)),
         );
         all.extend(state.wifi.vpns.iter().map(|vpn| vpn_row(vpn, faint)));
+    }
+    if bar.config.bar.network.tailscale && bar.tailscale.available {
+        let up = bar.tailscale.backend.is_running();
+        let summary = bar.tailscale.summary();
+        let name = if bar.tailscale.tailnet.is_empty() {
+            "Tailscale".to_owned()
+        } else {
+            format!("Tailscale \u{b7} {}", bar.tailscale.tailnet)
+        };
+        all.push(
+            El::row(
+                0.0,
+                vec![El::text("Tailscale", Type::Label).ink(faint).key("wifi:ts-label")],
+            )
+            .align(Align::End)
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(LABEL)),
+        );
+        all.push(
+            El::row(
+                10.0,
+                vec![
+                    El::icon("shield").ink(if up { Ink::Primary } else { faint }),
+                    El::column(
+                        2.0,
+                        vec![
+                            El::text(name, Type::Body).ellipsis().width(Size::Fill(1.0)),
+                            El::text(summary, Type::Small)
+                                .ink(faint)
+                                .ellipsis()
+                                .width(Size::Fill(1.0)),
+                        ],
+                    )
+                    .width(Size::Fill(1.0)),
+                    El::toggle(up, false, Some(say(Msg::TailscaleToggle(!up)))).key("wifi:ts-toggle"),
+                ],
+            )
+            .align(Align::Center)
+            .padding(Edges::xy(8.0, 4.0))
+            .width(Size::Fill(1.0))
+            .key("wifi:ts-row"),
+        );
     }
     El::column(0.0, all).padding(Edges::all(PAD)).width(Size::Fill(1.0))
 }

@@ -69,6 +69,7 @@ pub enum Message {
     FilesFound(crate::files::Found),
     Power(upower::Power),
     Net(nm::Net),
+    Tailscale(crate::tailscale::Status),
     Airplane(bool),
     Sound(pw::Heard),
     Tray(sni::Said),
@@ -323,6 +324,8 @@ pub struct Bar {
     /// Low-battery warning stage sent so far: 0 none, 1 low, 2 critical.
     battery_warned: u8,
     net: nm::Net,
+    tailscale: crate::tailscale::Status,
+    tailscale_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     /// Every radio blocked: airplane mode, as the system has it.
     airplane: bool,
     sound: pw::Sound,
@@ -484,6 +487,8 @@ impl Bar {
             power: upower::Power::default(),
             battery_warned: 0,
             net: nm::Net::default(),
+            tailscale: crate::tailscale::Status::default(),
+            tailscale_timer: None,
             airplane: false,
             sound: pw::Sound::default(),
             using: Vec::new(),
@@ -611,7 +616,32 @@ impl Bar {
         bar.arm_scripts(ui);
         bar.arm_system(ui);
         bar.arm_locks(ui);
+        bar.arm_tailscale(ui);
         bar.night_start(ui);
+    }
+
+    fn arm_tailscale(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.tailscale_timer.take() {
+            ui.handle().remove(token);
+        }
+        if !self.config.bar.network.tailscale {
+            self.tailscale = crate::tailscale::Status::default();
+            return;
+        }
+        let sender = ui.sender();
+        let _ = std::thread::Builder::new().name("tailscale".into()).spawn(move || {
+            let _ = sender.send(Message::Tailscale(crate::tailscale::query()));
+        });
+        let timer = Timer::from_duration(Duration::from_secs(30));
+        if let Ok(token) = ui.handle().insert_source(timer, |_, _, app| {
+            let sender = app.ui.sender();
+            let _ = std::thread::Builder::new().name("tailscale".into()).spawn(move || {
+                let _ = sender.send(Message::Tailscale(crate::tailscale::query()));
+            });
+            TimeoutAction::ToDuration(Duration::from_secs(30))
+        }) {
+            self.tailscale_timer = Some(token);
+        }
     }
 
     fn has_module(&self, module: Module) -> bool {
@@ -960,6 +990,7 @@ impl Bar {
                         self.config.wallpaper.path.clone(),
                     );
                     let scripts_changed = config.bar.scripts != self.config.bar.scripts;
+                    let tailscale_changed = config.bar.network.tailscale != self.config.bar.network.tailscale;
                     let modules_changed = config.bar.left != self.config.bar.left
                         || config.bar.center != self.config.bar.center
                         || config.bar.right != self.config.bar.right;
@@ -1008,6 +1039,9 @@ impl Bar {
                     }
                     if scripts_changed {
                         self.arm_scripts(ui);
+                    }
+                    if tailscale_changed {
+                        self.arm_tailscale(ui);
                     }
                     if modules_changed {
                         self.arm_system(ui);
@@ -2926,10 +2960,12 @@ impl Bar {
             }
             Module::Network => {
                 let show = self.show_label(place, self.config.bar.network.label, "network");
+                let ts = self.config.bar.network.tailscale.then_some(&self.tailscale);
                 Some(network::view(
                     &network::flying(&self.net, self.airplane),
                     &self.config.bar.network.vpn,
                     show,
+                    ts,
                     &self.theme,
                     if show { pad } else { round },
                     self.opens(module),
@@ -3206,7 +3242,7 @@ impl Shell for Bar {
             Message::Config(_) => "config",
             Message::Niri(_) => "niri",
             Message::Power(_) => "battery",
-            Message::Net(_) => "network",
+            Message::Net(_) | Message::Tailscale(_) => "network",
             Message::Airplane(_) => "airplane",
             Message::Sound(_) => "sound",
             Message::Tray(_) => "tray",
@@ -3424,6 +3460,22 @@ impl Shell for Bar {
                         != network::looks(&network::flying(&self.net, airplane), named, label);
                     self.net = net;
                     self.changed_if(ui, seen);
+                }
+            }
+            Message::Tailscale(status) => {
+                if status != self.tailscale {
+                    let was_up = self.tailscale.available && self.tailscale.backend.is_running();
+                    let now_up = status.available && status.backend.is_running();
+                    self.tailscale = status;
+                    if was_up != now_up {
+                        self.changed(ui);
+                    }
+                    if let Some(open) = &mut self.popup
+                        && matches!(open.shows, popup::Shows::Control { page: Some("wifi"), .. })
+                    {
+                        open.stale = true;
+                        ui.dirty(Place::Popup(open.output));
+                    }
                 }
             }
             Message::Airplane(airplane) => {

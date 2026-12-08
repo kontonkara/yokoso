@@ -49,6 +49,7 @@ mod settings;
 mod sfx;
 mod shot;
 mod sni;
+mod tailscale;
 mod units;
 mod upower;
 mod wallpaper;

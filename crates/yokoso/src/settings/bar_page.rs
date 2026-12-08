@@ -31,6 +31,7 @@ pub const SOUND_LABEL: Key = &["bar", "sound", "label"];
 pub const SOUND_STEP: Key = &["bar", "sound", "step"];
 pub const SOUND_MAX: Key = &["bar", "sound", "max"];
 pub const NETWORK_LABEL: Key = &["bar", "network", "label"];
+pub const NETWORK_TAILSCALE: Key = &["bar", "network", "tailscale"];
 pub const VPN: Key = &["bar", "network", "vpn"];
 pub const MEDIA_MAX_CHARS: Key = &["bar", "media", "max_chars"];
 pub const TRAY_DRAWER: Key = &["bar", "tray", "drawer"];
@@ -649,6 +650,12 @@ impl Settings {
                         "How far the wheel goes; past 100 is louder than made to be.",
                         number(SOUND_MAX, bar.sound.max, 100.0, 150.0, 5.0),
                     ),
+                    self.setting(
+                        NETWORK_TAILSCALE,
+                        "Tailscale status",
+                        "Poll local Tailscale status and show a quick toggle on the Wi-Fi page.",
+                        toggle(NETWORK_TAILSCALE, bar.network.tailscale),
+                    ),
                     self.setting_below(
                         VPN,
                         "VPN connections",
@@ -1036,6 +1043,7 @@ impl Settings {
             BATTERY_LABEL,
             SOUND_LABEL,
             NETWORK_LABEL,
+            NETWORK_TAILSCALE,
             MEDIA_MAX_CHARS,
             SOUND_STEP,
             SOUND_MAX,
