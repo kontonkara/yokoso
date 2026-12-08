@@ -280,6 +280,7 @@ pub fn view(
                         image: note.image.clone(),
                         when: when(note.at),
                         opens: note.default_action,
+                        link: note.links.first().cloned(),
                     }
                 }
             })
@@ -321,6 +322,7 @@ enum RowView {
         image: Option<Picture>,
         when: String,
         opens: bool,
+        link: Option<String>,
     },
 }
 
@@ -401,6 +403,7 @@ impl RowView {
                 image,
                 when,
                 opens,
+                link,
             } => {
                 let mut words = vec![El::text(summary.clone(), Type::Body).weight(600.0).ellipsis()];
                 if !body.is_empty() {
@@ -415,9 +418,26 @@ impl RowView {
                     );
                 }
                 row.push(El::column(2.0, words).width(Size::Fill(1.0)));
+                if let Some(url) = link {
+                    row.push(
+                        El::press(
+                            0.0,
+                            vec![El::icon("external-link").ink(Ink::Primary)],
+                            Some(Msg::OpenUrl(url.clone())),
+                        )
+                        .padding(Edges::all(4.0))
+                        .tooltip(url.clone())
+                        .key(("link", *id)),
+                    );
+                }
                 row.push(El::text(when.clone(), Type::Small).ink(faint));
                 row.push(close(Msg::HistoryRemove(*id), format!("remove {id}")));
-                El::press(8.0, row, opens.then_some(Msg::HistoryOpen(*id)))
+                let on_click = if *opens {
+                    Some(Msg::HistoryOpen(*id))
+                } else {
+                    link.clone().map(Msg::OpenUrl)
+                };
+                El::press(8.0, row, on_click)
                     .on_secondary(Msg::HistoryRemove(*id))
                     .align(Align::Center)
                     .key(("note", *id))

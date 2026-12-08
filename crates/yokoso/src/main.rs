@@ -69,6 +69,7 @@ const USAGE: &str = "usage: yokoso [shell [--window]]
        yokoso shot area|screen|window [seconds]   (a screenshot by niri, saved in the folder set; after seconds)
        yokoso shot record|stop|folder   (the screen recorded till stopped; the folder opened)
        yokoso dmenu [-p prompt] [--password] [--index] [--only-match] [--select line]   (lines on stdin chosen from in the launcher)
+       yokoso notify [-u low|normal|critical] [-a app] [-i icon] [-t ms] [--transient] <summary> [body]   (sends a desktop notification directly through yokoso)
        yokoso greeter                  (the login screen, run by greetd: see dist/README.md)
        yokoso lock                     (locks the session until the password is given; one already locking is left to it)
        yokoso session [toggle|open|close]   (the session menu: lock, log out, suspend, restart, power off)
@@ -120,6 +121,7 @@ fn main() -> ExitCode {
         }
         Some("launch") if args.len() > 1 => launch(&args[1], args.get(2)),
         Some("launcher" | "control" | "session" | "shot") => ipc::send("yokoso", &args),
+        Some("notify") => notify_cli(&args[1..]),
         Some("dmenu") => match dmenu(&args[1..]) {
             Ok(true) => Ok(()),
             Ok(false) => return ExitCode::from(1),
@@ -548,4 +550,67 @@ fn lock() -> Result<(), String> {
             Err("the lock screen ended without unlocking: the session stays as the compositor has it".into())
         }
     }
+}
+
+/// Sends a notification directly to the running yokoso shell over IPC.
+fn notify_cli(args: &[String]) -> Result<(), String> {
+    let mut req = notify::CliNotify::default();
+    let mut pos = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "-u" | "--urgency" => {
+                i += 1;
+                let value = args.get(i).ok_or("missing value after --urgency")?;
+                req.urgency = match value.to_ascii_lowercase().as_str() {
+                    "low" => notify::Urgency::Low,
+                    "normal" => notify::Urgency::Normal,
+                    "critical" => notify::Urgency::Critical,
+                    other => return Err(format!("unknown urgency {other:?}: low, normal, or critical")),
+                };
+            }
+            "-a" | "--app-name" => {
+                i += 1;
+                req.app = args.get(i).ok_or("missing value after --app-name")?.clone();
+            }
+            "-i" | "--icon" => {
+                i += 1;
+                req.icon = args.get(i).ok_or("missing value after --icon")?.clone();
+            }
+            "-t" | "--expire-time" => {
+                i += 1;
+                let raw = args.get(i).ok_or("missing value after --expire-time")?;
+                let ms = raw
+                    .parse::<i32>()
+                    .map_err(|_| format!("invalid timeout {raw:?}: want milliseconds"))?;
+                req.timeout_ms = Some(ms);
+            }
+            "--transient" => {
+                req.transient = true;
+            }
+            "--" => {
+                pos.extend(args[i + 1..].iter().cloned());
+                break;
+            }
+            flag if flag.starts_with('-') => {
+                return Err(format!(
+                    "unknown flag {flag:?}: usage: yokoso notify [-u low|normal|critical] [-a app] [-i icon] [-t ms] [--transient] <summary> [body]"
+                ));
+            }
+            word => pos.push(word.to_owned()),
+        }
+        i += 1;
+    }
+    if pos.is_empty() {
+        return Err(
+            "usage: yokoso notify [-u low|normal|critical] [-a app] [-i icon] [-t ms] [--transient] <summary> [body]"
+                .into(),
+        );
+    }
+    req.summary = pos[0].clone();
+    if pos.len() > 1 {
+        req.body = pos[1..].join(" ");
+    }
+    let payload = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    ipc::send("yokoso", &["notify".to_owned(), payload])
 }

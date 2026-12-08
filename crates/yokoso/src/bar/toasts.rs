@@ -440,6 +440,33 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
                 .collect(),
         ));
     }
+    if !notification.links.is_empty() {
+        rows.push(El::row(
+            6.0,
+            notification
+                .links
+                .iter()
+                .enumerate()
+                .map(|(idx, url)| {
+                    El::press(
+                        5.0,
+                        vec![
+                            El::icon("external-link").ink(Ink::Primary),
+                            El::text(crate::notify::link_label(url), Type::Label)
+                                .ink(Ink::Primary)
+                                .ellipsis(),
+                        ],
+                        Some(Msg::OpenUrl(url.clone())),
+                    )
+                    .pill()
+                    .selected(true)
+                    .padding(Edges::xy(10.0, 5.0))
+                    .tooltip(url.clone())
+                    .key(("link", id, idx))
+                })
+                .collect(),
+        ));
+    }
     if let Some(placeholder) = &notification.reply {
         rows.push(
             El::field(draft, placeholder.clone(), Some(move |text| Msg::ToastDraft(id, text)))

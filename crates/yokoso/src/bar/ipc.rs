@@ -79,6 +79,24 @@ impl crate::ipc::Answer for Bar {
             }
             Some("wallpaper") => self.wallpaper_ask(ui, &words[1..]),
             Some("palette") => Ok(crate::palette::value(&self.theme)),
+            Some("notify") => {
+                let req = match words.get(1) {
+                    Some(raw) if raw.starts_with('{') => {
+                        serde_json::from_str::<notify::CliNotify>(raw).map_err(|e| format!("bad notify payload: {e}"))?
+                    }
+                    Some(summary) => notify::CliNotify {
+                        summary: summary.clone(),
+                        body: words.get(2).cloned().unwrap_or_default(),
+                        ..notify::CliNotify::default()
+                    },
+                    None => return Err("usage: notify <summary> [body]".into()),
+                };
+                self.local_notify_id = self.local_notify_id.wrapping_add(1).max(0x4000_0000);
+                let id = self.local_notify_id;
+                let note = notify::from_cli(req, id);
+                self.notified(ui, notify::Said::Notify(Box::new(note)));
+                Ok(json!(id))
+            }
             // A pill to see how it looks, as the settings window asks: the
             // first kind the config does not hide, as things are now.
             Some("osd") if words.get(1).map(String::as_str) == Some("try") => {

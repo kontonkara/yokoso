@@ -203,6 +203,7 @@ pub enum Msg {
     HistoryOpen(u32),
     ToastOpen(u32),
     ToastAction(u32, String),
+    OpenUrl(String),
     ToastClose(u32),
     ToastQuiet(u32, String),
     ToastDraft(u32, String),
@@ -394,7 +395,8 @@ pub struct Bar {
     /// brightness as last heard.
     osd: osd::Osd,
     osd_on: Option<OutputId>,
-    /// Where the bar's own menu was asked for, on the screen.
+    /// Synthetic ID counter for local IPC notifications (`yokoso notify`).
+    local_notify_id: u32,
     menu_here: Option<Rect>,
     /// Target settings page or key for each entry in the open bar context menu.
     bar_menu_targets: Vec<&'static str>,
@@ -544,6 +546,7 @@ impl Bar {
             osd_on: None,
             menu_here: None,
             bar_menu_targets: Vec::new(),
+            local_notify_id: 0x4000_0000,
             osd_until: 0.0,
             brightness: None,
             drafts: HashMap::new(),
@@ -2339,6 +2342,16 @@ impl Bar {
             Msg::Control(msg) => control::act(self, ui, output, msg),
             Msg::ToastOpen(id) => self.toast_action(ui, place, *id, "default"),
             Msg::ToastAction(id, key) => self.toast_action(ui, place, *id, key),
+            Msg::OpenUrl(url) => {
+                let app = crate::apps::App {
+                    id: "link".into(),
+                    exec: vec!["xdg-open".into(), url.clone()],
+                    ..Default::default()
+                };
+                if let Err(error) = crate::launch::start(&app, None, &[], None) {
+                    tracing::warn!(%error, %url, "could not open notification link");
+                }
+            }
             Msg::ToastClose(id) => self.leave_toast(ui, *id),
             Msg::ToastDraft(id, text) => {
                 self.drafts.insert(*id, text.clone());

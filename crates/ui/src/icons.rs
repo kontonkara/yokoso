@@ -206,6 +206,11 @@ const SET: &[(&str, &str)] = &[
         "folder",
         r#"<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/>"#,
     ),
+    // An arrow leaving a box: open an external link.
+    (
+        "external-link",
+        r#"<path d="M14 4h6v6M10 14L20 4M19 13v5.5A1.5 1.5 0 0 1 17.5 20h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H11"/>"#,
+    ),
     // A padlock, shut: a network that wants a password.
     (
         "padlock",

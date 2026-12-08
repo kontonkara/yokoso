@@ -46,6 +46,8 @@ pub struct Notification {
     pub summary: String,
     /// Plain text: any markup taken out.
     pub body: String,
+    /// Clickable `http://` / `https://` URLs extracted from the raw body markup or text.
+    pub links: Vec<String>,
     /// The app's icon, and a picture of its own (a sender's face, a cover).
     pub icon: Option<Picture>,
     pub image: Option<Picture>,
@@ -101,6 +103,137 @@ pub enum Ask {
     /// An action, with an activation token for the window it opens.
     Invoke(u32, String, Option<String>),
     Reply(u32, String),
+}
+
+/// Extracts up to 3 unique `http://` or `https://` URLs from raw notification
+/// body text or `<a href="...">` markup.
+pub fn extract_links(raw: &str) -> Vec<String> {
+    let mut links = Vec::new();
+    let push = |out: &mut Vec<String>, candidate: &str| {
+        if out.len() >= 3 {
+            return;
+        }
+        let cleaned = trim_url(candidate);
+        if (cleaned.starts_with("https://") || cleaned.starts_with("http://"))
+            && cleaned.len() > 10
+            && !out.iter().any(|existing| existing == cleaned)
+        {
+            out.push(cleaned.to_owned());
+        }
+    };
+
+    // First scan HTML `<a ... href="...">` attributes.
+    let lower = raw.to_ascii_lowercase();
+    let mut scan = 0usize;
+    while let Some(pos) = lower[scan..].find("href=") {
+        let start = scan + pos + 5;
+        let rest = &raw[start..];
+        let (url, adv) = if let Some(inner) = rest.strip_prefix('"') {
+            match inner.find('"') {
+                Some(end) => (&inner[..end], end + 2),
+                None => break,
+            }
+        } else if let Some(inner) = rest.strip_prefix('\'') {
+            match inner.find('\'') {
+                Some(end) => (&inner[..end], end + 2),
+                None => break,
+            }
+        } else {
+            let end = rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len());
+            (&rest[..end], end)
+        };
+        push(&mut links, &url.replace("&amp;", "&"));
+        scan = start + adv;
+    }
+
+    // Then scan bare `http://` / `https://` URLs in plain text.
+    let plain_text = plain(raw);
+    for token in plain_text.split_whitespace() {
+        let trimmed = token.trim_start_matches(['(', '[', '<', '"', '\'']);
+        if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            push(&mut links, trimmed);
+        }
+    }
+    links
+}
+
+fn trim_url(mut url: &str) -> &str {
+    loop {
+        let before = url;
+        url = url.trim_end_matches(['.', ',', ';', ':', '!', '?', '>', '"', '\'']);
+        if url.ends_with(')') && url.matches('(').count() < url.matches(')').count() {
+            url = &url[..url.len() - 1];
+        }
+        if url.ends_with(']') && url.matches('[').count() < url.matches(']').count() {
+            url = &url[..url.len() - 1];
+        }
+        if url == before {
+            break;
+        }
+    }
+    url
+}
+
+/// Formats `url` concisely (host + short path) for a toast action chip.
+pub fn link_label(url: &str) -> String {
+    let stripped = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url)
+        .trim_end_matches('/');
+    let stripped = stripped.strip_prefix("www.").unwrap_or(stripped);
+    if stripped.chars().count() <= 26 {
+        stripped.to_owned()
+    } else {
+        let kept: String = stripped.chars().take(25).collect();
+        format!("{kept}\u{2026}")
+    }
+}
+
+/// Payload accepted by `yokoso notify` / `yokoso msg notify`.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CliNotify {
+    pub app: String,
+    pub icon: String,
+    pub summary: String,
+    pub body: String,
+    pub urgency: Urgency,
+    pub timeout_ms: Option<i32>,
+    pub transient: bool,
+}
+
+/// Builds a `Notification` from a `yokoso notify` CLI payload.
+pub fn from_cli(req: CliNotify, id: u32) -> Notification {
+    let mut icons = Lookup::desktop();
+    let app = if req.app.trim().is_empty() {
+        "yokoso".to_owned()
+    } else {
+        req.app
+    };
+    let (icon_name, icon) = resolve_icon(&req.icon, "", &app, &mut icons);
+    let links = extract_links(&req.body);
+    Notification {
+        id,
+        app,
+        summary: req.summary,
+        body: plain(&req.body),
+        links,
+        icon,
+        icon_name,
+        urgency: req.urgency,
+        transient: req.transient,
+        timeout: match req.timeout_ms {
+            None => Timeout::Ours,
+            Some(..0) => Timeout::Ours,
+            Some(0) => Timeout::Never,
+            Some(ms) => Timeout::After(Duration::from_millis(ms as u64)),
+        },
+        at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64),
+        ..Notification::default()
+    }
 }
 
 /// Text without markup: tags out, the five entities back to their
@@ -308,6 +441,7 @@ fn notification(
         desktop,
         summary: plain(summary),
         body: plain(body),
+        links: extract_links(body),
         icon,
         image,
         icon_name,
@@ -341,6 +475,7 @@ impl Server {
         vec![
             "actions",
             "body",
+            "body-hyperlinks",
             "icon-static",
             "persistence",
             "inline-reply",
@@ -602,5 +737,18 @@ mod tests {
         let quick = notification(8, "", false, "", "", "", &[], &HashMap::new(), 1500, &mut icons);
         assert_eq!(quick.timeout, Timeout::After(Duration::from_millis(1500)));
         assert_eq!(quick.urgency, Urgency::Normal);
+    }
+
+    #[test]
+    fn extracts_html_and_plain_http_links_safely() {
+        let raw = r#"Release <a href="https://github.com/kontonkara/yokoso/releases?a=1&amp;b=2">notes</a> and see (https://example.org/docs/foo_(bar)). Ignore javascript:alert(1)."#;
+        assert_eq!(
+            extract_links(raw),
+            vec![
+                "https://github.com/kontonkara/yokoso/releases?a=1&b=2".to_owned(),
+                "https://example.org/docs/foo_(bar)".to_owned(),
+            ]
+        );
+        assert_eq!(link_label("https://www.example.org/docs/"), "example.org/docs");
     }
 }

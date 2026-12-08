@@ -68,6 +68,8 @@ pub struct Kept {
     pub desktop: String,
     pub summary: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
     #[serde(default)]
     pub icon: String,
     #[serde(default)]
@@ -109,6 +111,11 @@ impl Store {
             .enumerate()
             .map(|(n, kept)| {
                 let (icon_name, icon) = crate::notify::resolve_icon(&kept.icon, &kept.desktop, &kept.app, &mut icons);
+                let links = if kept.links.is_empty() {
+                    crate::notify::extract_links(&kept.body)
+                } else {
+                    kept.links
+                };
                 Notification {
                     // Ids of their own, below any the server gives.
                     id: u32::MAX - n as u32,
@@ -116,6 +123,7 @@ impl Store {
                     desktop: kept.desktop,
                     summary: kept.summary,
                     body: kept.body,
+                    links,
                     icon,
                     icon_name,
                     urgency: kept.urgency,
@@ -209,6 +217,7 @@ impl Store {
                     desktop: n.desktop.clone(),
                     summary: n.summary.clone(),
                     body: n.body.clone(),
+                    links: n.links.clone(),
                     icon: n.icon_name.clone(),
                     urgency: n.urgency,
                     at: n.at,
