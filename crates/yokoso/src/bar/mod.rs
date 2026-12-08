@@ -589,13 +589,12 @@ impl Bar {
             crate::polkit::listen(move |said| sender.send(Message::Polkit(said)).is_ok());
         }
         let sender = ui.sender();
-        bar.wallpaper
-            .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
+        let loader =
+            crate::wallpaper::start_loader(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
+        bar.wallpaper.attach(loader.clone());
+        bar.backdrop.attach(loader);
         bar.idle_start(ui);
         bar.shot_start(ui);
-        let sender = ui.sender();
-        bar.backdrop
-            .start(move |loaded| sender.send(Message::Wallpaper(Box::new(loaded))).is_ok());
         bar.arm_clock(ui);
         bar.arm_wallpaper_slideshow(ui);
         bar.arm_scripts(ui);
@@ -950,6 +949,9 @@ impl Bar {
                     let blur_rules_changed = config.look.real_blur != self.config.look.real_blur
                         || config.bar.auto_hide != self.config.bar.auto_hide;
                     self.config = config;
+                    if !self.config.wallpaper.backdrop {
+                        self.backdrop.clear();
+                    }
                     if blur_rules_changed {
                         let _ = crate::niri::write_rules(
                             crate::settings::APP_ID,
@@ -3485,6 +3487,8 @@ impl Shell for Bar {
         let live = |id: OutputId| outputs.iter().any(|output| output.id == id);
         self.surfaces.retain(|place, _| place.output().is_none_or(live));
         self.last_damage.retain(|place, _| place.output().is_none_or(live));
+        self.wallpaper.retain(live);
+        self.backdrop.retain(live);
         self.auto_hide_hover.retain(|id| live(*id));
         self.auto_hide_shown.retain(|id| live(*id));
         let dead_timers: Vec<OutputId> = self.auto_hide_timers.keys().copied().filter(|id| !live(*id)).collect();

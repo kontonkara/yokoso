@@ -10,7 +10,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::mpsc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -219,6 +219,34 @@ pub struct Wallpaper {
     logged: HashSet<String>,
 }
 
+/// How long the loader keeps the last decoded source file in memory while
+/// waiting for follow-up jobs (e.g. another monitor or the blurred backdrop)
+/// before releasing the uncompressed pixels back to the OS.
+const IDLE_DROP: Duration = Duration::from_secs(10);
+
+/// Handle to a background wallpaper loader thread, cloneable so wallpaper and
+/// backdrop surfaces share one thread and decoded source cache.
+#[derive(Clone)]
+pub struct Loader {
+    jobs: mpsc::Sender<(OutputId, Asked)>,
+}
+
+/// Starts a shared background loader thread: finished pictures go to `send`
+/// until it returns false.
+pub fn start_loader(send: impl Fn(Loaded) -> bool + Send + 'static) -> Option<Loader> {
+    let (jobs, asked) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("wallpaper".into())
+        .spawn(move || load(&asked, IDLE_DROP, send, || {}));
+    match spawned {
+        Ok(_) => Some(Loader { jobs }),
+        Err(error) => {
+            tracing::warn!(%error, "no wallpaper loader");
+            None
+        }
+    }
+}
+
 impl Wallpaper {
     /// The backdrop: a wallpaper blurred.
     pub fn blurred() -> Self {
@@ -228,17 +256,21 @@ impl Wallpaper {
         }
     }
 
-    /// Starts the loader: what it makes goes to `send`, until that says no.
-    pub fn start(&mut self, send: impl Fn(Loaded) -> bool + Send + 'static) {
-        let (jobs, asked) = mpsc::channel();
-        self.jobs = Some(jobs);
-        let spawned = std::thread::Builder::new()
-            .name("wallpaper".into())
-            .spawn(move || load(&asked, send));
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "no wallpaper loader");
-            self.jobs = None;
-        }
+    /// Attaches a shared background loader thread.
+    pub fn attach(&mut self, loader: Option<Loader>) {
+        self.jobs = loader.map(|loader| loader.jobs);
+    }
+
+    /// Drops state and GPU textures for outputs that are no longer connected.
+    pub fn retain(&mut self, live: impl Fn(OutputId) -> bool) {
+        self.shows.retain(|id, _| live(*id));
+        self.screens.borrow_mut().retain(|id, _| live(*id));
+    }
+
+    /// Drops all cached output state and GPU textures.
+    pub fn clear(&mut self) {
+        self.shows.clear();
+        self.screens.borrow_mut().clear();
     }
 
     /// A background surface on each of `outputs`, the pointer going through.
@@ -319,6 +351,8 @@ impl Wallpaper {
             (Some(_), None) => shows.error = Some("no loader".into()),
             (None, _) => {
                 shows.image = None;
+                shows.previous = None;
+                shows.fade = None;
                 shows.dirty = true;
             }
         }
@@ -491,14 +525,36 @@ impl Wallpaper {
     }
 }
 
-/// The loader's loop: each screen's latest ask made, older ones for the
-/// same screen skipped, the last file read kept for the next ask.
-fn load(asked: &mpsc::Receiver<(OutputId, Asked)>, send: impl Fn(Loaded) -> bool) {
+/// The loader's loop: each screen's latest sharp and blurred asks are made,
+/// older ones for the same `(output, blur)` skipped, and the last file read is
+/// cached briefly for follow-up jobs before being dropped after `idle`.
+fn load(
+    asked: &mpsc::Receiver<(OutputId, Asked)>,
+    idle: Duration,
+    send: impl Fn(Loaded) -> bool,
+    mut on_idle: impl FnMut(),
+) {
     let mut read: Option<(PathBuf, Option<SystemTime>, fit::Source)> = None;
-    while let Ok(first) = asked.recv() {
+    loop {
+        let first = if read.is_some() {
+            match asked.recv_timeout(idle) {
+                Ok(first) => first,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    read = None;
+                    on_idle();
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match asked.recv() {
+                Ok(first) => first,
+                Err(_) => break,
+            }
+        };
         let mut latest = vec![first];
         while let Ok(next) = asked.try_recv() {
-            latest.retain(|(output, _)| *output != next.0);
+            latest.retain(|(output, req)| (*output, req.blur) != (next.0, next.1.blur));
             latest.push(next);
         }
         for (output, asked) in latest {
@@ -689,10 +745,100 @@ mod tests {
         };
         jobs.send((output, ask("/nonexistent/zyxw.png"))).unwrap();
         drop(jobs);
-        load(&asked, move |loaded| done.send(loaded).is_ok());
+        load(&asked, IDLE_DROP, move |loaded| done.send(loaded).is_ok(), || {});
         let loaded = made.recv().unwrap();
         assert_eq!(loaded.asked, ask("/nonexistent/zyxw.png"));
         assert!(loaded.made.is_err());
+    }
+
+    #[test]
+    fn shared_loader_keeps_sharp_and_blurred_asks_separate_and_drops_cache_on_idle() {
+        let dir = std::env::temp_dir().join(format!("yokoso-wall-loader-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = dir.join("wall.svg");
+        std::fs::write(
+            &svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#446688"/></svg>"##,
+        )
+        .unwrap();
+
+        let (jobs, asked) = mpsc::channel();
+        let (done, made) = mpsc::channel();
+        let (idle_tx, idle_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            load(
+                &asked,
+                Duration::from_millis(20),
+                move |loaded| done.send(loaded).is_ok(),
+                move || {
+                    let _ = idle_tx.send(());
+                },
+            );
+        });
+
+        let output = OutputId::for_tests(1);
+        let ask = |size, blur| Asked {
+            path: svg.clone(),
+            fit: Fit::Cover,
+            size,
+            color: Color::BLACK,
+            blur,
+        };
+        // Queue an older sharp ask, a newer sharp ask, and a blurred ask for the same output.
+        jobs.send((output, ask((4, 4), false))).unwrap();
+        jobs.send((output, ask((8, 8), false))).unwrap();
+        jobs.send((output, ask((4, 4), true))).unwrap();
+
+        let mut results = Vec::new();
+        while results.len() < 2 {
+            results.push(made.recv_timeout(Duration::from_secs(2)).unwrap());
+        }
+        // If the worker read the first sharp ask before the batch arrived, drain until we have both final asks.
+        while let Ok(extra) = made.recv_timeout(Duration::from_millis(20)) {
+            results.push(extra);
+        }
+        assert!(
+            results
+                .iter()
+                .any(|l| !l.blurred() && l.asked.size == (8, 8) && l.made.is_ok())
+        );
+        assert!(
+            results
+                .iter()
+                .any(|l| l.blurred() && l.asked.size == (4, 4) && l.made.is_ok())
+        );
+
+        // Wait for the idle cache eviction callback.
+        idle_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        // After eviction, subsequent jobs still succeed cleanly.
+        jobs.send((output, ask((6, 6), false))).unwrap();
+        let after = made.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(after.asked.size, (6, 6));
+        assert!(after.made.is_ok());
+
+        drop(jobs);
+        worker.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retain_and_clear_drop_stale_outputs() {
+        let mut wall = Wallpaper::default();
+        let a = OutputId::for_tests(1);
+        let b = OutputId::for_tests(2);
+        wall.shows.insert(a, Shows::default());
+        wall.shows.insert(b, Shows::default());
+        wall.screens.borrow_mut().insert(a, ("eDP-1".into(), String::new()));
+        wall.screens.borrow_mut().insert(b, ("HDMI-A-1".into(), String::new()));
+
+        wall.retain(|id| id == a);
+        assert!(wall.shows.contains_key(&a) && !wall.shows.contains_key(&b));
+        assert!(wall.screens.borrow().contains_key(&a) && !wall.screens.borrow().contains_key(&b));
+
+        wall.clear();
+        assert!(wall.shows.is_empty());
+        assert!(wall.screens.borrow().is_empty());
     }
 
     #[test]
