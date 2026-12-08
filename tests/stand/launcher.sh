@@ -92,10 +92,10 @@ first=$(niri msg -j windows | jq '[.[] | select(.is_focused | not)][0].id')
 "$binary" launcher
 until_shown 1
 sleep 0.5
-# A lone slash: the nine built-in slash-modes.
+# A lone slash: the ten built-in slash-modes.
 wtype "/"
 sleep 0.3
-[ "$(launcher 'hits | join(",")')" = "mode:Windows,mode:Calc,mode:Emoji,mode:Capture,mode:Clipboard,mode:Wallpaper,mode:Processes,mode:Color,mode:Keys" ] || fail "a slash lists $(launcher 'hits | join(",")')"
+[ "$(launcher 'hits | join(",")')" = "mode:Windows,mode:Calc,mode:Emoji,mode:Capture,mode:Clipboard,mode:Wallpaper,mode:Processes,mode:Color,mode:Keys,mode:Files" ] || fail "a slash lists $(launcher 'hits | join(",")')"
 # Tab on a highlighted mode enters it; Backspace on empty query exits back to Apps.
 wtype -k Tab
 sleep 0.3
@@ -240,3 +240,24 @@ sleep 0.4
 	fail "cut, the search has $(launcher query) and the clipboard $(wl-paste --no-newline)"
 wtype -k Escape
 until_shown 0
+
+# /emoji Unicode codepoint lookup and /files search.
+"$binary" launcher open "/emoji u+2014"
+until_shown 1
+sleep 0.3
+[ "$(launcher 'hits[0]')" = "emoji:—" ] || fail "/emoji u+2014 gave $(launcher 'hits[0]')"
+wtype -k Escape
+until_shown 0
+
+mkdir -p "$HOME/zyxw-docs"
+printf 'hello\n' >"$HOME/zyxw-docs/zyxw-plan.md"
+"$binary" launcher open "/files zyxw-plan"
+until_shown 1
+for _ in $(seq 40); do
+	[ "$(launcher 'hits[0]')" = "file:zyxw-plan.md" ] && break
+	sleep 0.1
+done
+[ "$(launcher 'hits[0]')" = "file:zyxw-plan.md" ] || fail "/files gave $(launcher hits)"
+wtype -M shift -k Return -m shift
+until_shown 0
+[ "$(wl-paste --no-newline)" = "$HOME/zyxw-docs/zyxw-plan.md" ] || fail "/files Shift+Return copied $(wl-paste --no-newline)"

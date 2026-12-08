@@ -51,13 +51,14 @@ pub enum Mode {
     Processes,
     Color,
     Keys,
+    Files,
     /// One made of scripts, by its place among those the config has.
     Custom(usize),
 }
 
 impl Mode {
     /// Built-in slash-modes.
-    pub const ALL: [Mode; 9] = [
+    pub const ALL: [Mode; 10] = [
         Mode::Windows,
         Mode::Calc,
         Mode::Emoji,
@@ -67,6 +68,7 @@ impl Mode {
         Mode::Processes,
         Mode::Color,
         Mode::Keys,
+        Mode::Files,
     ];
 
     /// Built-in modes, followed by script-backed custom modes.
@@ -89,6 +91,7 @@ impl Mode {
             Mode::Processes => "Processes".into(),
             Mode::Color => "Color".into(),
             Mode::Keys => "Keys".into(),
+            Mode::Files => "Files".into(),
             Mode::Custom(at) => {
                 let name = custom.get(at).map_or("", |mode| mode.name.as_str());
                 let mut letters = name.chars();
@@ -112,6 +115,7 @@ impl Mode {
             Mode::Processes => "/ps".into(),
             Mode::Color => "/color".into(),
             Mode::Keys => "/keys".into(),
+            Mode::Files => "/files".into(),
             Mode::Custom(at) => format!("/{}", custom.get(at).map_or("", |mode| mode.name.as_str())),
         }
     }
@@ -128,6 +132,7 @@ impl Mode {
             Mode::Processes => "/ps · Inspect and terminate running user processes".into(),
             Mode::Color => "/color · Pick a pixel color from the screen".into(),
             Mode::Keys => "/keys · Browse niri keybindings (Return copies combo)".into(),
+            Mode::Files => "/files · Search files in home (Shift+Return copies path, Ctrl+Return opens folder)".into(),
             Mode::Custom(_) => format!("{} · Custom mode", self.prefix(custom)),
         }
     }
@@ -144,6 +149,7 @@ impl Mode {
             Mode::Processes => "Filter processes by name or PID…".into(),
             Mode::Color => "Pick color or filter recent…".into(),
             Mode::Keys => "Filter keybindings by key, section, or action…".into(),
+            Mode::Files => "Search files in home…".into(),
             Mode::Custom(_) => format!("Search {}…", self.name(custom)),
         }
     }
@@ -159,6 +165,7 @@ impl Mode {
             Mode::Processes => "cpu",
             Mode::Color => "palette",
             Mode::Keys => "keyboard",
+            Mode::Files => "folder",
             Mode::Custom(at) => custom
                 .get(at)
                 .and_then(|mode| modes::icon(&mode.icon))
@@ -236,6 +243,8 @@ enum Row {
     ColorRecent([u8; 3]),
     /// A niri keybinding from `self.keys`.
     Key(usize),
+    /// A file or directory match from `self.file_hits`.
+    File(usize),
 }
 
 /// Snapshot of a running user process for `/ps` mode.
@@ -371,6 +380,11 @@ pub struct Launcher {
     pub recent_colors: Vec<[u8; 3]>,
     /// Niri keybindings loaded on demand when entering `/keys` mode.
     keys: Vec<crate::keys::Bind>,
+    /// Asynchronous file search state for `/files` mode.
+    file_hits: Option<(String, Vec<crate::files::Hit>)>,
+    file_searching: Option<(u64, String)>,
+    file_searcher: crate::files::Searcher,
+    ask_files: Option<crate::files::Ask>,
     /// A script's lines being chosen from, while they are.
     pub dmenu: Option<Dmenu>,
     /// The modes made of scripts, as the config has them.
@@ -688,6 +702,7 @@ impl Launcher {
         self.confirm_kill = None;
         self.procs.clear();
         self.keys.clear();
+        self.file_hits = None;
         self.query = String::new();
         self.typed(text.to_owned());
         self.focus_search = true;
@@ -706,6 +721,7 @@ impl Launcher {
         self.confirm_kill = None;
         self.procs.clear();
         self.keys.clear();
+        self.file_hits = None;
         self.query = String::new();
         let chosen = dmenu
             .select
@@ -755,6 +771,9 @@ impl Launcher {
         self.lister.stop();
         self.listing = None;
         self.ask_list = None;
+        self.file_searcher.stop();
+        self.file_searching = None;
+        self.ask_files = None;
     }
 
     /// What is typed now: a prefix of a mode with a space after it enters
@@ -949,6 +968,7 @@ impl Launcher {
                     scored.into_iter().map(|(at, _)| Row::Key(at)).collect()
                 }
             }
+            Some(Mode::Files) => self.files_found(&query),
             Some(Mode::Custom(at)) => self.listed_found(at, &query),
         };
         self.chosen = 0;
@@ -1014,9 +1034,55 @@ impl Launcher {
         }
     }
 
-    /// Whether the list of the mode of scripts shown is being made now.
+    /// Asynchronous file search rows for `/files` mode.
+    fn files_found(&mut self, query: &str) -> Vec<Row> {
+        let have = self.file_hits.as_ref().map(|(typed, _)| typed == query);
+        let coming = self.file_searching.as_ref().map(|(_, typed)| typed == query);
+        match (have, coming) {
+            (_, Some(true)) | (Some(true), None) => {}
+            (Some(true), Some(false)) => {
+                self.file_searcher.stop();
+                self.file_searching = None;
+                self.ask_files = None;
+            }
+            _ => {
+                let wait = if have.is_none() && coming.is_none() {
+                    Duration::ZERO
+                } else {
+                    crate::files::SETTLE
+                };
+                let ask = self.file_searcher.ask(query, wait);
+                self.file_searching = Some((ask.number(), query.to_owned()));
+                self.ask_files = Some(ask);
+            }
+        }
+        match &self.file_hits {
+            Some((_, hits)) => (0..hits.len()).map(Row::File).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Pending file search to spawn on a worker thread: once.
+    pub fn take_files(&mut self) -> Option<crate::files::Ask> {
+        self.ask_files.take()
+    }
+
+    /// Applies completed file search results if still awaited.
+    pub fn files_loaded(&mut self, found: crate::files::Found) {
+        let Some(_) = self.file_searching.take_if(|(number, _)| *number == found.number) else {
+            return;
+        };
+        self.file_hits = Some((found.query, found.hits));
+        if self.mode == Some(Mode::Files) {
+            self.find();
+            self.stale = true;
+        }
+    }
+
+    /// Whether the list of the mode shown is being made now.
     fn waiting(&self) -> bool {
         matches!((self.mode, &self.listing), (Some(Mode::Custom(at)), Some((whose, ..))) if at == *whose)
+            || (self.mode == Some(Mode::Files) && self.file_searching.is_some())
     }
 
     /// The line `at` of those the mode of scripts shown listed.
@@ -1387,6 +1453,13 @@ impl Launcher {
                 Some(bind) => Done::Copy(bind.combo.clone()),
                 None => Done::Close,
             },
+            Row::File(at) => match self.file_hits.as_ref().and_then(|(_, hits)| hits.get(at)) {
+                Some(hit) => Done::Start(Start::boxed(
+                    "files",
+                    vec!["xdg-open".into(), hit.path.to_string_lossy().into_owned()],
+                )),
+                None => Done::Close,
+            },
         }
     }
 
@@ -1649,6 +1722,15 @@ impl Launcher {
                 }
                 None => (None, "keyboard", String::new(), None),
             },
+            Row::File(at) => match self.file_hits.as_ref().and_then(|(_, hits)| hits.get(at)) {
+                Some(hit) => (
+                    None,
+                    if hit.is_dir { "folder" } else { "file" },
+                    hit.name.clone(),
+                    Some(hit.parent.clone()),
+                ),
+                None => (None, "file", String::new(), None),
+            },
         };
         let face = match icon.and_then(|icon| self.icon(&icon)) {
             Some(picture) => Face::Picture(picture),
@@ -1874,6 +1956,34 @@ impl Launcher {
                         None => Done::Nothing,
                     };
                 }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.shift && matches!(self.rows.get(self.chosen), Some(Row::File(_))) =>
+                {
+                    let Some(Row::File(at)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return match self.file_hits.as_ref().and_then(|(_, hits)| hits.get(*at)) {
+                        Some(hit) => Done::Copy(hit.path.to_string_lossy().into_owned()),
+                        None => Done::Nothing,
+                    };
+                }
+                Keysym::Return | Keysym::KP_Enter
+                    if key.mods.ctrl && matches!(self.rows.get(self.chosen), Some(Row::File(_))) =>
+                {
+                    let Some(Row::File(at)) = self.rows.get(self.chosen) else {
+                        return Done::Nothing;
+                    };
+                    return match self.file_hits.as_ref().and_then(|(_, hits)| hits.get(*at)) {
+                        Some(hit) => {
+                            let target = hit.path.parent().unwrap_or(&hit.path);
+                            Done::Start(Start::boxed(
+                                "files",
+                                vec!["xdg-open".into(), target.to_string_lossy().into_owned()],
+                            ))
+                        }
+                        None => Done::Nothing,
+                    };
+                }
                 Keysym::Return | Keysym::KP_Enter => {
                     // Lines none fits, or a password: what is typed is the
                     // answer, where it may be.
@@ -2018,6 +2128,11 @@ impl Launcher {
                     .keys
                     .get(*at)
                     .map_or_else(String::new, |bind| format!("key:{}", bind.combo)),
+                Row::File(at) => self
+                    .file_hits
+                    .as_ref()
+                    .and_then(|(_, hits)| hits.get(*at))
+                    .map_or_else(String::new, |hit| format!("file:{}", hit.name)),
             })
             .collect();
         let shape = self.panel.shape();
@@ -2028,7 +2143,7 @@ impl Launcher {
             "mode": mode,
             "chosen": self.chosen,
             "hits": rows,
-            "listing": self.listing.is_some(),
+            "listing": self.listing.is_some() || self.file_searching.is_some(),
             "shape": [shape.x, shape.y, shape.w, shape.h],
         })
     }

@@ -66,6 +66,7 @@ pub enum Message {
     CurrencyRates(Option<crate::currency::Rates>),
     /// The lines a mode of the launcher made of scripts listed.
     Listed(crate::modes::Listed),
+    FilesFound(crate::files::Found),
     Power(upower::Power),
     Net(nm::Net),
     Airplane(bool),
@@ -2622,6 +2623,14 @@ impl Bar {
                 }
             });
         }
+        if let Some(ask) = self.launcher.take_files() {
+            let sender = ui.sender();
+            let _ = std::thread::Builder::new().name("files".into()).spawn(move || {
+                if let Some(found) = ask.run() {
+                    let _ = sender.send(Message::FilesFound(found));
+                }
+            });
+        }
         let wall_paths = self.launcher.take_wall_thumbs();
         if !wall_paths.is_empty() {
             let sender = ui.sender();
@@ -3138,7 +3147,7 @@ impl Shell for Bar {
             Message::Polkit(_) => "polkit",
             Message::Token(..) => "activation",
             Message::Logind(_) => "logind",
-            Message::Listed(_) => "launcher",
+            Message::Listed(_) | Message::FilesFound(_) => "launcher",
             Message::SessionCan(_) => "session",
             Message::Shot(_) => "capture",
             Message::ClipImage { .. } | Message::ClipThumb(..) => "clipboard",
@@ -3394,6 +3403,13 @@ impl Shell for Bar {
             }
             Message::Listed(listed) => {
                 self.launcher.listed(listed);
+                self.launcher_threads(ui);
+                if let Some(output) = self.launcher_on {
+                    ui.dirty(Place::Launcher(output));
+                }
+            }
+            Message::FilesFound(found) => {
+                self.launcher.files_loaded(found);
                 self.launcher_threads(ui);
                 if let Some(output) = self.launcher_on {
                     ui.dirty(Place::Launcher(output));
