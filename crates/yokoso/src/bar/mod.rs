@@ -396,6 +396,8 @@ pub struct Bar {
     osd_on: Option<OutputId>,
     /// Where the bar's own menu was asked for, on the screen.
     menu_here: Option<Rect>,
+    /// Target settings page or key for each entry in the open bar context menu.
+    bar_menu_targets: Vec<&'static str>,
     osd_until: f64,
     brightness: Option<f32>,
     /// The apps folded away in the history.
@@ -541,6 +543,7 @@ impl Bar {
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
+            bar_menu_targets: Vec::new(),
             osd_until: 0.0,
             brightness: None,
             drafts: HashMap::new(),
@@ -2107,15 +2110,19 @@ impl Bar {
                 }
             }
             Msg::MenuPick(id) => {
-                // The bar's own menu: its one row.
+                // The bar's own context menu: jump to the chosen settings page or key.
                 if let Some(popup::Popup {
                     shows: popup::Shows::Menu { address, .. },
                     ..
                 }) = &self.popup
                     && address.is_empty()
                 {
+                    let target = usize::try_from(*id - 1)
+                        .ok()
+                        .and_then(|idx| self.bar_menu_targets.get(idx).copied())
+                        .unwrap_or("bar");
                     self.close(ui);
-                    open_settings(Some("bar"));
+                    open_settings(Some(target));
                     return;
                 }
                 if let Some(popup::Popup {
@@ -3931,20 +3938,18 @@ impl Shell for Bar {
                 }
             }
         }
-        // The right button where nothing takes it: the bar's own menu.
+        // Right-click on the bar where no widget consumed it: module + bar settings menu.
         if let (
             Place::Screen(output),
             Input::Release {
-                button: BTN_RIGHT, x, ..
+                button: BTN_RIGHT,
+                x,
+                y,
             },
         ) = (key, input)
             && response.messages.is_empty()
-            && self
-                .surfaces
-                .get(&key)
-                .is_some_and(|surface| surface.tree.hovered.is_none())
         {
-            self.bar_menu(ui, output, *x);
+            self.bar_menu(ui, output, *x, *y);
         }
     }
 

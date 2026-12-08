@@ -12,28 +12,71 @@ use yokoso_ui::{
 use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, system, units};
 use crate::{config::Edge, mpris, sni};
 
+/// Built-in bar part keys mapped to their right-click context menu label and
+/// target settings page or key (`yokoso settings <target>`).
+const MODULE_SETTINGS: &[(&str, &str, &str)] = &[
+    ("clock", "Clock settings\u{2026}", "bar.clock.format"),
+    ("workspaces", "Workspaces settings\u{2026}", "bar.workspaces.apps"),
+    ("media", "Media settings\u{2026}", "bar.media.max_chars"),
+    ("sound", "Sound settings\u{2026}", "bar.sound.label"),
+    ("network", "Network settings\u{2026}", "bar.network.label"),
+    ("battery", "Battery settings\u{2026}", "bar.battery.label"),
+    ("tray", "Tray settings\u{2026}", "bar.tray.drawer"),
+    ("privacy", "Privacy settings\u{2026}", "bar.privacy.on_click"),
+    ("notifications", "Notification settings\u{2026}", "notifications"),
+    ("clipboard", "Clipboard settings\u{2026}", "clipboard"),
+    ("control", "Control center settings\u{2026}", "control"),
+    ("launcher", "Launcher settings\u{2026}", "launcher"),
+    ("session", "Session settings\u{2026}", "session"),
+    ("power", "Power & idle settings\u{2026}", "lock"),
+];
+
 impl Bar {
-    /// The bar's own menu, out of where it was pressed at `x`.
-    pub(super) fn bar_menu(&mut self, ui: &mut Ui<Self>, output: OutputId, x: f32) {
+    /// The bar's own right-click menu at `(x, y)` on `output`, offering a
+    /// direct jump to the clicked module's settings section plus Bar settings.
+    pub(super) fn bar_menu(&mut self, ui: &mut Ui<Self>, output: OutputId, x: f32, y: f32) {
         let Some(bar) = self.bar_on_screen(output) else {
             return;
         };
+        let hit = self.surfaces.get(&Place::Screen(output)).and_then(|surface| {
+            MODULE_SETTINGS.iter().find_map(|&(part, label, target)| {
+                surface
+                    .tree
+                    .rect_of(part)
+                    .filter(|rect| rect.contains(x, y))
+                    .map(|_| (label, target))
+            })
+        });
         self.menu_here = Some(Rect::new(bar.x + x, bar.y, 1.0, bar.h));
-        let entry = sni::Entry {
-            id: 1,
-            label: "Bar settings…".into(),
+        let mut entries = Vec::new();
+        self.bar_menu_targets.clear();
+        if let Some((label, target)) = hit {
+            entries.push(sni::Entry {
+                id: 1,
+                label: label.into(),
+                enabled: true,
+                separator: false,
+                toggle: None,
+                submenu: false,
+            });
+            self.bar_menu_targets.push(target);
+        }
+        entries.push(sni::Entry {
+            id: (entries.len() + 1) as i32,
+            label: "Bar settings\u{2026}".into(),
             enabled: true,
             separator: false,
             toggle: None,
             submenu: false,
-        };
+        });
+        self.bar_menu_targets.push("bar");
         self.show(
             ui,
             output,
             popup::Shows::Menu {
                 address: String::new(),
                 parent: 0,
-                entries: vec![entry],
+                entries,
                 trail: Vec::new(),
             },
         );
@@ -407,5 +450,24 @@ impl Bar {
             .as_ref()
             .is_some_and(|(_, address)| *address == item.address);
         (!showing && !asked && item.menu.is_some()).then(|| Msg::TrayMenu(item.address.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_module_settings_target_resolves() {
+        let dir = std::env::temp_dir().join(format!("yokoso-menu-targets-{}", std::process::id()));
+        let all = crate::settings::all(dir);
+        for &(part, _, target) in MODULE_SETTINGS {
+            let ok = if target.contains('.') {
+                all.iter().any(|setting| setting.key == target)
+            } else {
+                crate::settings::Page::named(target).is_some()
+            };
+            assert!(ok, "bar module {part:?} points to unknown settings target {target:?}");
+        }
     }
 }
