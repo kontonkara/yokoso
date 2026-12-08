@@ -20,6 +20,7 @@ pub const BAT_SUSPEND: Key = &["idle", "battery", "suspend"];
 pub const CLOCK: Key = &["lock", "clock_format"];
 pub const DATE: Key = &["lock", "date_format"];
 pub const BATTERY: Key = &["lock", "show_battery"];
+pub const MEDIA: Key = &["lock", "show_media"];
 pub const PAM: Key = &["lock", "pam_service"];
 
 impl Settings {
@@ -167,6 +168,12 @@ impl Settings {
                         "Battery",
                         "Its charge in a corner, where there is one.",
                         toggle(BATTERY, lock.show_battery),
+                    ),
+                    self.setting(
+                        MEDIA,
+                        "Media controls",
+                        "Show the active media track with playback controls on the lock screen.",
+                        toggle(MEDIA, lock.show_media),
                     ),
                     El::button("Lock now", ButtonStyle::Tonal, Some(Msg::LockNow)).key("lock-now"),
                 ],

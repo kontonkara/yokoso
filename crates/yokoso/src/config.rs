@@ -1956,6 +1956,8 @@ pub struct Lock {
     pub date_format: String,
     /// The battery's charge in a corner, where there is a battery.
     pub show_battery: bool,
+    /// Show a compact MPRIS media playback card below the password field when media is active.
+    pub show_media: bool,
 }
 
 impl Default for Lock {
@@ -1965,6 +1967,7 @@ impl Default for Lock {
             clock_format: String::new(),
             date_format: String::new(),
             show_battery: true,
+            show_media: false,
         }
     }
 }

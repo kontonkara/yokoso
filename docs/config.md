@@ -225,6 +225,7 @@ icon = "file"
 | `lock.clock_format` | string | `""` | `strftime` format for the lock screen clock. Empty inherits `bar.clock.format`. |
 | `lock.date_format` | string | `""` | `strftime` format for the lock screen date. Empty inherits `bar.clock.date_format`. |
 | `lock.show_battery` | bool | `true` | Show the battery indicator in the top-right corner when a battery is present. |
+| `lock.show_media` | bool | `false` | Show an MPRIS media playback card (title, artist, previous/play-pause/next) below the password field when media is active. |
 
 ## `[control]`
 

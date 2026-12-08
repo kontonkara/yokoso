@@ -84,6 +84,7 @@ pub enum Message {
     Pam(Outcome),
     Power(Power),
     Niri(niri::Event),
+    Media(Vec<crate::mpris::Playing>),
     Backdrop(Option<Picture>),
     Avatar(Option<Picture>),
 }
@@ -307,6 +308,12 @@ pub struct Lock {
     reveal: bool,
     eye_rect: Cell<Option<Rect>>,
     submit_rect: Cell<Option<Rect>>,
+    /// Active MPRIS track and controls when `lock.show_media` is enabled.
+    media: Option<crate::mpris::Playing>,
+    media_asks: Option<async_channel::Sender<crate::mpris::Ask>>,
+    media_prev_rect: Cell<Option<Rect>>,
+    media_play_rect: Cell<Option<Rect>>,
+    media_next_rect: Cell<Option<Rect>>,
 }
 
 impl Lock {
@@ -359,6 +366,11 @@ impl Lock {
             reveal: false,
             eye_rect: Cell::new(None),
             submit_rect: Cell::new(None),
+            media: None,
+            media_asks: None,
+            media_prev_rect: Cell::new(None),
+            media_play_rect: Cell::new(None),
+            media_next_rect: Cell::new(None),
         }
     }
 
@@ -381,6 +393,12 @@ impl Lock {
         if lock.config.lock.show_battery {
             let sender = ui.sender();
             crate::upower::listen(move |power| sender.send(Message::Power(power)).is_ok());
+        }
+        if lock.config.lock.show_media {
+            let sender = ui.sender();
+            lock.media_asks = Some(crate::mpris::listen(move |players| {
+                sender.send(Message::Media(players)).is_ok()
+            }));
         }
         let sender = ui.sender();
         niri::listen(move |event| sender.send(Message::Niri(event)).is_ok());
@@ -510,6 +528,11 @@ impl Lock {
             "date": self.says.1,
             "layout": self.layout_name(),
             "battery": self.battery(),
+            "media": self.media.as_ref().map(|m| json!({
+                "title": m.title,
+                "artist": m.artist,
+                "playing": m.playing,
+            })),
             "input": self.field_on().map(|place| format!("{place:?}")),
             "shaking": self.shake_due || self.shake_from.is_some(),
             "surfaces": surfaces,
@@ -571,6 +594,20 @@ impl Shell for Lock {
                 let before = self.layout_name();
                 self.niri.apply(event);
                 if self.layout_name() != before {
+                    ui.dirty_all();
+                }
+            }
+            Message::Media(players) => {
+                let next = players.into_iter().find(|p| p.playing || !p.title.is_empty());
+                let changed = match (&self.media, &next) {
+                    (Some(a), Some(b)) => {
+                        a.name != b.name || a.title != b.title || a.artist != b.artist || a.playing != b.playing
+                    }
+                    (None, None) => false,
+                    _ => true,
+                };
+                self.media = next;
+                if changed {
                     ui.dirty_all();
                 }
             }
@@ -658,6 +695,14 @@ impl Shell for Lock {
                             .answered(Outcome::Error("The password cannot be checked".into()));
                     }
                     ui.dirty_all();
+                } else if let (Some(media), Some(asks)) = (&self.media, &self.media_asks) {
+                    if self.media_prev_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                        let _ = asks.try_send(crate::mpris::Ask::Previous(media.name.clone()));
+                    } else if self.media_play_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                        let _ = asks.try_send(crate::mpris::Ask::PlayPause(media.name.clone()));
+                    } else if self.media_next_rect.get().is_some_and(|r| r.contains(*x, *y)) {
+                        let _ = asks.try_send(crate::mpris::Ask::Next(media.name.clone()));
+                    }
                 }
             }
             Input::Key(pressed) => {
@@ -767,24 +812,32 @@ impl Shell for Lock {
             _ => None,
         };
         let revealed = (field && self.reveal && self.entry.len() > 0).then(|| self.entry.revealed().to_owned());
-        let wanted: [(&'static str, Option<String>, f32, f32); 10] = [
-            ("time", Some(self.says.0.clone()), 120.0, 300.0),
-            ("date", Some(self.says.1.to_uppercase()), 15.0, 500.0),
-            ("user", field.then(|| self.user.clone()), 20.0, 600.0),
-            ("initials", field.then(|| self.initials.clone()), 32.0, 600.0),
-            ("empty", field.then(|| empty.to_owned()), 16.0, 400.0),
-            ("revealed", revealed, 16.0, 400.0),
-            ("status", self.status().filter(|_| field), 14.0, 400.0),
-            ("layout", self.layout_name().filter(|_| field), 13.0, 600.0),
-            ("battery", pct, 13.0, 500.0),
-            ("host", self.host.clone(), 13.0, 500.0),
+        let media_title = (field && self.config.lock.show_media)
+            .then(|| self.media.as_ref().map(|m| m.title.clone()).filter(|s| !s.is_empty()))
+            .flatten();
+        let media_artist = (field && self.config.lock.show_media)
+            .then(|| self.media.as_ref().map(|m| m.artist.clone()).filter(|s| !s.is_empty()))
+            .flatten();
+        let wanted = [
+            ("time", Some(self.says.0.clone()), 120.0, 300.0, None),
+            ("date", Some(self.says.1.to_uppercase()), 15.0, 500.0, None),
+            ("user", field.then(|| self.user.clone()), 20.0, 600.0, None),
+            ("initials", field.then(|| self.initials.clone()), 32.0, 600.0, None),
+            ("empty", field.then(|| empty.to_owned()), 16.0, 400.0, None),
+            ("revealed", revealed, 16.0, 400.0, None),
+            ("status", self.status().filter(|_| field), 14.0, 400.0, None),
+            ("layout", self.layout_name().filter(|_| field), 13.0, 600.0, None),
+            ("battery", pct, 13.0, 500.0, None),
+            ("host", self.host.clone(), 13.0, 500.0, None),
+            ("media-title", media_title, 13.5, 600.0, Some(200.0)),
+            ("media-artist", media_artist, 12.0, 400.0, Some(200.0)),
         ];
         let laid = self.laid.entry(key).or_default();
         if laid.scale != view.scale {
             laid.lines.clear();
             laid.scale = view.scale;
         }
-        for (name, says, size, weight) in wanted {
+        for (name, says, size, weight, max_w) in wanted {
             let Some(says) = says else {
                 laid.lines.remove(name);
                 continue;
@@ -798,7 +851,7 @@ impl Shell for Lock {
                 tabular: matches!(name, "time" | "battery"),
                 ..Style::default()
             };
-            let width = Some((view.width - 48.0).max(0.0));
+            let width = Some(max_w.unwrap_or_else(|| (view.width - 48.0).max(0.0)));
             let paragraph = text.layout(&says, &style, view.scale, width, true);
             laid.lines.insert(name, (says, paragraph));
         }
@@ -1103,6 +1156,70 @@ impl Shell for Lock {
                     colors.on_surface_variant
                 };
                 frame.text(status, centered(status), field.bottom() + 12.0, color.alpha(field_a));
+            }
+
+            if self.config.lock.show_media
+                && let Some(media) = &self.media
+                && let Some(title_p) = line("media-title")
+            {
+                let card_w = FIELD.0;
+                let card_h = 56.0;
+                let card_y = (field.bottom() + 46.0).min(view.height - card_h - 28.0);
+                let card = Rect::new(((view.width - card_w) / 2.0).round(), card_y, card_w, card_h);
+                frame.fill(card, 16.0, colors.surface_container_high.alpha(0.72 * field_a));
+                frame.ring(card, 16.0, 1.0, colors.outline_variant.alpha(0.5 * field_a));
+
+                let btn_s = 30.0;
+                let icon_s = 16.0;
+                let next_r = Rect::new(
+                    card.right() - 10.0 - btn_s,
+                    card.y + (card_h - btn_s) / 2.0,
+                    btn_s,
+                    btn_s,
+                );
+                let play_r = Rect::new(next_r.x - 4.0 - btn_s, next_r.y, btn_s, btn_s);
+                let prev_r = Rect::new(play_r.x - 4.0 - btn_s, play_r.y, btn_s, btn_s);
+                self.media_prev_rect.set(Some(prev_r));
+                self.media_play_rect.set(Some(play_r));
+                self.media_next_rect.set(Some(next_r));
+
+                let icon_box =
+                    |r: Rect| Rect::new(r.x + (r.w - icon_s) / 2.0, r.y + (r.h - icon_s) / 2.0, icon_s, icon_s);
+                frame.icon("skip-back", icon_box(prev_r), colors.on_surface_variant.alpha(field_a));
+                frame.fill(play_r, btn_s / 2.0, colors.primary_container.alpha(0.85 * field_a));
+                frame.icon(
+                    if media.playing { "pause" } else { "play" },
+                    icon_box(play_r),
+                    colors.on_primary_container.alpha(field_a),
+                );
+                frame.icon(
+                    "skip-forward",
+                    icon_box(next_r),
+                    colors.on_surface_variant.alpha(field_a),
+                );
+
+                let text_x = card.x + 16.0;
+                let text_w = (prev_r.x - text_x - 8.0).max(0.0);
+                let clip = frame.clip_within(Rect::new(text_x, card.y, text_w, card.h));
+                if let Some(artist_p) = line("media-artist") {
+                    let block_h = title_p.height() + 2.0 + artist_p.height();
+                    let ty = card.y + ((card_h - block_h) / 2.0).round();
+                    frame.text(title_p, text_x, ty, colors.on_surface.alpha(field_a));
+                    frame.text(
+                        artist_p,
+                        text_x,
+                        ty + title_p.height() + 2.0,
+                        colors.on_surface_variant.alpha(0.85 * field_a),
+                    );
+                } else {
+                    let ty = card.y + ((card_h - title_p.height()) / 2.0).round();
+                    frame.text(title_p, text_x, ty, colors.on_surface.alpha(field_a));
+                }
+                frame.clip(clip);
+            } else {
+                self.media_prev_rect.set(None);
+                self.media_play_rect.set(None);
+                self.media_next_rect.set(None);
             }
         }
 
