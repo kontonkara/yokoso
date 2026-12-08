@@ -1,0 +1,52 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libpam0g-dev
+      - name: Toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Verify release build and tests
+        run: |
+          cargo test --workspace --locked
+          cargo build --release --locked
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping."
+            exit 0
+          fi
+
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > release-notes.md
+
+          ARGS=("--title" "$TAG")
+          if [[ "$VERSION" == 0.* || "$VERSION" == *-* ]]; then
+            ARGS+=("--prerelease")
+          fi
+
+          if [[ -s release-notes.md ]]; then
+            gh release create "$TAG" "${ARGS[@]}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "${ARGS[@]}" --generate-notes
+          fi
