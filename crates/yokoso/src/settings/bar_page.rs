@@ -26,6 +26,10 @@ pub const DATE: Key = &["bar", "clock", "date"];
 pub const DATE_FORMAT: Key = &["bar", "clock", "date_format"];
 pub const CLOCK_WEEKS: Key = &["bar", "clock", "week_numbers"];
 pub const CLOCK_CALENDARS: Key = &["bar", "clock", "calendars"];
+pub const WEATHER_UNIT: Key = &["bar", "weather", "unit"];
+pub const WEATHER_INTERVAL: Key = &["bar", "weather", "interval"];
+pub const WEATHER_LAT: Key = &["bar", "weather", "latitude"];
+pub const WEATHER_LON: Key = &["bar", "weather", "longitude"];
 pub const BATTERY_LABEL: Key = &["bar", "battery", "label"];
 pub const SOUND_LABEL: Key = &["bar", "sound", "label"];
 pub const SOUND_STEP: Key = &["bar", "sound", "step"];
@@ -57,11 +61,12 @@ pub const SECTIONS: [(Key, &str); 3] = [
     (&["bar", "right"], "End"),
 ];
 /// Every part there is, in the order they are offered.
-const MODULES: [(Module, &str); 19] = [
+const MODULES: [(Module, &str); 20] = [
     (Module::Launcher, "Launcher"),
     (Module::Workspaces, "Workspaces"),
     (Module::Media, "Media"),
     (Module::Clock, "Clock"),
+    (Module::Weather, "Weather"),
     (Module::Privacy, "Privacy"),
     (Module::Tray, "Tray"),
     (Module::Layout, "Keyboard layout"),
@@ -193,13 +198,13 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
         {
             Some(toml::Value::String(text.trim().into()))
         }
-        None if key == super::control_page::LATITUDE => text
+        None if key == super::control_page::LATITUDE || key == WEATHER_LAT => text
             .trim()
             .parse::<f64>()
             .ok()
             .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v))
             .map(toml::Value::Float),
-        None if key == super::control_page::LONGITUDE => text
+        None if key == super::control_page::LONGITUDE || key == WEATHER_LON => text
             .trim()
             .parse::<f64>()
             .ok()
@@ -250,6 +255,8 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         None if key == super::lock_page::PAM => config.lock.pam_service.clone(),
         None if key == super::control_page::LATITUDE => config.night.latitude.to_string(),
         None if key == super::control_page::LONGITUDE => config.night.longitude.to_string(),
+        None if key == WEATHER_LAT => bar.weather.latitude.map(|v| v.to_string()).unwrap_or_default(),
+        None if key == WEATHER_LON => bar.weather.longitude.map(|v| v.to_string()).unwrap_or_default(),
         None if key == super::QUIET_FROM => n.quiet_from.clone(),
         None => n.quiet_until.clone(),
     }
@@ -258,7 +265,9 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
 impl Settings {
     /// A field typed in: written if it is right, kept as typed either way.
     pub(super) fn take_typed(&mut self, key: Key, place: Option<usize>, text: String) {
-        if let Some(value) = typed_value(&self.store, key, place, &text) {
+        if (key == WEATHER_LAT || key == WEATHER_LON) && text.trim().is_empty() {
+            self.problem = self.store.reset(key).err();
+        } else if let Some(value) = typed_value(&self.store, key, place, &text) {
             self.problem = self.store.set(key, value).err();
         }
         self.typed.insert((key, place), text);
@@ -276,7 +285,8 @@ impl Settings {
         } else {
             text == now
         };
-        typed_value(&self.store, key, place, text).is_none() || same
+        let empty_opt = (key == WEATHER_LAT || key == WEATHER_LON) && text.trim().is_empty();
+        (!empty_opt && typed_value(&self.store, key, place, text).is_none()) || same
     }
 
     /// A field written once it is right: what it shows, and whether that is.
@@ -286,7 +296,8 @@ impl Settings {
             .get(&(key, place))
             .cloned()
             .unwrap_or_else(|| typed_now(&self.store, key, place));
-        let ok = typed_value(&self.store, key, place, &typed).is_some();
+        let empty_opt = (key == WEATHER_LAT || key == WEATHER_LON) && typed.trim().is_empty();
+        let ok = empty_opt || typed_value(&self.store, key, place, &typed).is_some();
         El::field(typed, placeholder, Some(move |text| Msg::Typed(key, place, text)))
             .invalid(!ok)
             .on_leave(Msg::TypedLeft(key, place))
@@ -562,6 +573,39 @@ impl Settings {
                         "Local calendars",
                         "Comma-separated .ics files or directories shown in the calendar popup.",
                         self.typed_field(CLOCK_CALENDARS, None, "~/.local/share/calendars", Size::Fill(1.0)),
+                    ),
+                ],
+            ),
+            self.group(
+                "Weather",
+                vec![
+                    self.setting(
+                        WEATHER_UNIT,
+                        "Temperature unit",
+                        "Unit used by the optional weather module (Open-Meteo, cached on disk).",
+                        self.choice(
+                            WEATHER_UNIT,
+                            &[("celsius", "Celsius"), ("fahrenheit", "Fahrenheit")],
+                            &word(&bar.weather.unit),
+                        ),
+                    ),
+                    self.setting(
+                        WEATHER_INTERVAL,
+                        "Refresh interval",
+                        "Minutes between Open-Meteo cache refreshes (minimum 10).",
+                        number(WEATHER_INTERVAL, bar.weather.interval as f32, 10.0, 120.0, 5.0),
+                    ),
+                    self.setting(
+                        WEATHER_LAT,
+                        "Latitude",
+                        "Optional latitude (-90..90); empty inherits Night Light latitude.",
+                        self.typed_field(WEATHER_LAT, None, "inherit night.latitude", Size::Fixed(160.0)),
+                    ),
+                    self.setting(
+                        WEATHER_LON,
+                        "Longitude",
+                        "Optional longitude (-180..180); empty inherits Night Light longitude.",
+                        self.typed_field(WEATHER_LON, None, "inherit night.longitude", Size::Fixed(160.0)),
                     ),
                 ],
             ),
@@ -1040,6 +1084,10 @@ impl Settings {
             DATE,
             CLOCK_WEEKS,
             CLOCK_CALENDARS,
+            WEATHER_UNIT,
+            WEATHER_INTERVAL,
+            WEATHER_LAT,
+            WEATHER_LON,
             BATTERY_LABEL,
             SOUND_LABEL,
             NETWORK_LABEL,

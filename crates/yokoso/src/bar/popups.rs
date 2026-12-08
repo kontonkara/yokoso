@@ -9,7 +9,7 @@ use yokoso_ui::{
     input::Input,
 };
 
-use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, system, units};
+use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, system, units, weather};
 use crate::{config::Edge, mpris, sni};
 
 /// Built-in bar part keys mapped to their right-click context menu label and
@@ -29,6 +29,7 @@ const MODULE_SETTINGS: &[(&str, &str, &str)] = &[
     ("launcher", "Launcher settings\u{2026}", "launcher"),
     ("session", "Session settings\u{2026}", "session"),
     ("power", "Power & idle settings\u{2026}", "lock"),
+    ("weather", "Weather settings\u{2026}", "bar.weather.unit"),
 ];
 
 impl Bar {
@@ -93,6 +94,7 @@ impl Bar {
             popup::Shows::History => (history::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Units => (units::WIDTH, INITIAL_HEIGHT),
             popup::Shows::System => (system::WIDTH, INITIAL_HEIGHT),
+            popup::Shows::Weather => (weather::WIDTH, INITIAL_HEIGHT),
             popup::Shows::Control { .. } => (control::width(self), INITIAL_HEIGHT),
         }
     }
@@ -427,6 +429,9 @@ impl Bar {
         }
         if over("system") {
             return (!matches!(open.shows, popup::Shows::System)).then_some(Msg::SystemPopup);
+        }
+        if over("weather") {
+            return (!matches!(open.shows, popup::Shows::Weather)).then_some(Msg::WeatherPopup);
         }
         let controls: [(&str, Option<&'static str>, bool); 4] = [
             ("control", None, true),

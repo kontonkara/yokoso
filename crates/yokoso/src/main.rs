@@ -53,6 +53,7 @@ mod tailscale;
 mod units;
 mod upower;
 mod wallpaper;
+mod weather;
 
 use std::process::ExitCode;
 

@@ -86,6 +86,7 @@ pub struct Bar {
     pub privacy: Part,
     pub wheel: Wheel,
     pub workspaces: Workspaces,
+    pub weather: Weather,
     /// User-defined shell script modules shown in the bar.
     pub scripts: Vec<BarScript>,
 }
@@ -124,6 +125,7 @@ impl Default for Bar {
             privacy: Part::default(),
             wheel: Wheel::default(),
             workspaces: Workspaces::default(),
+            weather: Weather::default(),
             scripts: Vec::new(),
         }
     }
@@ -354,8 +356,47 @@ pub enum Module {
     Title,
     /// Caps Lock / Num Lock indicator (hidden when both are off).
     Locks,
+    /// Optional local weather summary and forecast popup (Open-Meteo, cached).
+    Weather,
     /// A power button: the session menu opens from it.
     Session,
+}
+
+/// Temperature unit for `[bar.weather]`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TempUnit {
+    #[default]
+    Celsius,
+    Fahrenheit,
+}
+
+/// `[bar.weather]`: optional Open-Meteo weather settings (zero network requests
+/// unless `"weather"` is included in `bar.left`, `bar.center`, or `bar.right`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Weather {
+    /// Latitude in degrees (-90..90); falls back to `night.latitude` when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    /// Longitude in degrees (-180..180); falls back to `night.longitude` when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    /// Temperature display unit: `celsius` or `fahrenheit`.
+    pub unit: TempUnit,
+    /// Refresh interval in minutes (minimum 10).
+    pub interval: u32,
+}
+
+impl Default for Weather {
+    fn default() -> Self {
+        Self {
+            latitude: None,
+            longitude: None,
+            unit: TempUnit::Celsius,
+            interval: 30,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -824,6 +865,29 @@ fn wallpaper_seed(path: &str) -> Option<Color> {
 }
 
 impl Config {
+    /// Resolves `(latitude, longitude)` for `[bar.weather]`, falling back to
+    /// `[night]` coordinates when non-zero.
+    pub fn weather_coords(&self) -> Option<(f64, f64)> {
+        if let (Some(lat), Some(lon)) = (self.bar.weather.latitude, self.bar.weather.longitude)
+            && lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            return Some((lat, lon));
+        }
+        let (lat, lon) = (self.night.latitude, self.night.longitude);
+        if (lat != 0.0 || lon != 0.0)
+            && lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            return Some((lat, lon));
+        }
+        None
+    }
+
     /// The theme the shell draws with: the look and the motion asked for,
     /// the rest as it comes.
     pub fn theme(&self) -> Theme {
@@ -1242,6 +1306,8 @@ mod tests {
 
         let mut full = Config::default();
         full.look.accent = Some(Accent::Slot(9));
+        full.bar.weather.latitude = Some(0.0);
+        full.bar.weather.longitude = Some(0.0);
         full.idle.battery = IdleBattery {
             dim: Some(0),
             lock: Some(0),

@@ -311,6 +311,10 @@ impl crate::ipc::Answer for Bar {
                             "mem": self.system.mem_pct,
                             "temp": self.system.temp_c,
                         }),
+                        popup::Shows::Weather => json!({
+                            "weather": self.weather,
+                            "coords": self.config.weather_coords(),
+                        }),
                         popup::Shows::Media => json!({
                             "media": self.active_media().map(|p| json!({
                                 "name": p.name,

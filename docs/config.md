@@ -18,7 +18,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.height` | number | `40` | Bar height in logical pixels. |
 | `bar.margin` | number | `8` | Gap between the bar and screen edges in logical pixels. |
 | `bar.screens` | string[] | `[]` | Outputs to show the bar on, by connector or description, or `["*"]` for all connected monitors. Empty (or when none listed are connected) falls back to the main screen (built-in, else first). |
-| `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `title`, `media`, `clock`, `privacy`, `locks`, `units`, `system`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `clipboard`, `session`. |
+| `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `title`, `media`, `clock`, `weather`, `privacy`, `locks`, `units`, `system`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `clipboard`, `session`. |
 | `bar.center` | module[] | `["clock"]` | Modules in the center. |
 | `bar.right` | module[] | `["privacy", "units", "tray", "layout", "network", "sound", "battery", "control", "notifications"]` | Modules on the right. |
 | `bar.hover_switch` | bool | `true` | When a bar panel is open, hovering another module with a panel switches to it. |
@@ -36,6 +36,17 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.clock.date_format` | string | `"%a %-d %b"` | `strftime` format for the date. |
 | `bar.clock.week_numbers` | bool | `true` | Show ISO week numbers in the calendar popup. |
 | `bar.clock.calendars` | string[] | `[]` | Local `.ics` files or directories (e.g. `["~/.local/share/calendars"]`) whose events are marked and listed in the calendar popup. |
+
+### `[bar.weather]`
+
+Optional local weather module powered by Open-Meteo and cached in `$XDG_CACHE_HOME/yokoso/weather.json`. Makes zero network requests unless `"weather"` is placed on the bar.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bar.weather.latitude` | number | inherited | Optional geographic latitude (`-90` to `90`); falls back to `night.latitude` when unset. |
+| `bar.weather.longitude` | number | inherited | Optional geographic longitude (`-180` to `180`); falls back to `night.longitude` when unset. |
+| `bar.weather.unit` | `"celsius"` \| `"fahrenheit"` | `"celsius"` | Temperature display unit. |
+| `bar.weather.interval` | integer | `30` | Cache refresh interval in minutes (minimum `10`). |
 
 ### `[bar.tray]`
 

@@ -41,6 +41,8 @@ pub enum Shows {
     Units,
     /// System CPU, memory, temperature, and uptime details.
     System,
+    /// Current weather conditions and 4-day forecast.
+    Weather,
     /// The control center: a page of it or its tiles, and the part of the bar
     /// it grew from.
     Control { page: Option<&'static str>, part: String },
@@ -57,6 +59,7 @@ impl Shows {
             Self::History => "notifications".into(),
             Self::Units => "units".into(),
             Self::System => "system".into(),
+            Self::Weather => "weather".into(),
             Self::Control { part, .. } => part.clone(),
         }
     }
@@ -69,6 +72,7 @@ impl Shows {
             | (Self::History, Self::History)
             | (Self::Units, Self::Units)
             | (Self::System, Self::System)
+            | (Self::Weather, Self::Weather)
             | (Self::Control { .. }, Self::Control { .. }) => true,
             (Self::Menu { address: a, .. }, Self::Menu { address: b, .. }) => a == b,
             _ => false,

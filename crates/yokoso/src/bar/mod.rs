@@ -32,6 +32,7 @@ mod title;
 mod toasts;
 mod tray;
 mod units;
+mod weather;
 mod workspaces;
 
 use std::{cell::RefCell, collections::HashMap, time::Duration};
@@ -70,6 +71,7 @@ pub enum Message {
     Power(upower::Power),
     Net(nm::Net),
     Tailscale(crate::tailscale::Status),
+    Weather(Option<crate::weather::Report>),
     Airplane(bool),
     Sound(pw::Heard),
     Tray(sni::Said),
@@ -192,6 +194,9 @@ pub enum Msg {
     UnitLogs(usize),
     /// System monitor popup.
     SystemPopup,
+    /// Weather popup and manual refresh.
+    WeatherPopup,
+    WeatherRefresh,
     /// Copy the list of failed systemd units to the clipboard.
     CopyUnits,
     /// User-defined bar script module click / right-click.
@@ -326,6 +331,8 @@ pub struct Bar {
     net: nm::Net,
     tailscale: crate::tailscale::Status,
     tailscale_timer: Option<yokoso_ui::calloop::RegistrationToken>,
+    weather: Option<crate::weather::Report>,
+    weather_timer: Option<yokoso_ui::calloop::RegistrationToken>,
     /// Every radio blocked: airplane mode, as the system has it.
     airplane: bool,
     sound: pw::Sound,
@@ -489,6 +496,8 @@ impl Bar {
             net: nm::Net::default(),
             tailscale: crate::tailscale::Status::default(),
             tailscale_timer: None,
+            weather: None,
+            weather_timer: None,
             airplane: false,
             sound: pw::Sound::default(),
             using: Vec::new(),
@@ -617,7 +626,68 @@ impl Bar {
         bar.arm_system(ui);
         bar.arm_locks(ui);
         bar.arm_tailscale(ui);
+        bar.arm_weather(ui);
         bar.night_start(ui);
+    }
+
+    fn fetch_weather(&self, ui: &mut Ui<Self>, lat: f64, lon: f64) {
+        let sender = ui.sender();
+        let _ = std::thread::Builder::new().name("weather".into()).spawn(move || {
+            let _ = sender.send(Message::Weather(crate::weather::fetch(lat, lon)));
+        });
+    }
+
+    fn arm_weather(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.weather_timer.take() {
+            ui.handle().remove(token);
+        }
+        if !self.has_module(Module::Weather) {
+            return;
+        }
+        let Some((lat, lon)) = self.config.weather_coords() else {
+            self.weather = None;
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let interval_mins = self.config.bar.weather.interval.max(10);
+        let current_fresh = self
+            .weather
+            .as_ref()
+            .is_some_and(|r| r.is_fresh(lat, lon, interval_mins, now));
+        if !current_fresh {
+            if let Some(cached) = crate::weather::Report::load() {
+                let same_place = (cached.lat - lat).abs() < 0.05 && (cached.lon - lon).abs() < 0.05;
+                if cached.is_fresh(lat, lon, interval_mins, now) {
+                    self.weather = Some(cached);
+                } else {
+                    if same_place {
+                        self.weather = Some(cached);
+                    }
+                    self.fetch_weather(ui, lat, lon);
+                }
+            } else {
+                self.fetch_weather(ui, lat, lon);
+            }
+        }
+        let every = Duration::from_secs(u64::from(interval_mins) * 60);
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(every), move |_, _, app| {
+                if !app.shell.has_module(Module::Weather) {
+                    app.shell.weather_timer = None;
+                    return TimeoutAction::Drop;
+                }
+                if let Some((lat, lon)) = app.shell.config.weather_coords() {
+                    app.shell.fetch_weather(&mut app.ui, lat, lon);
+                }
+                let mins = app.shell.config.bar.weather.interval.max(10);
+                TimeoutAction::ToDuration(Duration::from_secs(u64::from(mins) * 60))
+            })
+        {
+            self.weather_timer = Some(token);
+        }
     }
 
     fn arm_tailscale(&mut self, ui: &mut Ui<Self>) {
@@ -991,6 +1061,9 @@ impl Bar {
                     );
                     let scripts_changed = config.bar.scripts != self.config.bar.scripts;
                     let tailscale_changed = config.bar.network.tailscale != self.config.bar.network.tailscale;
+                    let weather_changed = config.bar.weather != self.config.bar.weather
+                        || (config.night.latitude, config.night.longitude)
+                            != (self.config.night.latitude, self.config.night.longitude);
                     let modules_changed = config.bar.left != self.config.bar.left
                         || config.bar.center != self.config.bar.center
                         || config.bar.right != self.config.bar.right;
@@ -1046,6 +1119,9 @@ impl Bar {
                     if modules_changed {
                         self.arm_system(ui);
                         self.arm_locks(ui);
+                    }
+                    if modules_changed || weather_changed {
+                        self.arm_weather(ui);
                     }
                     let (time, date) = clock::says(&clock::now(), &self.config.bar.clock);
                     (self.time, self.date) = (time, date);
@@ -2223,6 +2299,16 @@ impl Bar {
                     self.show(ui, output, popup::Shows::System);
                 }
             }
+            Msg::WeatherPopup => {
+                if let Some(output) = output {
+                    self.show(ui, output, popup::Shows::Weather);
+                }
+            }
+            Msg::WeatherRefresh => {
+                if let Some((lat, lon)) = self.config.weather_coords() {
+                    self.fetch_weather(ui, lat, lon);
+                }
+            }
             Msg::UnitRestart(at) => {
                 if let Some(unit) = self.units.get(*at).cloned() {
                     let key = unit.key();
@@ -2894,6 +2980,13 @@ impl Bar {
                 &self.theme,
                 pad,
             )),
+            Module::Weather => Some(weather::part(
+                self.weather.as_ref(),
+                self.config.bar.weather.unit == crate::config::TempUnit::Fahrenheit,
+                self.open_part().as_deref() == Some("weather"),
+                &self.theme,
+                pad,
+            )),
             Module::Title => title::view(&self.niri, pad),
             Module::Locks => locks::view(self.locks, pad),
             Module::Session => Some(session::part(round, self.session.panel.open)),
@@ -3189,11 +3282,12 @@ const BTN_RIGHT: u32 = 0x111;
 const SLACK: Duration = Duration::from_millis(5);
 
 /// The keys the bar's parts are laid out by, for `msg dump`.
-const PART_KEYS: [&str; 14] = [
+const PART_KEYS: [&str; 15] = [
     "launcher",
     "workspaces",
     "media",
     "clock",
+    "weather",
     "privacy",
     "tray",
     "layout",
@@ -3243,6 +3337,7 @@ impl Shell for Bar {
             Message::Niri(_) => "niri",
             Message::Power(_) => "battery",
             Message::Net(_) | Message::Tailscale(_) => "network",
+            Message::Weather(_) => "weather",
             Message::Airplane(_) => "airplane",
             Message::Sound(_) => "sound",
             Message::Tray(_) => "tray",
@@ -3476,6 +3571,21 @@ impl Shell for Bar {
                         open.stale = true;
                         ui.dirty(Place::Popup(open.output));
                     }
+                }
+            }
+            Message::Weather(report) => {
+                if let Some(report) = report
+                    && self.weather.as_ref() != Some(&report)
+                {
+                    self.weather = Some(report);
+                    if let Some(open) = &mut self.popup
+                        && open.panel.open
+                        && matches!(open.shows, popup::Shows::Weather)
+                    {
+                        open.stale = true;
+                        ui.dirty(Place::Popup(open.output));
+                    }
+                    self.changed(ui);
                 }
             }
             Message::Airplane(airplane) => {
@@ -4209,6 +4319,12 @@ impl Shell for Bar {
                         &self.theme,
                     ),
                     popup::Shows::System => system::view(&self.system, &self.theme),
+                    popup::Shows::Weather => weather::view(
+                        self.weather.as_ref(),
+                        self.config.bar.weather.unit == crate::config::TempUnit::Fahrenheit,
+                        self.config.weather_coords().is_some(),
+                        &self.theme,
+                    ),
                     popup::Shows::Control { page, .. } => control::view(self, *page),
                 });
             if let Some(open) = &mut self.popup {
