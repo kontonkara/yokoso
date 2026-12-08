@@ -60,7 +60,14 @@ pub fn ink(battery: &Battery, theme: &Theme) -> Ink {
 }
 
 /// The part; None without a battery.
-pub fn view(power: &Power, show_label: bool, theme: &Theme, pad: Edges, on_click: Option<Msg>) -> Option<El<Msg>> {
+pub fn view(
+    power: &Power,
+    show_label: bool,
+    vertical: bool,
+    theme: &Theme,
+    pad: Edges,
+    on_click: Option<Msg>,
+) -> Option<El<Msg>> {
     let Power::Battery(battery) = power else {
         return None;
     };
@@ -73,10 +80,13 @@ pub fn view(power: &Power, show_label: bool, theme: &Theme, pad: Edges, on_click
     parts.push(El::battery(level, ink));
     if show_label {
         parts.push(
-            El::text(format!("{:.0}%", battery.percentage), Type::Body)
-                .weight(600.0)
-                .tabular()
-                .ink(ink),
+            El::text(
+                format!("{:.0}%", battery.percentage),
+                if vertical { Type::Small } else { Type::Body },
+            )
+            .weight(600.0)
+            .tabular()
+            .ink(ink),
         );
     }
     Some(

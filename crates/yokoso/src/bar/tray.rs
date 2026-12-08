@@ -4,7 +4,7 @@
 //! its menu, where it has only that), the middle button its second action,
 //! the right one its menu, the wheel scrolls it.
 
-use yokoso_ui::el::{Edges, El, Ink, Size};
+use yokoso_ui::el::{Align, Edges, El, Ink, Size};
 
 use super::Msg;
 use crate::{config::Tray, sni::Item};
@@ -29,7 +29,7 @@ pub fn visible<'a>(items: &'a [Item], config: &Tray) -> Vec<&'a Item> {
         .collect()
 }
 
-fn button(item: &Item, icon: f32, open: Option<&str>) -> El<Msg> {
+fn button(item: &Item, icon: f32, open: Option<&str>, vertical: bool) -> El<Msg> {
     let address = item.address.clone();
     let picture = match &item.icon {
         Some(picture) => El::picture(picture.clone()),
@@ -46,23 +46,36 @@ fn button(item: &Item, icon: f32, open: Option<&str>) -> El<Msg> {
         .find(|text| !text.is_empty())
         .cloned()
         .unwrap_or_default();
-    El::press(
-        0.0,
-        vec![picture.width(Size::Fixed(icon)).height(Size::Fixed(icon))],
-        Some(on_press),
-    )
-    .selected(open.and_then(|part| part.strip_prefix("tray:")) == Some(item.address.as_str()))
-    .on_middle(Msg::TraySecondary(address.clone()))
-    .on_secondary(Msg::TrayMenu(address.clone()))
-    .on_scroll(move |steps| Msg::TrayScroll(address.clone(), steps))
-    .key(("tray", item.address.as_str()))
-    .padding(Edges::all(6.0))
-    .height(Size::Fill(1.0))
-    .tooltip(about)
+    let pic = picture.width(Size::Fixed(icon)).height(Size::Fixed(icon));
+    let children = if vertical {
+        vec![El::column(0.0, vec![pic]).align(Align::Center).width(Size::Fill(1.0))]
+    } else {
+        vec![pic]
+    };
+    let btn = El::press(0.0, children, Some(on_press))
+        .selected(open.and_then(|part| part.strip_prefix("tray:")) == Some(item.address.as_str()))
+        .on_middle(Msg::TraySecondary(address.clone()))
+        .on_secondary(Msg::TrayMenu(address.clone()))
+        .on_scroll(move |steps| Msg::TrayScroll(address.clone(), steps))
+        .key(("tray", item.address.as_str()))
+        .padding(Edges::all(6.0));
+    let btn = if vertical {
+        btn.width(Size::Fill(1.0))
+    } else {
+        btn.height(Size::Fill(1.0))
+    };
+    btn.tooltip(about)
 }
 
 /// The part; None with nothing visible in the tray.
-pub fn view(items: &[Item], config: &Tray, drawer_open: bool, icon: f32, open: Option<&str>) -> Option<El<Msg>> {
+pub fn view(
+    items: &[Item],
+    config: &Tray,
+    drawer_open: bool,
+    icon: f32,
+    open: Option<&str>,
+    vertical: bool,
+) -> Option<El<Msg>> {
     let kept = visible(items, config);
     if kept.is_empty() {
         return None;
@@ -79,35 +92,55 @@ pub fn view(items: &[Item], config: &Tray, drawer_open: bool, icon: f32, open: O
             }
         }
         if !drawn.is_empty() {
-            shown.push(
-                El::press(
-                    0.0,
-                    vec![
-                        El::icon(if drawer_open { "chevron-right" } else { "chevron-left" }).ink(Ink::OnSurfaceVariant),
-                    ],
-                    Some(Msg::TrayDrawer),
-                )
-                .selected(drawer_open)
-                .key("tray:drawer")
-                .padding(Edges::all(6.0))
-                .height(Size::Fill(1.0))
-                .tooltip(if drawer_open { "Hide tray" } else { "Show tray" }),
-            );
+            let chevron = match (vertical, drawer_open) {
+                (false, true) => "chevron-right",
+                (false, false) => "chevron-left",
+                (true, true) => "chevron-down",
+                (true, false) => "chevron-up",
+            };
+            let arrow = El::icon(chevron).ink(Ink::OnSurfaceVariant);
+            let toggle = El::press(
+                0.0,
+                if vertical {
+                    vec![El::column(0.0, vec![arrow]).align(Align::Center).width(Size::Fill(1.0))]
+                } else {
+                    vec![arrow]
+                },
+                Some(Msg::TrayDrawer),
+            )
+            .selected(drawer_open)
+            .key("tray:drawer")
+            .padding(Edges::all(6.0));
+            let toggle = if vertical {
+                toggle.width(Size::Fill(1.0))
+            } else {
+                toggle.height(Size::Fill(1.0))
+            };
+            shown.push(toggle.tooltip(if drawer_open { "Hide tray" } else { "Show tray" }));
             if drawer_open {
                 for item in drawn {
-                    shown.push(button(item, icon, open).glide().roams());
+                    shown.push(button(item, icon, open, vertical).glide().roams());
                 }
             }
         }
         for item in pinned {
-            shown.push(button(item, icon, open));
+            shown.push(button(item, icon, open, vertical));
         }
     } else {
         for item in kept {
-            shown.push(button(item, icon, open));
+            shown.push(button(item, icon, open, vertical));
         }
     }
-    (!shown.is_empty()).then(|| El::row(2.0, shown).height(Size::Fill(1.0)).key("tray"))
+    (!shown.is_empty()).then(|| {
+        if vertical {
+            El::column(2.0, shown)
+                .align(Align::Center)
+                .width(Size::Fill(1.0))
+                .key("tray")
+        } else {
+            El::row(2.0, shown).height(Size::Fill(1.0)).key("tray")
+        }
+    })
 }
 
 #[cfg(test)]

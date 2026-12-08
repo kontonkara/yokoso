@@ -13,9 +13,9 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `bar.position` | `"top"` \| `"bottom"` | `"top"` | Screen edge the bar attaches to. |
+| `bar.position` | `"top"` \| `"bottom"` \| `"left"` \| `"right"` | `"top"` | Screen edge the bar attaches to (`left` and `right` switch the bar to vertical layout). |
 | `bar.look` | `"whole"` \| `"islands"` \| `"capsules"` | `"whole"` | Bar surface grouping: one continuous strip, separate left/center/right islands, or per-module capsules. |
-| `bar.height` | number | `40` | Bar height in logical pixels. |
+| `bar.height` | number | `40` | Bar thickness in logical pixels (height on top/bottom, width on left/right). |
 | `bar.margin` | number | `8` | Gap between the bar and screen edges in logical pixels. |
 | `bar.screens` | string[] | `[]` | Outputs to show the bar on, by connector or description, or `["*"]` for all connected monitors. Empty (or when none listed are connected) falls back to the main screen (built-in, else first). |
 | `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `title`, `media`, `clock`, `weather`, `privacy`, `locks`, `units`, `system`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `clipboard`, `session`. |

@@ -66,7 +66,6 @@ const MODULES: [(Module, &str); 20] = [
     (Module::Workspaces, "Workspaces"),
     (Module::Media, "Media"),
     (Module::Clock, "Clock"),
-    (Module::Weather, "Weather"),
     (Module::Privacy, "Privacy"),
     (Module::Tray, "Tray"),
     (Module::Layout, "Keyboard layout"),
@@ -82,6 +81,7 @@ const MODULES: [(Module, &str); 20] = [
     (Module::System, "System monitor"),
     (Module::Title, "Window title"),
     (Module::Locks, "Caps / Num lock"),
+    (Module::Weather, "Weather"),
 ];
 
 /// `module` taken from wherever it is in `places` and put in place `to`,
@@ -352,15 +352,20 @@ impl Settings {
             .show_value()
             .width(Size::Fixed(220.0))
         };
-        let mut groups = vec![
-            self.group(
-                "Place",
-                vec![
+        let mut groups =
+            vec![
+                self.group(
+                    "Place",
+                    vec![
                     self.setting(
                         POSITION,
                         "Edge",
-                        "At the top of the screen, or at the bottom.",
-                        self.choice(POSITION, &[("top", "Top"), ("bottom", "Bottom")], &word(&bar.position)),
+                        "Screen edge the bar attaches to (top, bottom, left, or right).",
+                        self.choice(
+                            POSITION,
+                            &[("top", "Top"), ("bottom", "Bottom"), ("left", "Left"), ("right", "Right")],
+                            &word(&bar.position),
+                        ),
                     ),
                     self.setting(
                         LOOK,
@@ -375,7 +380,7 @@ impl Settings {
                     self.setting(
                         HEIGHT,
                         "Height",
-                        "Logical pixels.",
+                        "Logical pixels (bar thickness: height on top/bottom, width on left/right).",
                         number(HEIGHT, bar.height, 24.0, 64.0, 1.0),
                     ),
                     self.setting(
@@ -406,318 +411,318 @@ impl Settings {
                     ),
                     self.setting_below(SCREENS, "Screens", "None chosen: the main one alone.", self.screens()),
                 ],
-            ),
-            self.group(
-                "Workspaces",
-                vec![
-                    self.setting(
-                        WS_APPS,
-                        "App icons",
-                        "Show application icons instead of abstract window blocks.",
-                        toggle(WS_APPS, bar.workspaces.apps),
-                    ),
-                    self.setting(
-                        WS_LABELS,
-                        "Labels",
-                        "Optional workspace number, roman numeral, or name beside windows.",
-                        self.choice(
+                ),
+                self.group(
+                    "Workspaces",
+                    vec![
+                        self.setting(
+                            WS_APPS,
+                            "App icons",
+                            "Show application icons instead of abstract window blocks.",
+                            toggle(WS_APPS, bar.workspaces.apps),
+                        ),
+                        self.setting(
                             WS_LABELS,
-                            &[
-                                ("none", "None"),
-                                ("numbers", "Numbers"),
-                                ("roman", "Roman"),
-                                ("names", "Names"),
-                            ],
-                            &word(&bar.workspaces.labels),
+                            "Labels",
+                            "Optional workspace number, roman numeral, or name beside windows.",
+                            self.choice(
+                                WS_LABELS,
+                                &[
+                                    ("none", "None"),
+                                    ("numbers", "Numbers"),
+                                    ("roman", "Roman"),
+                                    ("names", "Names"),
+                                ],
+                                &word(&bar.workspaces.labels),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WS_SHAPE,
-                        "Active indicator",
-                        "Shape of the active workspace highlight.",
-                        self.choice(
+                        self.setting(
                             WS_SHAPE,
-                            &[("round", "Rounded"), ("pill", "Pill"), ("bar", "Underline")],
-                            &word(&bar.workspaces.shape),
+                            "Active indicator",
+                            "Shape of the active workspace highlight.",
+                            self.choice(
+                                WS_SHAPE,
+                                &[("round", "Rounded"), ("pill", "Pill"), ("bar", "Underline")],
+                                &word(&bar.workspaces.shape),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WS_EMPTY,
-                        "Show empty",
-                        "Keep inactive empty workspaces visible on the bar.",
-                        toggle(WS_EMPTY, bar.workspaces.empty),
-                    ),
-                ],
-            ),
-            self.group(
-                "Parts",
-                vec![self.setting_of(
-                    SECTIONS[2].0,
-                    &[SECTIONS[0].0, SECTIONS[1].0, SECTIONS[2].0],
-                    "On the bar",
-                    "From its start to its end: drag a part, or move it with the arrows.",
-                    self.modules(),
-                    true,
-                )],
-            ),
-            self.group(
-                "Panels",
-                vec![
-                    self.setting(
-                        HOVER,
-                        "Switch on hover",
-                        "With a panel open, the pointer on another part opens its own.",
-                        toggle(HOVER, bar.hover_switch),
-                    ),
-                    self.setting(
-                        PANELS,
-                        "They open",
-                        "Out of their part, or down from the bar's edge.",
-                        self.choice(
+                        self.setting(
+                            WS_EMPTY,
+                            "Show empty",
+                            "Keep inactive empty workspaces visible on the bar.",
+                            toggle(WS_EMPTY, bar.workspaces.empty),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Parts",
+                    vec![self.setting_of(
+                        SECTIONS[2].0,
+                        &[SECTIONS[0].0, SECTIONS[1].0, SECTIONS[2].0],
+                        "On the bar",
+                        "From its start to its end: drag a part, or move it with the arrows.",
+                        self.modules(),
+                        true,
+                    )],
+                ),
+                self.group(
+                    "Panels",
+                    vec![
+                        self.setting(
+                            HOVER,
+                            "Switch on hover",
+                            "With a panel open, the pointer on another part opens its own.",
+                            toggle(HOVER, bar.hover_switch),
+                        ),
+                        self.setting(
                             PANELS,
-                            &[("grow", "Out of their part"), ("drop", "From the bar's edge")],
-                            &word(&bar.panels),
+                            "They open",
+                            "Out of their part, or down from the bar's edge.",
+                            self.choice(
+                                PANELS,
+                                &[("grow", "Out of their part"), ("drop", "From the bar's edge")],
+                                &word(&bar.panels),
+                            ),
                         ),
-                    ),
-                ],
-            ),
-            self.group(
-                "Wheel on empty space",
-                vec![
-                    self.setting(
-                        WHEEL_LEFT,
-                        "Left third",
-                        "Action when scrolling on empty space in the left third of the bar.",
-                        self.choice(
+                    ],
+                ),
+                self.group(
+                    "Wheel on empty space",
+                    vec![
+                        self.setting(
                             WHEEL_LEFT,
-                            &[
-                                ("none", "None"),
-                                ("volume", "Volume"),
-                                ("brightness", "Brightness"),
-                                ("workspaces", "Workspaces"),
-                                ("media", "Media"),
-                            ],
-                            &word(&bar.wheel.left),
+                            "Left third",
+                            "Action when scrolling on empty space in the left third of the bar.",
+                            self.choice(
+                                WHEEL_LEFT,
+                                &[
+                                    ("none", "None"),
+                                    ("volume", "Volume"),
+                                    ("brightness", "Brightness"),
+                                    ("workspaces", "Workspaces"),
+                                    ("media", "Media"),
+                                ],
+                                &word(&bar.wheel.left),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WHEEL_CENTER,
-                        "Center third",
-                        "Action when scrolling on empty space in the center third of the bar.",
-                        self.choice(
+                        self.setting(
                             WHEEL_CENTER,
-                            &[
-                                ("none", "None"),
-                                ("volume", "Volume"),
-                                ("brightness", "Brightness"),
-                                ("workspaces", "Workspaces"),
-                                ("media", "Media"),
-                            ],
-                            &word(&bar.wheel.center),
+                            "Center third",
+                            "Action when scrolling on empty space in the center third of the bar.",
+                            self.choice(
+                                WHEEL_CENTER,
+                                &[
+                                    ("none", "None"),
+                                    ("volume", "Volume"),
+                                    ("brightness", "Brightness"),
+                                    ("workspaces", "Workspaces"),
+                                    ("media", "Media"),
+                                ],
+                                &word(&bar.wheel.center),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WHEEL_RIGHT,
-                        "Right third",
-                        "Action when scrolling on empty space in the right third of the bar.",
-                        self.choice(
+                        self.setting(
                             WHEEL_RIGHT,
-                            &[
-                                ("none", "None"),
-                                ("volume", "Volume"),
-                                ("brightness", "Brightness"),
-                                ("workspaces", "Workspaces"),
-                                ("media", "Media"),
-                            ],
-                            &word(&bar.wheel.right),
+                            "Right third",
+                            "Action when scrolling on empty space in the right third of the bar.",
+                            self.choice(
+                                WHEEL_RIGHT,
+                                &[
+                                    ("none", "None"),
+                                    ("volume", "Volume"),
+                                    ("brightness", "Brightness"),
+                                    ("workspaces", "Workspaces"),
+                                    ("media", "Media"),
+                                ],
+                                &word(&bar.wheel.right),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WHEEL_BRIGHTNESS_STEP,
-                        "Brightness step",
-                        "Percent brightness changes per scroll notch.",
-                        number(WHEEL_BRIGHTNESS_STEP, bar.wheel.brightness_step, 1.0, 20.0, 1.0),
-                    ),
-                ],
-            ),
-            self.group(
-                "Clock",
-                vec![
-                    self.setting(
-                        CLOCK_FORMAT,
-                        "Time",
-                        "As strftime has it: %H:%M, %-I:%M %p.",
-                        self.typed_field(CLOCK_FORMAT, None, "%H:%M", Size::Fixed(160.0)),
-                    ),
-                    self.setting(
-                        CLOCK_SECONDS,
-                        "Seconds",
-                        "Show seconds when using the default %H:%M format.",
-                        toggle(CLOCK_SECONDS, bar.clock.seconds),
-                    ),
-                    self.setting(DATE, "Date", "The date beside the time.", toggle(DATE, bar.clock.date)),
-                    self.setting(
-                        DATE_FORMAT,
-                        "Date as",
-                        "As strftime has it: %a %-d %b.",
-                        self.typed_field(DATE_FORMAT, None, "%a %-d %b", Size::Fixed(160.0)),
-                    ),
-                    self.setting(
-                        CLOCK_WEEKS,
-                        "Week numbers",
-                        "Show ISO week numbers in the calendar popup.",
-                        toggle(CLOCK_WEEKS, bar.clock.week_numbers),
-                    ),
-                    self.setting_below(
-                        CLOCK_CALENDARS,
-                        "Local calendars",
-                        "Comma-separated .ics files or directories shown in the calendar popup.",
-                        self.typed_field(CLOCK_CALENDARS, None, "~/.local/share/calendars", Size::Fill(1.0)),
-                    ),
-                ],
-            ),
-            self.group(
-                "Weather",
-                vec![
-                    self.setting(
-                        WEATHER_UNIT,
-                        "Temperature unit",
-                        "Unit used by the optional weather module (Open-Meteo, cached on disk).",
-                        self.choice(
+                        self.setting(
+                            WHEEL_BRIGHTNESS_STEP,
+                            "Brightness step",
+                            "Percent brightness changes per scroll notch.",
+                            number(WHEEL_BRIGHTNESS_STEP, bar.wheel.brightness_step, 1.0, 20.0, 1.0),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Clock",
+                    vec![
+                        self.setting(
+                            CLOCK_FORMAT,
+                            "Time",
+                            "As strftime has it: %H:%M, %-I:%M %p.",
+                            self.typed_field(CLOCK_FORMAT, None, "%H:%M", Size::Fixed(160.0)),
+                        ),
+                        self.setting(
+                            CLOCK_SECONDS,
+                            "Seconds",
+                            "Show seconds when using the default %H:%M format.",
+                            toggle(CLOCK_SECONDS, bar.clock.seconds),
+                        ),
+                        self.setting(DATE, "Date", "The date beside the time.", toggle(DATE, bar.clock.date)),
+                        self.setting(
+                            DATE_FORMAT,
+                            "Date as",
+                            "As strftime has it: %a %-d %b.",
+                            self.typed_field(DATE_FORMAT, None, "%a %-d %b", Size::Fixed(160.0)),
+                        ),
+                        self.setting(
+                            CLOCK_WEEKS,
+                            "Week numbers",
+                            "Show ISO week numbers in the calendar popup.",
+                            toggle(CLOCK_WEEKS, bar.clock.week_numbers),
+                        ),
+                        self.setting_below(
+                            CLOCK_CALENDARS,
+                            "Local calendars",
+                            "Comma-separated .ics files or directories shown in the calendar popup.",
+                            self.typed_field(CLOCK_CALENDARS, None, "~/.local/share/calendars", Size::Fill(1.0)),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Weather",
+                    vec![
+                        self.setting(
                             WEATHER_UNIT,
-                            &[("celsius", "Celsius"), ("fahrenheit", "Fahrenheit")],
-                            &word(&bar.weather.unit),
+                            "Temperature unit",
+                            "Unit used by the optional weather module (Open-Meteo, cached on disk).",
+                            self.choice(
+                                WEATHER_UNIT,
+                                &[("celsius", "Celsius"), ("fahrenheit", "Fahrenheit")],
+                                &word(&bar.weather.unit),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        WEATHER_INTERVAL,
-                        "Refresh interval",
-                        "Minutes between Open-Meteo cache refreshes (minimum 10).",
-                        number(WEATHER_INTERVAL, bar.weather.interval as f32, 10.0, 120.0, 5.0),
-                    ),
-                    self.setting(
-                        WEATHER_LAT,
-                        "Latitude",
-                        "Optional latitude (-90..90); empty inherits Night Light latitude.",
-                        self.typed_field(WEATHER_LAT, None, "inherit night.latitude", Size::Fixed(160.0)),
-                    ),
-                    self.setting(
-                        WEATHER_LON,
-                        "Longitude",
-                        "Optional longitude (-180..180); empty inherits Night Light longitude.",
-                        self.typed_field(WEATHER_LON, None, "inherit night.longitude", Size::Fixed(160.0)),
-                    ),
-                ],
-            ),
-            self.group(
-                "Tray",
-                vec![
-                    self.setting(
-                        TRAY_DRAWER,
-                        "Tray drawer",
-                        "Keep unpinned tray icons behind a toggle button.",
-                        toggle(TRAY_DRAWER, bar.tray.drawer),
-                    ),
-                    self.setting(
-                        TRAY_PASSIVE,
-                        "Show passive items",
-                        "Include tray icons whose status is Passive.",
-                        toggle(TRAY_PASSIVE, bar.tray.passive),
-                    ),
-                    self.setting_below(
-                        TRAY_PINNED,
-                        "Pinned tray items",
-                        "Item IDs kept visible outside the tray drawer (comma-separated).",
-                        self.typed_field(TRAY_PINNED, None, "nm-applet, telegram-desktop", Size::Fill(1.0)),
-                    ),
-                    self.setting_below(
-                        TRAY_HIDDEN,
-                        "Hidden tray items",
-                        "Item IDs hidden completely from the tray (comma-separated).",
-                        self.typed_field(TRAY_HIDDEN, None, "spotify-client", Size::Fill(1.0)),
-                    ),
-                ],
-            ),
-            self.group(
-                "Labels and media",
-                vec![
-                    self.setting(
-                        BATTERY_LABEL,
-                        "Battery percentage",
-                        "When to show the charge percentage beside the battery icon.",
-                        self.choice(
+                        self.setting(
+                            WEATHER_INTERVAL,
+                            "Refresh interval",
+                            "Minutes between Open-Meteo cache refreshes (minimum 10).",
+                            number(WEATHER_INTERVAL, bar.weather.interval as f32, 10.0, 120.0, 5.0),
+                        ),
+                        self.setting(
+                            WEATHER_LAT,
+                            "Latitude",
+                            "Optional latitude (-90..90); empty inherits Night Light latitude.",
+                            self.typed_field(WEATHER_LAT, None, "inherit night.latitude", Size::Fixed(160.0)),
+                        ),
+                        self.setting(
+                            WEATHER_LON,
+                            "Longitude",
+                            "Optional longitude (-180..180); empty inherits Night Light longitude.",
+                            self.typed_field(WEATHER_LON, None, "inherit night.longitude", Size::Fixed(160.0)),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Tray",
+                    vec![
+                        self.setting(
+                            TRAY_DRAWER,
+                            "Tray drawer",
+                            "Keep unpinned tray icons behind a toggle button.",
+                            toggle(TRAY_DRAWER, bar.tray.drawer),
+                        ),
+                        self.setting(
+                            TRAY_PASSIVE,
+                            "Show passive items",
+                            "Include tray icons whose status is Passive.",
+                            toggle(TRAY_PASSIVE, bar.tray.passive),
+                        ),
+                        self.setting_below(
+                            TRAY_PINNED,
+                            "Pinned tray items",
+                            "Item IDs kept visible outside the tray drawer (comma-separated).",
+                            self.typed_field(TRAY_PINNED, None, "nm-applet, telegram-desktop", Size::Fill(1.0)),
+                        ),
+                        self.setting_below(
+                            TRAY_HIDDEN,
+                            "Hidden tray items",
+                            "Item IDs hidden completely from the tray (comma-separated).",
+                            self.typed_field(TRAY_HIDDEN, None, "spotify-client", Size::Fill(1.0)),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Labels and media",
+                    vec![
+                        self.setting(
                             BATTERY_LABEL,
-                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
-                            bar.battery.label.word(),
+                            "Battery percentage",
+                            "When to show the charge percentage beside the battery icon.",
+                            self.choice(
+                                BATTERY_LABEL,
+                                &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                                bar.battery.label.word(),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        SOUND_LABEL,
-                        "Volume percentage",
-                        "When to show the volume percentage beside the speaker icon.",
-                        self.choice(
+                        self.setting(
                             SOUND_LABEL,
-                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
-                            bar.sound.label.word(),
+                            "Volume percentage",
+                            "When to show the volume percentage beside the speaker icon.",
+                            self.choice(
+                                SOUND_LABEL,
+                                &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                                bar.sound.label.word(),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        NETWORK_LABEL,
-                        "Network name",
-                        "When to show the connected Wi-Fi SSID or link name beside the network icon.",
-                        self.choice(
+                        self.setting(
                             NETWORK_LABEL,
-                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
-                            bar.network.label.word(),
+                            "Network name",
+                            "When to show the connected Wi-Fi SSID or link name beside the network icon.",
+                            self.choice(
+                                NETWORK_LABEL,
+                                &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                                bar.network.label.word(),
+                            ),
                         ),
-                    ),
-                    self.setting(
-                        MEDIA_MAX_CHARS,
-                        "Media title length",
-                        "Maximum characters shown for the playing track on the bar.",
-                        number(MEDIA_MAX_CHARS, bar.media.max_chars as f32, 10.0, 80.0, 2.0),
-                    ),
-                ],
-            ),
-            self.group(
-                "Sound and network",
-                vec![
-                    self.setting(
-                        SOUND_STEP,
-                        "Wheel step",
-                        "Percent a notch of the wheel moves the volume.",
-                        number(SOUND_STEP, bar.sound.step, 1.0, 20.0, 1.0),
-                    ),
-                    self.setting(
-                        SOUND_MAX,
-                        "Loudest",
-                        "How far the wheel goes; past 100 is louder than made to be.",
-                        number(SOUND_MAX, bar.sound.max, 100.0, 150.0, 5.0),
-                    ),
-                    self.setting(
-                        NETWORK_TAILSCALE,
-                        "Tailscale status",
-                        "Poll local Tailscale status and show a quick toggle on the Wi-Fi page.",
-                        toggle(NETWORK_TAILSCALE, bar.network.tailscale),
-                    ),
-                    self.setting_below(
-                        VPN,
-                        "VPN connections",
-                        "Tunnels that count as a VPN, by name.",
-                        self.vpn(),
-                    ),
-                ],
-            ),
-            self.group(
-                "Custom scripts",
-                vec![self.setting_below(
+                        self.setting(
+                            MEDIA_MAX_CHARS,
+                            "Media title length",
+                            "Maximum characters shown for the playing track on the bar.",
+                            number(MEDIA_MAX_CHARS, bar.media.max_chars as f32, 10.0, 80.0, 2.0),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Sound and network",
+                    vec![
+                        self.setting(
+                            SOUND_STEP,
+                            "Wheel step",
+                            "Percent a notch of the wheel moves the volume.",
+                            number(SOUND_STEP, bar.sound.step, 1.0, 20.0, 1.0),
+                        ),
+                        self.setting(
+                            SOUND_MAX,
+                            "Loudest",
+                            "How far the wheel goes; past 100 is louder than made to be.",
+                            number(SOUND_MAX, bar.sound.max, 100.0, 150.0, 5.0),
+                        ),
+                        self.setting(
+                            NETWORK_TAILSCALE,
+                            "Tailscale status",
+                            "Poll local Tailscale status and show a quick toggle on the Wi-Fi page.",
+                            toggle(NETWORK_TAILSCALE, bar.network.tailscale),
+                        ),
+                        self.setting_below(
+                            VPN,
+                            "VPN connections",
+                            "Tunnels that count as a VPN, by name.",
+                            self.vpn(),
+                        ),
+                    ],
+                ),
+                self.group(
+                    "Custom scripts",
+                    vec![self.setting_below(
                     SCRIPTS,
                     "Script modules",
                     "Shell commands printing plain text or JSON {\"text\", \"tooltip\", \"icon\"} to show on the bar.",
                     self.bar_scripts(),
                 )],
-            ),
-        ];
+                ),
+            ];
         // What a click runs: for now, and out of the way.
         let mut advanced = vec![
             El::button(

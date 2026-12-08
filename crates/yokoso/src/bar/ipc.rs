@@ -404,6 +404,16 @@ impl crate::ipc::Answer for Bar {
                 // Put in after: one more key above is more than the macro
                 // can take in.
                 dump["polkit"] = self.auth.dump();
+                if let Some(bars) = dump.get_mut("bars").and_then(Value::as_array_mut) {
+                    for (entry, (_, surface)) in bars.iter_mut().zip(self.surfaces.iter()) {
+                        if let Some(obj) = entry.as_object_mut() {
+                            obj.insert(
+                                "weather".into(),
+                                json!(surface.tree.rect_of("weather").map(|r| [r.x, r.y, r.w, r.h])),
+                            );
+                        }
+                    }
+                }
                 dump
             }),
             Some(other) => Err(format!("no such command: {other}")),

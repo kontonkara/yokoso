@@ -463,8 +463,9 @@ pub struct Bar {
 /// The window's size, to try the bar beside the session.
 const WINDOW_WIDTH: u32 = 1280;
 
-/// How tall the strip for tooltips is: a line of them, and room.
+/// How tall the horizontal tooltip strip is, and how wide the vertical one is.
 const TIP_TALL: f32 = 32.0;
+const TIP_WIDE: f32 = 320.0;
 /// How long a toast stays pinned, the pointer off it: across the
 /// gap between two it is back.
 const RELEASE: f64 = 0.4;
@@ -1140,13 +1141,12 @@ impl Bar {
     /// a window's edges as it would float on a screen.
     fn rect(&self, place: Place, view: &View) -> Rect {
         match place {
-            Place::Screen(_) if self.config.bar.auto_hide => {
-                let y = match self.config.bar.position {
-                    Edge::Top => self.config.bar.margin,
-                    Edge::Bottom => 0.0,
-                };
-                Rect::new(0.0, y, view.width, self.config.bar.height)
-            }
+            Place::Screen(_) if self.config.bar.auto_hide => match self.config.bar.position {
+                Edge::Top => Rect::new(0.0, self.config.bar.margin, view.width, self.config.bar.height),
+                Edge::Bottom => Rect::new(0.0, 0.0, view.width, self.config.bar.height),
+                Edge::Left => Rect::new(self.config.bar.margin, 0.0, self.config.bar.height, view.height),
+                Edge::Right => Rect::new(0.0, 0.0, self.config.bar.height, view.height),
+            },
             Place::Screen(_)
             | Place::Popup(_)
             | Place::Catcher(..)
@@ -1161,7 +1161,11 @@ impl Bar {
             | Place::Session(_) => Rect::new(0.0, 0.0, view.width, view.height),
             Place::Window => {
                 let margin = self.config.bar.margin;
-                Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
+                if self.config.bar.position.is_vertical() {
+                    Rect::new(margin, margin, self.config.bar.height, view.height - 2.0 * margin)
+                } else {
+                    Rect::new(margin, margin, view.width - 2.0 * margin, self.config.bar.height)
+                }
             }
         }
     }
@@ -1345,30 +1349,77 @@ impl Bar {
     fn bar_on_screen(&self, output: OutputId) -> Option<Rect> {
         let (_, width, height) = self.screens.borrow().get(&output).cloned()?;
         let bar = &self.config.bar;
-        let y = match bar.position {
-            Edge::Top => bar.margin,
-            Edge::Bottom => height - bar.margin - bar.height,
+        let rect = match bar.position {
+            Edge::Top => Rect::new(bar.margin, bar.margin, width - 2.0 * bar.margin, bar.height),
+            Edge::Bottom => Rect::new(
+                bar.margin,
+                height - bar.margin - bar.height,
+                width - 2.0 * bar.margin,
+                bar.height,
+            ),
+            Edge::Left => Rect::new(bar.margin, bar.margin, bar.height, height - 2.0 * bar.margin),
+            Edge::Right => Rect::new(
+                width - bar.margin - bar.height,
+                bar.margin,
+                bar.height,
+                height - 2.0 * bar.margin,
+            ),
         };
-        Some(Rect::new(bar.margin, y, width - 2.0 * bar.margin, bar.height))
+        Some(rect)
+    }
+
+    /// Screen-space top-left origin of the bar layer surface on `output`.
+    pub(super) fn bar_surface_origin(&self, output: OutputId) -> Option<(f32, f32)> {
+        let bar = self.bar_on_screen(output)?;
+        let auto = self.config.bar.auto_hide;
+        let x = if auto && self.config.bar.position == Edge::Left {
+            0.0
+        } else {
+            bar.x
+        };
+        let y = if auto && self.config.bar.position == Edge::Top {
+            0.0
+        } else {
+            bar.y
+        };
+        Some((x, y))
+    }
+
+    /// Bar pill bounding rect in local surface coordinates on `output`.
+    fn bar_local_rect(&self, output: OutputId) -> Option<Rect> {
+        let (_, width, height) = self.screens.borrow().get(&output).cloned()?;
+        let bar = &self.config.bar;
+        let rect = match bar.position {
+            Edge::Top => Rect::new(
+                0.0,
+                if bar.auto_hide { bar.margin } else { 0.0 },
+                (width - 2.0 * bar.margin).max(0.0),
+                bar.height,
+            ),
+            Edge::Bottom => Rect::new(0.0, 0.0, (width - 2.0 * bar.margin).max(0.0), bar.height),
+            Edge::Left => Rect::new(
+                if bar.auto_hide { bar.margin } else { 0.0 },
+                0.0,
+                bar.height,
+                (height - 2.0 * bar.margin).max(0.0),
+            ),
+            Edge::Right => Rect::new(0.0, 0.0, bar.height, (height - 2.0 * bar.margin).max(0.0)),
+        };
+        Some(rect)
     }
 
     /// Where the part `key` of the bar on `output` is, on the screen.
     fn part_on_screen(&self, output: OutputId, key: &str) -> Option<Rect> {
-        let bar = self.bar_on_screen(output)?;
         if key == popup::HERE {
             return self.menu_here;
         }
+        let (ox, oy) = self.bar_surface_origin(output)?;
         let tree = &self.surfaces.get(&Place::Screen(output))?.tree;
         let rect = match key.strip_prefix("tray:") {
             Some(address) => tree.rect_of(("tray", address)),
             None => tree.rect_of(key),
         }?;
-        let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
-            rect.y
-        } else {
-            bar.y + rect.y
-        };
-        Some(Rect::new(bar.x + rect.x, y, rect.w, rect.h))
+        Some(Rect::new(ox + rect.x, oy + rect.y, rect.w, rect.h))
     }
 
     /// The tooltip strip as the bar on `output` wants it: there while a
@@ -1513,6 +1564,8 @@ impl Bar {
             let (anchor, margin) = match self.config.osd.position {
                 Edge::Top => (Anchor::TOP, (36, 0, 0, 0)),
                 Edge::Bottom => (Anchor::BOTTOM, (0, 0, 36, 0)),
+                Edge::Left => (Anchor::LEFT, (0, 0, 0, 36)),
+                Edge::Right => (Anchor::RIGHT, (0, 36, 0, 0)),
             };
             let spec = LayerSpec {
                 output,
@@ -1562,7 +1615,12 @@ impl Bar {
             crate::config::Corner::BottomRight => (Anchor::BOTTOM, Anchor::RIGHT),
         };
         let screen_h = self.screens.borrow().get(&output).map_or(1080.0, |&(_, _, h)| h);
-        let max_h = (screen_h - self.config.bar.height - self.config.bar.margin * 2.0).max(180.0) as u32;
+        let reserved_h = if self.config.bar.position.is_vertical() {
+            0.0
+        } else {
+            self.config.bar.height
+        };
+        let max_h = (screen_h - reserved_h - self.config.bar.margin * 2.0).max(180.0) as u32;
         let height = self.toasts_height.max(180).min(max_h);
         let spec = LayerSpec {
             output,
@@ -2918,6 +2976,7 @@ impl Bar {
     /// A part, as it shows on `place` now; None where it has nothing to show.
     fn module(&self, place: Place, module: Module) -> Option<El<Msg>> {
         let sizes = &self.theme.sizes;
+        let vertical = self.config.bar.position.is_vertical();
         // Room either side of a part with words; one of icons alone is as wide
         // as it is tall, a circle under the pointer, as close to the next as
         // the icons of a row are.
@@ -2931,12 +2990,28 @@ impl Bar {
             right: sizes.pad * 0.375,
             ..Edges::default()
         };
-        match module {
+        let built = match module {
             Module::Clock => {
-                let mut parts = vec![El::text(&self.time, Type::Body).weight(600.0).tabular().rolling()];
-                if let Some(date) = &self.date {
-                    parts.push(El::text(date, Type::Body).weight(500.0));
-                }
+                let mut parts: Vec<El<Msg>> = if vertical {
+                    let mut lines = Vec::new();
+                    for chunk in self.time.split(':') {
+                        for word in chunk.split_whitespace() {
+                            if !word.is_empty() {
+                                lines.push(El::text(word, Type::Body).weight(600.0).tabular().rolling());
+                            }
+                        }
+                    }
+                    if lines.is_empty() {
+                        lines.push(El::text(&self.time, Type::Body).weight(600.0).tabular().rolling());
+                    }
+                    lines
+                } else {
+                    let mut p = vec![El::text(&self.time, Type::Body).weight(600.0).tabular().rolling()];
+                    if let Some(date) = &self.date {
+                        p.push(El::text(date, Type::Body).weight(500.0));
+                    }
+                    p
+                };
                 if self.cal_timer.active() {
                     let ink = if self.cal_timer.running() {
                         yokoso_ui::el::Ink::Primary
@@ -2944,19 +3019,24 @@ impl Bar {
                         yokoso_ui::el::Ink::OnSurfaceVariant
                     };
                     parts.push(
-                        El::text(self.cal_timer.formatted(std::time::Instant::now()), Type::Label)
-                            .weight(700.0)
-                            .tabular()
-                            .ink(ink),
+                        El::text(
+                            self.cal_timer.formatted(std::time::Instant::now()),
+                            if vertical { Type::Small } else { Type::Label },
+                        )
+                        .weight(700.0)
+                        .tabular()
+                        .ink(ink),
                     );
                 }
-                Some(
-                    El::press(sizes.gap * 0.75, parts, Some(Msg::Calendar))
-                        .selected(self.open_part().as_deref() == Some("clock"))
-                        .key("clock")
-                        .padding(pad)
-                        .height(Size::Fill(1.0)),
-                )
+                let mut btn = El::press(sizes.gap * 0.75, parts, Some(Msg::Calendar))
+                    .selected(self.open_part().as_deref() == Some("clock"))
+                    .key("clock")
+                    .padding(pad)
+                    .height(Size::Fill(1.0));
+                if vertical && let Some(date) = &self.date {
+                    btn = btn.tooltip(format!("{} \u{b7} {date}", self.time));
+                }
+                Some(btn)
             }
             Module::Launcher => Some(
                 El::press(0.0, vec![El::icon("apps")], Some(Msg::Launcher))
@@ -2977,6 +3057,7 @@ impl Bar {
             Module::System => Some(system::part(
                 &self.system,
                 self.open_part().as_deref() == Some("system"),
+                vertical,
                 &self.theme,
                 pad,
             )),
@@ -2984,10 +3065,11 @@ impl Bar {
                 self.weather.as_ref(),
                 self.config.bar.weather.unit == crate::config::TempUnit::Fahrenheit,
                 self.open_part().as_deref() == Some("weather"),
+                vertical,
                 &self.theme,
                 pad,
             )),
-            Module::Title => title::view(&self.niri, pad),
+            Module::Title => (!vertical).then(|| title::view(&self.niri, pad)).flatten(),
             Module::Locks => locks::view(self.locks, pad),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
@@ -2996,6 +3078,7 @@ impl Bar {
                 battery::view(
                     &self.power,
                     show,
+                    vertical,
                     &self.theme,
                     if show { pad } else { round },
                     self.opens(module),
@@ -3016,6 +3099,7 @@ impl Bar {
                 self.active_media(),
                 self.open_part().as_deref() == Some("media"),
                 self.config.bar.media.max_chars,
+                vertical,
                 &self.theme,
                 pad,
             ),
@@ -3040,19 +3124,21 @@ impl Bar {
                 self.tray_drawer,
                 self.theme.sizes.icon,
                 self.open_part().as_deref(),
+                vertical,
             ),
             Module::Sound => {
                 let show = self.show_label(place, self.config.bar.sound.label, "sound");
                 Some(sound::view(
                     &self.sound,
                     show,
+                    vertical,
                     &self.theme,
                     if show { pad } else { round },
                     self.opens(module),
                 ))
             }
             Module::Network => {
-                let show = self.show_label(place, self.config.bar.network.label, "network");
+                let show = !vertical && self.show_label(place, self.config.bar.network.label, "network");
                 let ts = self.config.bar.network.tailscale.then_some(&self.tailscale);
                 Some(network::view(
                     &network::flying(&self.net, self.airplane),
@@ -3072,9 +3158,15 @@ impl Bar {
                     width,
                     &self.config.bar.workspaces,
                     &self.ws_icons,
+                    vertical,
                     &self.theme,
                 )
             }
+        }?;
+        if vertical && !matches!(module, Module::Workspaces | Module::Tray) {
+            Some(fit_vertical(built, 6.0))
+        } else {
+            Some(built)
         }
     }
 
@@ -3082,6 +3174,7 @@ impl Bar {
     /// middle in the middle however long the others are.
     fn view(&self, place: Place) -> El<Msg> {
         let bar = &self.config.bar;
+        let vertical = bar.position.is_vertical();
         let gap = match bar.look {
             crate::config::BarLook::Capsules => self.theme.sizes.gap.max(10.0),
             _ => self.theme.sizes.gap / 3.0,
@@ -3102,17 +3195,15 @@ impl Bar {
                 .filter(|s| s.section == section && !s.name.is_empty())
                 .filter_map(|s| {
                     let out = self.script_outputs.get(&s.name)?;
-                    Some(
-                        scripts::view(
-                            &s.name,
-                            out,
-                            !s.on_click.trim().is_empty(),
-                            !s.on_right_click.trim().is_empty(),
-                            pad,
-                        )
-                        .glide()
-                        .roams(),
-                    )
+                    let part = scripts::view(
+                        &s.name,
+                        out,
+                        !s.on_click.trim().is_empty(),
+                        !s.on_right_click.trim().is_empty(),
+                        pad,
+                    );
+                    let part = if vertical { fit_vertical(part, 6.0) } else { part };
+                    Some(part.glide().roams())
                 })
                 .collect()
         };
@@ -3121,9 +3212,64 @@ impl Bar {
         let mut center = parts(&bar.center);
         center.extend(script_parts(crate::config::BarSection::Center));
         let mut right = Vec::new();
-        right.extend(capture::part(self.shot.recording.as_ref(), &self.theme).map(|part| part.glide().roams()));
+        right.extend(capture::part(self.shot.recording.as_ref(), &self.theme).map(|part| {
+            let part = if vertical { fit_vertical(part, 6.0) } else { part };
+            part.glide().roams()
+        }));
         right.extend(script_parts(crate::config::BarSection::Right));
         right.extend(parts(&bar.right));
+
+        if vertical {
+            let left_slot = El::column(
+                0.0,
+                if left.is_empty() {
+                    vec![El::spacer().height(Size::Fill(1.0))]
+                } else {
+                    vec![
+                        El::column(gap, left)
+                            .align(Align::Center)
+                            .width(Size::Fill(1.0))
+                            .key("island:left"),
+                        El::spacer().height(Size::Fill(1.0)),
+                    ]
+                },
+            )
+            .align(Align::Center)
+            .width(Size::Fill(1.0))
+            .height(Size::Fill(1.0));
+
+            let center_slot = if center.is_empty() {
+                El::column(0.0, Vec::new()).width(Size::Fill(1.0))
+            } else {
+                El::column(gap, center)
+                    .align(Align::Center)
+                    .width(Size::Fill(1.0))
+                    .key("island:center")
+            };
+
+            let right_slot = El::column(
+                0.0,
+                if right.is_empty() {
+                    vec![El::spacer().height(Size::Fill(1.0))]
+                } else {
+                    vec![
+                        El::spacer().height(Size::Fill(1.0)),
+                        El::column(gap, right)
+                            .align(Align::Center)
+                            .width(Size::Fill(1.0))
+                            .key("island:right"),
+                    ]
+                },
+            )
+            .align(Align::Center)
+            .width(Size::Fill(1.0))
+            .height(Size::Fill(1.0));
+
+            return El::column(0.0, vec![left_slot, center_slot, right_slot])
+                .align(Align::Center)
+                .padding(Edges::all(4.0))
+                .fill();
+        }
 
         let left_slot = El::row(
             0.0,
@@ -3179,14 +3325,25 @@ impl Bar {
     /// Background pill rectangles for the bar on `key`, respecting `bar.look`
     /// (`whole`, `islands`, or `capsules`).
     fn bar_rects(&self, key: Place, bar_rect: Rect) -> Vec<Rect> {
-        let clamp_pill = |r: Rect, pad_x: f32| -> Option<Rect> {
-            if r.w < 1.0 {
-                return None;
+        let vertical = self.config.bar.position.is_vertical();
+        let clamp_pill = |r: Rect, pad: f32| -> Option<Rect> {
+            if vertical {
+                if r.h < 1.0 {
+                    return None;
+                }
+                let top = (r.y - pad).max(bar_rect.y);
+                let bottom = (r.bottom() + pad).min(bar_rect.bottom());
+                let h = (bottom - top).max(0.0);
+                (h >= 2.0).then(|| Rect::new(bar_rect.x, top, bar_rect.w, h))
+            } else {
+                if r.w < 1.0 {
+                    return None;
+                }
+                let left = (r.x - pad).max(bar_rect.x);
+                let right = (r.right() + pad).min(bar_rect.right());
+                let w = (right - left).max(0.0);
+                (w >= 2.0).then(|| Rect::new(left, bar_rect.y, w, bar_rect.h))
             }
-            let left = (r.x - pad_x).max(bar_rect.x);
-            let right = (r.right() + pad_x).min(bar_rect.right());
-            let w = (right - left).max(0.0);
-            (w >= 2.0).then(|| Rect::new(left, bar_rect.y, w, bar_rect.h))
         };
         match self.config.bar.look {
             crate::config::BarLook::Whole => vec![bar_rect],
@@ -3210,6 +3367,50 @@ impl Bar {
                     .filter_map(|r| clamp_pill(r, 3.0))
                     .collect()
             }
+        }
+    }
+}
+
+/// Adapts a horizontal bar pill element (`Press`, `Row`, or `Tooltip`) for a
+/// vertical bar: stacks children in a centered column filling the bar's width.
+fn fit_vertical(mut el: El<Msg>, pad_y: f32) -> El<Msg> {
+    match &mut el.kind {
+        yokoso_ui::el::Kind::Tooltip { .. } => {
+            el.height = Size::Hug;
+            el.width = Size::Fill(1.0);
+            for child in &mut el.children {
+                *child = fit_vertical(std::mem::replace(child, El::spacer()), pad_y);
+            }
+            el
+        }
+        yokoso_ui::el::Kind::Row { gap, .. } => {
+            let g = *gap;
+            let children: Vec<El<Msg>> = std::mem::take(&mut el.children)
+                .into_iter()
+                .map(|child| fit_vertical(child, pad_y))
+                .collect();
+            el.kind = yokoso_ui::el::Kind::Column {
+                gap: g,
+                align: Align::Center,
+            };
+            el.children = children;
+            el.height = Size::Hug;
+            el.width = Size::Fill(1.0);
+            el
+        }
+        yokoso_ui::el::Kind::Press(press) => {
+            el.height = Size::Hug;
+            el.width = Size::Fill(1.0);
+            el.padding = Edges::xy(2.0, pad_y);
+            let gap = press.gap.min(3.0);
+            let children = std::mem::take(&mut el.children);
+            el.children = vec![El::column(gap, children).align(Align::Center).width(Size::Fill(1.0))];
+            el
+        }
+        _ => {
+            el.height = Size::Hug;
+            el.width = Size::Fill(1.0);
+            el
         }
     }
 }
@@ -3834,31 +4035,49 @@ impl Shell for Bar {
             return self.overlays(outputs);
         }
         if self.window {
+            let size = if bar.position.is_vertical() {
+                ((bar.height + 2.0 * bar.margin) as u32, 720)
+            } else {
+                (WINDOW_WIDTH, (bar.height + 2.0 * bar.margin) as u32)
+            };
             let spec = WindowSpec {
                 title: "yokoso bar".into(),
                 app_id: "yokoso".into(),
-                size: (WINDOW_WIDTH, (bar.height + 2.0 * bar.margin) as u32),
+                size,
             };
             return vec![(Place::Window, Spec::Window(spec))];
         }
         let margin = bar.margin.round() as i32;
-        let (edge, margins, height, exclusive_zone) = if bar.auto_hide {
-            let edge = match bar.position {
-                Edge::Top => Anchor::TOP,
-                Edge::Bottom => Anchor::BOTTOM,
-            };
-            (
-                edge,
-                (0, margin, 0, margin),
-                (bar.height + bar.margin).round() as u32,
-                0,
-            )
+        let thick = bar.height.round() as u32;
+        let auto_thick = (bar.height + bar.margin).round() as u32;
+        let edge = match bar.position {
+            Edge::Top => Anchor::TOP,
+            Edge::Bottom => Anchor::BOTTOM,
+            Edge::Left => Anchor::LEFT,
+            Edge::Right => Anchor::RIGHT,
+        };
+        let (anchor, margins, size, exclusive_zone) = if bar.position.is_vertical() {
+            let anchor = edge | Anchor::TOP | Anchor::BOTTOM;
+            if bar.auto_hide {
+                (anchor, (margin, 0, margin, 0), (auto_thick, 0), 0)
+            } else {
+                let margins = match bar.position {
+                    Edge::Left => (margin, 0, margin, margin),
+                    _ => (margin, margin, margin, 0),
+                };
+                (anchor, margins, (thick, 0), thick as i32)
+            }
         } else {
-            let (edge, margins) = match bar.position {
-                Edge::Top => (Anchor::TOP, (margin, margin, 0, margin)),
-                Edge::Bottom => (Anchor::BOTTOM, (0, margin, margin, margin)),
-            };
-            (edge, margins, bar.height.round() as u32, bar.height.round() as i32)
+            let anchor = edge | Anchor::LEFT | Anchor::RIGHT;
+            if bar.auto_hide {
+                (anchor, (0, margin, 0, margin), (0, auto_thick), 0)
+            } else {
+                let margins = match bar.position {
+                    Edge::Top => (margin, margin, 0, margin),
+                    _ => (0, margin, margin, margin),
+                };
+                (anchor, margins, (0, thick), thick as i32)
+            }
         };
         let mut all: Vec<(Place, Spec)> = chosen(outputs, &bar.screens)
             .into_iter()
@@ -3866,8 +4085,8 @@ impl Shell for Bar {
                 let spec = LayerSpec {
                     output: output.id,
                     layer: Layer::Top,
-                    anchor: edge | Anchor::LEFT | Anchor::RIGHT,
-                    size: (0, height),
+                    anchor,
+                    size,
                     margin: margins,
                     exclusive_zone,
                     keyboard: KeyboardInteractivity::None,
@@ -3965,11 +4184,16 @@ impl Shell for Bar {
         if let Some(output) = self.tip
             && all.iter().any(|(place, _)| *place == Place::Screen(output))
         {
+            let (tip_anchor, tip_size) = if bar.position.is_vertical() {
+                (edge | Anchor::TOP | Anchor::BOTTOM, (TIP_WIDE as u32, 0))
+            } else {
+                (edge | Anchor::LEFT | Anchor::RIGHT, (0, TIP_TALL as u32))
+            };
             let spec = LayerSpec {
                 output,
                 layer: Layer::Overlay,
-                anchor: edge | Anchor::LEFT | Anchor::RIGHT,
-                size: (0, TIP_TALL as u32),
+                anchor: tip_anchor,
+                size: tip_size,
                 margin: (0, 0, 0, 0),
                 exclusive_zone: 0,
                 keyboard: KeyboardInteractivity::None,
@@ -4060,19 +4284,13 @@ impl Shell for Bar {
             if self.config.bar.hover_switch
                 && self.popup.is_some()
                 && let Input::PointerEnter { x, y } | Input::PointerMove { x, y } = input
-                && let Some(bar) = self.bar_on_screen(output)
+                && let Some((ox, oy)) = self.bar_surface_origin(output)
+                && let Some(msg) = self.switch_to(output, ox + *x, oy + *y)
             {
-                let shift_y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
-                    0.0
-                } else {
-                    bar.y
-                };
-                if let Some(msg) = self.switch_to(output, bar.x + *x, shift_y + *y) {
-                    self.act(ui, key, &msg);
-                }
+                self.act(ui, key, &msg);
             }
         }
-        // Scroll wheel on empty bar space: configurable per left/center/right third.
+        // Scroll wheel on empty bar space: configurable per start/center/end third.
         if let Input::Scroll(scroll) = input
             && response.messages.is_empty()
             && !scroll.stop
@@ -4083,15 +4301,22 @@ impl Shell for Bar {
                 -scroll.y / 15.0
             };
             if steps.abs() > 0.01 {
-                let width = self
+                let vertical = self.config.bar.position.is_vertical();
+                let (pos, span) = self
                     .surfaces
                     .get(&key)
                     .and_then(|surface| surface.tree.nodes().first())
-                    .map_or(0.0, |node| node.rect.w);
-                if width > 0.0 {
-                    let action = if scroll.x < width / 3.0 {
+                    .map_or((0.0, 0.0), |node| {
+                        if vertical {
+                            (scroll.y, node.rect.h)
+                        } else {
+                            (scroll.x, node.rect.w)
+                        }
+                    });
+                if span > 0.0 {
+                    let action = if pos < span / 3.0 {
                         self.config.bar.wheel.left
-                    } else if scroll.x > width * 2.0 / 3.0 {
+                    } else if pos > span * 2.0 / 3.0 {
                         self.config.bar.wheel.right
                     } else {
                         self.config.bar.wheel.center
@@ -4251,7 +4476,12 @@ impl Shell for Bar {
                 notes.get(&id).map(|n| toasts::view(n, draft, theme))
             });
             let screen_h = self.screens.borrow().get(&output).map_or(view.height, |&(_, _, h)| h);
-            let max_h = (screen_h - self.config.bar.height - self.config.bar.margin * 2.0).max(180.0) as u32;
+            let reserved_h = if self.config.bar.position.is_vertical() {
+                0.0
+            } else {
+                self.config.bar.height
+            };
+            let max_h = (screen_h - reserved_h - self.config.bar.margin * 2.0).max(180.0) as u32;
             let wanted = (self.toasts.stack_height().ceil() as u32).clamp(120, max_h);
             let should_resize = wanted > self.toasts_height || (wanted < self.toasts_height && !self.toasts.moving());
             if should_resize {
@@ -4331,9 +4561,20 @@ impl Shell for Bar {
                 if let Some(content) = content {
                     open.panel.set(content);
                     open.stale = false;
-                    let max_h = (screen.1 - self.config.bar.height - self.config.bar.margin * 3.0).max(80.0);
-                    let top = self.config.bar.position == Edge::Top;
-                    open.panel.fit_height(max_h, top, view.scale, text, &self.theme);
+                    let edge = self.config.bar.position;
+                    let max_h = if edge.is_vertical() {
+                        (screen.1 - self.config.bar.margin * 2.0).max(80.0)
+                    } else {
+                        (screen.1 - self.config.bar.height - self.config.bar.margin * 3.0).max(80.0)
+                    };
+                    open.panel.fit_height(
+                        max_h,
+                        edge,
+                        (self.config.bar.margin, screen.1 - self.config.bar.margin),
+                        view.scale,
+                        text,
+                        &self.theme,
+                    );
                     let wanted = popup::tight_box(open.button.union(&open.panel.target()), screen);
                     if wanted != open.bounds
                         && let Some(sender) = &self.ui_sender
@@ -4457,11 +4698,12 @@ impl Shell for Bar {
             // is: its side margin across, its edge along.
             if let Some(surface) = self.surfaces.get(&Place::Screen(output)) {
                 let bar = &self.config.bar;
-                let dy = match bar.position {
-                    Edge::Top => -bar.height,
-                    Edge::Bottom => TIP_TALL,
-                };
-                surface.tree.paint_tips(frame, theme, bar.margin, dy);
+                match bar.position {
+                    Edge::Top => surface.tree.paint_tips(frame, theme, bar.margin, -bar.height),
+                    Edge::Bottom => surface.tree.paint_tips(frame, theme, bar.margin, TIP_TALL),
+                    Edge::Left => surface.tree.paint_tips_side(frame, theme, true, bar.margin),
+                    Edge::Right => surface.tree.paint_tips_side(frame, theme, false, bar.margin),
+                }
             }
             return;
         }
@@ -4479,31 +4721,46 @@ impl Shell for Bar {
         let rect = self.rect(key, &view);
         if reveal < 0.999 {
             let travel = self.config.bar.height + self.config.bar.margin;
-            let dy = match self.config.bar.position {
-                Edge::Top => -(1.0 - reveal) * travel,
-                Edge::Bottom => (1.0 - reveal) * travel,
+            let (dx, dy) = match self.config.bar.position {
+                Edge::Top => (0.0, -(1.0 - reveal) * travel),
+                Edge::Bottom => (0.0, (1.0 - reveal) * travel),
+                Edge::Left => (-(1.0 - reveal) * travel, 0.0),
+                Edge::Right => ((1.0 - reveal) * travel, 0.0),
             };
-            frame.set_offset(0.0, dy);
+            frame.set_offset(dx, dy);
             frame.alpha(reveal);
         }
         let bg = theme.colors.surface_container.alpha(self.bar_alpha());
         for pill in self.bar_rects(key, rect) {
-            frame.fill(pill, theme.sizes.radius.min(pill.h / 2.0), bg);
+            frame.fill(pill, theme.sizes.radius.min(pill.h / 2.0).min(pill.w / 2.0), bg);
         }
         surface.tree.paint(frame, theme);
         if let Some(springs) = &surface.frame {
             let [x, y, w, h] = springs.map(|spring| spring.value);
             let at = Rect::new(x, y, w, h);
+            let min_half = (h / 2.0).min(w / 2.0);
             match self.config.bar.workspaces.shape {
                 crate::config::WorkspaceShape::Round => {
-                    frame.ring(at, (h / 2.0).min(theme.sizes.radius), 1.5, theme.colors.primary);
+                    frame.ring(at, min_half.min(theme.sizes.radius), 1.5, theme.colors.primary);
                 }
                 crate::config::WorkspaceShape::Pill => {
-                    frame.ring(at, h / 2.0, 1.5, theme.colors.primary);
+                    frame.ring(at, min_half, 1.5, theme.colors.primary);
                 }
                 crate::config::WorkspaceShape::Bar => {
-                    let inset = 4.0f32.min(w * 0.25);
-                    let line = Rect::new(x + inset, y + h - 2.5, (w - 2.0 * inset).max(2.0), 2.5);
+                    let line = match self.config.bar.position {
+                        Edge::Left => {
+                            let inset = 4.0f32.min(h * 0.25);
+                            Rect::new(x, y + inset, 2.5, (h - 2.0 * inset).max(2.0))
+                        }
+                        Edge::Right => {
+                            let inset = 4.0f32.min(h * 0.25);
+                            Rect::new(x + w - 2.5, y + inset, 2.5, (h - 2.0 * inset).max(2.0))
+                        }
+                        Edge::Top | Edge::Bottom => {
+                            let inset = 4.0f32.min(w * 0.25);
+                            Rect::new(x + inset, y + h - 2.5, (w - 2.0 * inset).max(2.0), 2.5)
+                        }
+                    };
                     frame.fill(line, 1.25, theme.colors.primary);
                 }
             }
@@ -4559,14 +4816,7 @@ impl Shell for Bar {
         if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.999) {
             return None;
         }
-        let (_, width, _) = self.screens.borrow().get(&output).cloned()?;
-        let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
-            self.config.bar.margin
-        } else {
-            0.0
-        };
-        let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
-        let bar_rect = Rect::new(0.0, y, bar_w, self.config.bar.height);
+        let bar_rect = self.bar_local_rect(output)?;
         let mut out = Vec::new();
         for pill in self.bar_rects(key, bar_rect) {
             let r = self.theme.sizes.radius.min(pill.h / 2.0).min(pill.w / 2.0).ceil();
@@ -4590,6 +4840,8 @@ impl Shell for Bar {
                     Some(bar) if self.bar_revealed(output) => match self.config.bar.position {
                         Edge::Top => Rect::new(0.0, bar.bottom(), width, (height - bar.bottom()).max(0.0)),
                         Edge::Bottom => Rect::new(0.0, 0.0, width, bar.y.max(0.0)),
+                        Edge::Left => Rect::new(bar.right(), 0.0, (width - bar.right()).max(0.0), height),
+                        Edge::Right => Rect::new(0.0, 0.0, bar.x.max(0.0), height),
                     },
                     _ => Rect::new(0.0, 0.0, width, height),
                 };
@@ -4601,13 +4853,19 @@ impl Shell for Bar {
                 Some(popup::outside_rects(Rect::new(0.0, 0.0, width, height), hole))
             }
             Place::Screen(output) if self.config.bar.auto_hide && !self.bar_revealed(output) => {
-                let width = self.screens.borrow().get(&output).map_or(10_000.0, |(_, w, _)| *w);
-                let strip_h = self.config.bar.height + self.config.bar.margin;
-                let y = match self.config.bar.position {
-                    Edge::Top => 0.0,
-                    Edge::Bottom => (strip_h - 2.0).max(0.0),
+                let (width, height) = self
+                    .screens
+                    .borrow()
+                    .get(&output)
+                    .map_or((10_000.0, 10_000.0), |(_, w, h)| (*w, *h));
+                let strip = self.config.bar.height + self.config.bar.margin;
+                let trigger = match self.config.bar.position {
+                    Edge::Top => Rect::new(0.0, 0.0, width, 2.0),
+                    Edge::Bottom => Rect::new(0.0, (strip - 2.0).max(0.0), width, 2.0),
+                    Edge::Left => Rect::new(0.0, 0.0, 2.0, height),
+                    Edge::Right => Rect::new((strip - 2.0).max(0.0), 0.0, 2.0, height),
                 };
-                Some(vec![Rect::new(0.0, y, width, 2.0)])
+                Some(vec![trigger])
             }
             _ => None,
         }
@@ -4628,18 +4886,11 @@ impl Shell for Bar {
                 if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.99) {
                     return None;
                 }
-                let (_, width, _) = self.screens.borrow().get(&output).cloned()?;
-                let y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
-                    self.config.bar.margin
-                } else {
-                    0.0
-                };
-                let bar_w = (width - 2.0 * self.config.bar.margin).max(0.0);
-                let bar_rect = Rect::new(0.0, y, bar_w, self.config.bar.height);
+                let bar_rect = self.bar_local_rect(output)?;
                 let pills: Vec<(Rect, f32)> = self
                     .bar_rects(key, bar_rect)
                     .into_iter()
-                    .map(|pill| (pill, radius.min(pill.h / 2.0)))
+                    .map(|pill| (pill, radius.min(pill.h / 2.0).min(pill.w / 2.0)))
                     .collect();
                 (!pills.is_empty()).then_some(pills)
             }

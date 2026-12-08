@@ -559,6 +559,21 @@ impl<M: Clone> Tree<M> {
         }
     }
 
+    /// Tooltips on a vertical side strip beside a left or right vertical bar.
+    pub fn paint_tips_side(&self, frame: &mut Frame, theme: &Theme, from_left: bool, dy: f32) {
+        let view = frame.view();
+        let bounds = Rect::new(0.0, 0.0, view.width, view.height);
+        for node in self.nodes.iter().filter(|node| node.role == Role::Tooltip) {
+            if let (Some(state), Some([paragraph, ..])) = (
+                self.states.get(&node.id),
+                self.paragraphs.get(&node.id).map(Vec::as_slice),
+            ) {
+                let rect = Rect::new(node.rect.x, node.rect.y + dy, node.rect.w, node.rect.h);
+                kinds::paint_tooltip_side(rect, bounds, from_left, state, paragraph, frame, theme);
+            }
+        }
+    }
+
     /// How many tooltips show now, more than half faded in.
     pub fn tooltips_shown(&self) -> usize {
         self.nodes

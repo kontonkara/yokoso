@@ -14,7 +14,14 @@ use crate::weather::{self, Report};
 pub const WIDTH: f32 = 280.0;
 
 /// Bar pill: icon + temperature (`18°`).
-pub fn part(report: Option<&Report>, fahrenheit: bool, open: bool, theme: &Theme, pad: Edges) -> El<Msg> {
+pub fn part(
+    report: Option<&Report>,
+    fahrenheit: bool,
+    open: bool,
+    vertical: bool,
+    theme: &Theme,
+    pad: Edges,
+) -> El<Msg> {
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.55));
     let (icon_name, label, tip) = match report {
         Some(r) => {
@@ -37,7 +44,7 @@ pub fn part(report: Option<&Report>, fahrenheit: bool, open: bool, theme: &Theme
         5.0,
         vec![
             El::icon(icon_name).ink(if report.is_some() { Ink::OnSurface } else { faint }),
-            El::text(label, Type::Body)
+            El::text(label, if vertical { Type::Small } else { Type::Body })
                 .weight(600.0)
                 .tabular()
                 .ink(if report.is_some() { Ink::OnSurface } else { faint }),

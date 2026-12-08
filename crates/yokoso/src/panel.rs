@@ -261,8 +261,16 @@ impl<M: Clone> Panel<M> {
 
     /// Adjusts the open panel's target height to match its content's measured
     /// natural height (clamped to `max_height`), keeping bottom-bar panels
-    /// anchored to the bar.
-    pub fn fit_height(&mut self, max_height: f32, top: bool, scale: f32, text: &mut Text, theme: &Theme) {
+    /// anchored to the bar and vertical-bar panels centered within `y_range`.
+    pub fn fit_height(
+        &mut self,
+        max_height: f32,
+        edge: crate::config::Edge,
+        y_range: (f32, f32),
+        scale: f32,
+        text: &mut Text,
+        theme: &Theme,
+    ) {
         if !self.open {
             return;
         }
@@ -275,9 +283,18 @@ impl<M: Clone> Panel<M> {
         }
         let old_h = self.to.h;
         self.to.h = fitted;
-        if !top {
-            self.to.y = (self.to.y + old_h - fitted).max(0.0);
-            self.y.to(self.to.y);
+        match edge {
+            crate::config::Edge::Top => {}
+            crate::config::Edge::Bottom => {
+                self.to.y = (self.to.y + old_h - fitted).max(0.0);
+                self.y.to(self.to.y);
+            }
+            crate::config::Edge::Left | crate::config::Edge::Right => {
+                let (min_y, max_y) = y_range;
+                let center = self.to.y + old_h / 2.0;
+                self.to.y = (center - fitted / 2.0).clamp(min_y, (max_y - fitted).max(min_y));
+                self.y.to(self.to.y);
+            }
         }
         self.h.to(fitted);
         if self.content.value >= 0.99 {

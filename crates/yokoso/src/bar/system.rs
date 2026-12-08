@@ -232,7 +232,7 @@ fn level_ink(stats: &Stats, theme: &Theme) -> Ink {
 }
 
 /// Compact bar part showing CPU% and RAM%.
-pub fn part(stats: &Stats, open: bool, theme: &Theme, pad: Edges) -> El<Msg> {
+pub fn part(stats: &Stats, open: bool, vertical: bool, theme: &Theme, pad: Edges) -> El<Msg> {
     let ink = level_ink(stats, theme);
     let mut tip = format!(
         "CPU {}% \u{b7} RAM {} / {} ({}%)",
@@ -244,20 +244,27 @@ pub fn part(stats: &Stats, open: bool, theme: &Theme, pad: Edges) -> El<Msg> {
     if let Some(temp) = stats.temp_c {
         tip.push_str(&format!(" \u{b7} {temp}\u{b0}C"));
     }
-    let label = format!("{}% \u{b7} {}%", stats.cpu_pct, stats.mem_pct);
-    El::press(
-        5.0,
+    let children = if vertical {
+        vec![
+            El::icon("cpu").ink(ink),
+            El::text(format!("{}%", stats.cpu_pct), Type::Small)
+                .weight(600.0)
+                .tabular()
+                .ink(ink),
+        ]
+    } else {
+        let label = format!("{}% \u{b7} {}%", stats.cpu_pct, stats.mem_pct);
         vec![
             El::icon("cpu").ink(ink),
             El::text(label, Type::Body).weight(500.0).tabular().ink(ink),
-        ],
-        Some(Msg::SystemPopup),
-    )
-    .selected(open)
-    .key("system")
-    .padding(pad)
-    .height(Size::Fill(1.0))
-    .tooltip(tip)
+        ]
+    };
+    El::press(5.0, children, Some(Msg::SystemPopup))
+        .selected(open)
+        .key("system")
+        .padding(pad)
+        .height(Size::Fill(1.0))
+        .tooltip(tip)
 }
 
 /// Detail popup card for CPU, memory, swap, temperature, load, and uptime.

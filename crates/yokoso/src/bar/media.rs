@@ -117,7 +117,14 @@ pub fn load_art(url: String, send: impl Fn(String, Option<Picture>) + Send + 'st
 }
 
 /// The bar part; None with nothing playing or paused.
-pub fn view(player: Option<&Playing>, open: bool, max_chars: usize, theme: &Theme, pad: Edges) -> Option<El<Msg>> {
+pub fn view(
+    player: Option<&Playing>,
+    open: bool,
+    max_chars: usize,
+    vertical: bool,
+    theme: &Theme,
+    pad: Edges,
+) -> Option<El<Msg>> {
     let player = player?;
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.6));
     let (icon, ink) = if player.playing {
@@ -131,17 +138,18 @@ pub fn view(player: Option<&Playing>, open: bool, max_chars: usize, theme: &Them
         &player.title
     };
     let text_ink = if player.playing { Ink::OnSurface } else { faint };
-    let mut part = El::press(
-        6.0,
+    let children = if vertical {
+        vec![El::icon(icon).ink(ink)]
+    } else {
         vec![
             El::icon(icon).ink(ink),
             El::text(cut_to(title, max_chars), Type::Body).ink(text_ink),
-        ],
-        Some(Msg::MediaPopup),
-    )
-    .selected(open)
-    .on_secondary(Msg::PlayPause)
-    .on_scroll(|steps| if steps > 0.0 { Msg::PrevTrack } else { Msg::NextTrack });
+        ]
+    };
+    let mut part = El::press(6.0, children, Some(Msg::MediaPopup))
+        .selected(open)
+        .on_secondary(Msg::PlayPause)
+        .on_scroll(|steps| if steps > 0.0 { Msg::PrevTrack } else { Msg::NextTrack });
     if player.can_next {
         part = part.on_middle(Msg::NextTrack);
     }

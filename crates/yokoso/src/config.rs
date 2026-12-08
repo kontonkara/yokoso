@@ -323,6 +323,15 @@ pub enum Edge {
     #[default]
     Top,
     Bottom,
+    Left,
+    Right,
+}
+
+impl Edge {
+    /// Whether this edge runs vertically along the left or right of the screen.
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
 }
 
 /// A part of the bar.

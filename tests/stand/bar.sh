@@ -46,3 +46,63 @@ frames=$("$binary" msg stats | jq .frames)
 sleep 2
 now=$("$binary" msg stats | jq .frames)
 [ $((now - frames)) -le 1 ] || fail "$((now - frames)) frames in 2 s at rest"
+
+# Vertical left bar with cached weather module (zero network calls) and popup anchoring.
+mkdir -p "$XDG_CACHE_HOME/yokoso"
+now_epoch=$(date +%s)
+cat >"$XDG_CACHE_HOME/yokoso/weather.json" <<EOT
+{"fetched":$now_epoch,"lat":48.85,"lon":2.35,"temp_c":18.4,"feels_c":17.1,"humidity":62,"wind_kmh":12.6,"code":0,"is_day":true,"days":[{"date":"2026-12-08","code":0,"min_c":11.0,"max_c":19.0},{"date":"2026-12-09","code":2,"min_c":9.5,"max_c":17.5},{"date":"2026-12-10","code":61,"min_c":8.0,"max_c":14.0},{"date":"2026-12-11","code":3,"min_c":10.0,"max_c":16.0}]}
+EOT
+cat >"$XDG_CONFIG_HOME/yokoso/config.toml" <<'EOT'
+[bar]
+position = "left"
+height = 46
+left = ["launcher", "workspaces"]
+center = ["clock", "weather"]
+right = ["network", "sound", "battery", "control", "notifications"]
+
+[bar.weather]
+latitude = 48.85
+longitude = 2.35
+EOT
+sleep 0.6
+read -r vw vh <<EOT
+$(dump | jq -r '.surfaces[] | select(.key | test("Screen")) | .size | "\(.[0]) \(.[1])"')
+EOT
+[ "$vw" = 46 ] && [ "$vh" = $((900 - 16)) ] || fail "left vertical bar is ${vw}x${vh}, not 46x884"
+shot bar-left
+read -r wx wy <<EOT
+$(dump | jq -r '.bars[0].weather | "\((8 + .[0] + .[2] / 2) | floor) \((8 + .[1] + .[3] / 2) | floor)"')
+EOT
+move "$wx" "$wy"
+click
+sleep 0.6
+read -r px py <<EOT
+$(dump | jq -r '.popup.to | "\(.[0] | floor) \(.[1] | floor)"')
+EOT
+[ "$(dump | jq -r '.popup.open')" = true ] || fail "weather popup did not open on left vertical bar"
+[ "$px" -ge 54 ] || fail "weather popup on left bar opened at x=$px, overlapping bar"
+[ "$(dump | jq -r '.popup.shows.weather.temp_c')" = "18.4" ] || fail "weather popup missing cached data: $(dump | jq -c .popup.shows)"
+shot bar-left-weather
+# Close popup, switch to right vertical bar, open calendar popup on the left of the right bar.
+move 700 450
+click
+sleep 0.5
+sed -i 's/position = "left"/position = "right"/' "$XDG_CONFIG_HOME/yokoso/config.toml"
+sleep 0.6
+read -r rw rh <<EOT
+$(dump | jq -r '.surfaces[] | select(.key | test("Screen")) | .size | "\(.[0]) \(.[1])"')
+EOT
+[ "$rw" = 46 ] && [ "$rh" = $((900 - 16)) ] || fail "right vertical bar is ${rw}x${rh}, not 46x884"
+read -r rcx rcy <<EOT
+$(dump | jq -r '.bars[0].clock | "\((1400 - 8 - 46 + .[0] + .[2] / 2) | floor) \((8 + .[1] + .[3] / 2) | floor)"')
+EOT
+move "$rcx" "$rcy"
+click
+sleep 0.6
+read -r rpx rpw <<EOT
+$(dump | jq -r '.popup.to | "\(.[0] | floor) \(.[2] | floor)"')
+EOT
+[ "$(dump | jq -r '.popup.open')" = true ] || fail "calendar popup did not open on right vertical bar"
+[ $((rpx + rpw)) -le $((1400 - 8 - 46)) ] || fail "calendar popup on right bar overlaps bar: x=$rpx w=$rpw"
+shot bar-right-calendar

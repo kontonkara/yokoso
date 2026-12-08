@@ -29,7 +29,7 @@ $(origin)
 EOT2
 		# In the bar's lane: the wheel there moves the page, not a slider.
 		move $("$binary" msg --settings dump | jq -r ".rects.scroll | \"\\($wx + .[0] + .[2] - 4 | floor) \\($wy + .[1] + .[3] / 2 | floor)\"")
-		if [ "$where" = below ]; then wlrctl pointer scroll 80 0; else wlrctl pointer scroll -80 0; fi
+		if [ "$where" = below ]; then wlrctl pointer scroll 160 0; else wlrctl pointer scroll -160 0; fi
 		sleep 0.3
 	done
 	fail "$1 never came into view"

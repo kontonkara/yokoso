@@ -10,7 +10,7 @@ use yokoso_ui::{
 };
 
 use super::{Bar, Message, Msg, Place, calendar, control, history, media, popup, system, units, weather};
-use crate::{config::Edge, mpris, sni};
+use crate::{mpris, sni};
 
 /// Built-in bar part keys mapped to their right-click context menu label and
 /// target settings page or key (`yokoso settings <target>`).
@@ -39,6 +39,9 @@ impl Bar {
         let Some(bar) = self.bar_on_screen(output) else {
             return;
         };
+        let Some((ox, oy)) = self.bar_surface_origin(output) else {
+            return;
+        };
         let hit = self.surfaces.get(&Place::Screen(output)).and_then(|surface| {
             MODULE_SETTINGS.iter().find_map(|&(part, label, target)| {
                 surface
@@ -48,7 +51,11 @@ impl Bar {
                     .map(|_| (label, target))
             })
         });
-        self.menu_here = Some(Rect::new(bar.x + x, bar.y, 1.0, bar.h));
+        self.menu_here = Some(if self.config.bar.position.is_vertical() {
+            Rect::new(bar.x, oy + y, bar.w, 1.0)
+        } else {
+            Rect::new(ox + x, bar.y, 1.0, bar.h)
+        });
         let mut entries = Vec::new();
         self.bar_menu_targets.clear();
         if let Some((label, target)) = hit {
@@ -200,17 +207,17 @@ impl Bar {
         else {
             return;
         };
-        let top = self.config.bar.position == Edge::Top;
+        let edge = self.config.bar.position;
         let to = popup::place(
             button,
             self.panel_size(&shows),
             (width, height),
             bar,
-            top,
+            edge,
             self.config.bar.margin,
         );
         // What it grows out of and goes back into, as the config has it.
-        let button = popup::origin(self.config.bar.panels, button, to, top);
+        let button = popup::origin(self.config.bar.panels, button, to, edge);
         let bounds = popup::tight_box(button.union(&to), (width, height));
         match &mut self.popup {
             Some(open)
@@ -356,13 +363,9 @@ impl Bar {
                 ui.dirty(layer);
             }
             let hovering = matches!(input, Input::PointerMove { .. } | Input::PointerEnter { .. });
-            if let Some(surface) = self.surfaces.get_mut(&beneath) {
-                let shift_y = if self.config.bar.auto_hide && self.config.bar.position == Edge::Top {
-                    0.0
-                } else {
-                    bar.y
-                };
-                let response = surface.tree.input(&popup::shifted(input, bar.x, shift_y));
+            let origin = self.bar_surface_origin(output);
+            if let (Some((ox, oy)), Some(surface)) = (origin, self.surfaces.get_mut(&beneath)) {
+                let response = surface.tree.input(&popup::shifted(input, ox, oy));
                 if response.redraw {
                     ui.dirty(beneath);
                 }

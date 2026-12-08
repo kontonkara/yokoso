@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde_json::json;
 use yokoso_ui::{
-    el::{Edges, El, Ink, Size, Type},
+    el::{Align, Edges, El, Ink, Size, Type},
     picture::Picture,
     theme::Theme,
 };
@@ -69,6 +69,7 @@ pub fn view(
     width: f32,
     cfg: &Workspaces,
     icons: &HashMap<String, Option<Picture>>,
+    vertical: bool,
     theme: &Theme,
 ) -> Option<El<Msg>> {
     if !niri.there {
@@ -115,13 +116,67 @@ pub fn view(
             if columns.is_empty() {
                 if cfg.labels == WorkspaceLabels::None {
                     // An empty one: a faint slot where a column would be.
+                    let (bw, bh) = if vertical { (14.0, NARROW) } else { (NARROW, TALL) };
                     pieces.push(
                         El::block(Ink::Own(colors.outline.alpha(0.45)), 2.0)
-                            .width(Size::Fixed(NARROW))
-                            .height(Size::Fixed(TALL))
+                            .width(Size::Fixed(bw))
+                            .height(Size::Fixed(bh))
                             .glide(),
                     );
                 }
+            } else if vertical {
+                pieces.extend(columns.iter().map(|column| {
+                    let tiles: Vec<El<Msg>> = column
+                        .iter()
+                        .map(|window| {
+                            let icon = if show_apps {
+                                window
+                                    .app_id
+                                    .as_deref()
+                                    .and_then(|id| icons.get(id))
+                                    .and_then(Option::as_ref)
+                            } else {
+                                None
+                            };
+                            if let Some(pic) = icon {
+                                return El::press(
+                                    0.0,
+                                    vec![
+                                        El::picture(pic.clone())
+                                            .width(Size::Fixed(14.0))
+                                            .height(Size::Fixed(14.0)),
+                                    ],
+                                    Some(Msg::Window(window.id)),
+                                )
+                                .selected(window.is_focused)
+                                .padding(Edges::all(1.0))
+                                .key(("window", window.id));
+                            }
+                            let ink = if window.is_urgent {
+                                Ink::Error
+                            } else if window.is_focused {
+                                Ink::Primary
+                            } else if workspace.is_active {
+                                Ink::OnSurfaceVariant
+                            } else {
+                                Ink::Own(colors.outline)
+                            };
+                            let tile_w = (16.0 / (column.len() as f32).max(1.0)).clamp(5.0, 16.0).round();
+                            El::press(
+                                0.0,
+                                vec![
+                                    El::block(ink, 2.0)
+                                        .width(Size::Fixed(tile_w))
+                                        .height(Size::Fixed(6.0))
+                                        .glide(),
+                                ],
+                                Some(Msg::Window(window.id)),
+                            )
+                            .key(("window", window.id))
+                        })
+                        .collect();
+                    El::row(GAP, tiles).align(Align::Center)
+                }));
             } else {
                 pieces.extend(columns.iter().map(|column| {
                     let wide = column
@@ -198,25 +253,53 @@ pub fn view(
             } else {
                 format!("Workspace {}: {}", workspace.idx, names.join(", "))
             };
-            Some(
-                El::press(
-                    if cfg.labels == WorkspaceLabels::None { GAP } else { 4.0 },
-                    pieces,
-                    Some(Msg::Workspace(workspace.id)),
+            if vertical {
+                Some(
+                    El::press(
+                        0.0,
+                        vec![
+                            El::column(if cfg.labels == WorkspaceLabels::None { GAP } else { 3.0 }, pieces)
+                                .align(Align::Center)
+                                .width(Size::Fill(1.0)),
+                        ],
+                        Some(Msg::Workspace(workspace.id)),
+                    )
+                    .on_scroll(Msg::WorkspaceStep)
+                    .key(key(workspace.id))
+                    .padding(Edges::xy(2.0, 6.0))
+                    .width(Size::Fill(1.0))
+                    .tooltip(about),
                 )
-                .on_scroll(Msg::WorkspaceStep)
-                .key(key(workspace.id))
-                .padding(Edges {
-                    left: 6.0,
-                    right: 6.0,
-                    ..Edges::default()
-                })
-                .height(Size::Fill(1.0))
-                .tooltip(about),
-            )
+            } else {
+                Some(
+                    El::press(
+                        if cfg.labels == WorkspaceLabels::None { GAP } else { 4.0 },
+                        pieces,
+                        Some(Msg::Workspace(workspace.id)),
+                    )
+                    .on_scroll(Msg::WorkspaceStep)
+                    .key(key(workspace.id))
+                    .padding(Edges {
+                        left: 6.0,
+                        right: 6.0,
+                        ..Edges::default()
+                    })
+                    .height(Size::Fill(1.0))
+                    .tooltip(about),
+                )
+            }
         })
         .collect();
-    Some(El::row(GAP, pills).height(Size::Fill(1.0)).key("workspaces"))
+    if vertical {
+        Some(
+            El::column(GAP, pills)
+                .align(Align::Center)
+                .width(Size::Fill(1.0))
+                .key("workspaces"),
+        )
+    } else {
+        Some(El::row(GAP, pills).height(Size::Fill(1.0)).key("workspaces"))
+    }
 }
 
 /// What a use of the map asks of niri.

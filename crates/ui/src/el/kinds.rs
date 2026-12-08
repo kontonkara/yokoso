@@ -737,6 +737,37 @@ pub fn paint_tooltip(rect: Rect, bounds: Rect, state: &State, paragraph: &Paragr
     frame.text(paragraph, x + pad_x, y + pad_y, colors.inverse_on_surface.alpha(shown));
 }
 
+/// A tooltip's bubble beside a vertical bar: on the right of a left bar
+/// (`from_left = true`), or on the left of a right bar; kept inside `bounds`.
+pub fn paint_tooltip_side(
+    rect: Rect,
+    bounds: Rect,
+    from_left: bool,
+    state: &State,
+    paragraph: &Paragraph,
+    frame: &mut Frame,
+    theme: &Theme,
+) {
+    let shown = state.value.value.clamp(0.0, 1.0);
+    if shown <= 0.0 {
+        return;
+    }
+    let colors = &theme.colors;
+    let (pad_x, pad_y, gap) = (8.0, 4.0, 6.0);
+    let w = paragraph.width() + 2.0 * pad_x;
+    let h = paragraph.height() + 2.0 * pad_y;
+    let slide = (1.0 - shown) * 4.0;
+    let x = if from_left {
+        (bounds.x + gap - slide).max(bounds.x + 2.0)
+    } else {
+        (bounds.right() - gap - w + slide).max(bounds.x + 2.0)
+    };
+    let y = (rect.y + (rect.h - h) / 2.0).clamp(bounds.y + 4.0, (bounds.bottom() - h - 4.0).max(bounds.y));
+    let bubble = Rect::new(x, y, w, h);
+    frame.fill(bubble, 4.0, colors.inverse_surface.alpha(shown));
+    frame.text(paragraph, x + pad_x, y + pad_y, colors.inverse_on_surface.alpha(shown));
+}
+
 /// A pressed group: a pill, filled when chosen, with a button's hover and
 /// press over it; what is in it paints itself.
 fn paint_press<M>(

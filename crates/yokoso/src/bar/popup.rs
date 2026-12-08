@@ -263,26 +263,52 @@ pub fn at(input: &Input) -> Option<(f32, f32)> {
 }
 
 /// What a panel at `to` grows out of, and goes back into: a line along the
-/// edge of its part at `button` facing the panel, as wide as the part; or
-/// one along the bar's edge as wide as the panel. It grows away from the
-/// bar from there, never through the part.
-pub fn origin(panels: crate::config::Panels, button: Rect, to: Rect, top: bool) -> Rect {
-    match panels {
-        crate::config::Panels::Grow if top => Rect::new(button.x, button.bottom() - 1.0, button.w, 1.0),
-        crate::config::Panels::Grow => Rect::new(button.x, button.y, button.w, 1.0),
-        crate::config::Panels::Drop if top => Rect::new(to.x, to.y, to.w, 1.0),
-        crate::config::Panels::Drop => Rect::new(to.x, to.bottom() - 1.0, to.w, 1.0),
+/// edge of its part at `button` facing the panel, or along the bar's edge as
+/// wide/tall as the panel. It grows away from the bar, never through the part.
+pub fn origin(panels: crate::config::Panels, button: Rect, to: Rect, edge: crate::config::Edge) -> Rect {
+    use crate::config::{Edge, Panels};
+    match (panels, edge) {
+        (Panels::Grow, Edge::Top) => Rect::new(button.x, button.bottom() - 1.0, button.w, 1.0),
+        (Panels::Grow, Edge::Bottom) => Rect::new(button.x, button.y, button.w, 1.0),
+        (Panels::Grow, Edge::Left) => Rect::new(button.right() - 1.0, button.y, 1.0, button.h),
+        (Panels::Grow, Edge::Right) => Rect::new(button.x, button.y, 1.0, button.h),
+        (Panels::Drop, Edge::Top) => Rect::new(to.x, to.y, to.w, 1.0),
+        (Panels::Drop, Edge::Bottom) => Rect::new(to.x, to.bottom() - 1.0, to.w, 1.0),
+        (Panels::Drop, Edge::Left) => Rect::new(to.x, to.y, 1.0, to.h),
+        (Panels::Drop, Edge::Right) => Rect::new(to.right() - 1.0, to.y, 1.0, to.h),
     }
 }
 
-/// Where a panel `size` big goes for a part at `button`: under the bar at
-/// the top (over it at the bottom), its middle under the part's, kept
-/// `margin` in from the screen's sides.
-pub fn place(button: Rect, size: (f32, f32), screen: (f32, f32), bar: Rect, top: bool, margin: f32) -> Rect {
+/// Where a panel `size` big goes for a part at `button`: beside the bar along
+/// `edge`, centered on its part, kept `margin` in from the screen's edges.
+pub fn place(
+    button: Rect,
+    size: (f32, f32),
+    screen: (f32, f32),
+    bar: Rect,
+    edge: crate::config::Edge,
+    margin: f32,
+) -> Rect {
+    use crate::config::Edge;
     let (w, h) = size;
-    let x = (button.x + button.w / 2.0 - w / 2.0).clamp(margin, (screen.0 - margin - w).max(margin));
-    let y = if top { bar.bottom() + 6.0 } else { bar.y - 6.0 - h };
-    Rect::new(x, y, w, h)
+    match edge {
+        Edge::Top => {
+            let x = (button.x + button.w / 2.0 - w / 2.0).clamp(margin, (screen.0 - margin - w).max(margin));
+            Rect::new(x, bar.bottom() + 6.0, w, h)
+        }
+        Edge::Bottom => {
+            let x = (button.x + button.w / 2.0 - w / 2.0).clamp(margin, (screen.0 - margin - w).max(margin));
+            Rect::new(x, bar.y - 6.0 - h, w, h)
+        }
+        Edge::Left => {
+            let y = (button.y + button.h / 2.0 - h / 2.0).clamp(margin, (screen.1 - margin - h).max(margin));
+            Rect::new(bar.right() + 6.0, y, w, h)
+        }
+        Edge::Right => {
+            let y = (button.y + button.h / 2.0 - h / 2.0).clamp(margin, (screen.1 - margin - h).max(margin));
+            Rect::new((bar.x - 6.0 - w).max(margin), y, w, h)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -291,36 +317,47 @@ mod tests {
 
     #[test]
     fn a_panel_comes_from_the_edge_of_its_part_or_of_the_bar() {
-        use crate::config::Panels;
+        use crate::config::{Edge, Panels};
         let button = Rect::new(680.0, 12.0, 40.0, 32.0);
         let to = Rect::new(540.0, 54.0, 320.0, 300.0);
         assert_eq!(
-            origin(Panels::Grow, button, to, true),
+            origin(Panels::Grow, button, to, Edge::Top),
             Rect::new(680.0, 43.0, 40.0, 1.0)
         );
         assert_eq!(
-            origin(Panels::Grow, button, to, false),
+            origin(Panels::Grow, button, to, Edge::Bottom),
             Rect::new(680.0, 12.0, 40.0, 1.0)
         );
         assert_eq!(
-            origin(Panels::Drop, button, to, true),
+            origin(Panels::Drop, button, to, Edge::Top),
             Rect::new(540.0, 54.0, 320.0, 1.0)
         );
         assert_eq!(
-            origin(Panels::Drop, button, to, false),
+            origin(Panels::Drop, button, to, Edge::Bottom),
             Rect::new(540.0, 353.0, 320.0, 1.0)
+        );
+        let left_btn = Rect::new(12.0, 400.0, 32.0, 40.0);
+        let left_to = Rect::new(54.0, 270.0, 320.0, 300.0);
+        assert_eq!(
+            origin(Panels::Grow, left_btn, left_to, Edge::Left),
+            Rect::new(43.0, 400.0, 1.0, 40.0)
+        );
+        assert_eq!(
+            origin(Panels::Drop, left_btn, left_to, Edge::Right),
+            Rect::new(373.0, 270.0, 1.0, 300.0)
         );
     }
 
     #[test]
     fn a_panel_goes_under_its_part_and_stays_on_the_screen() {
+        use crate::config::Edge;
         let bar = Rect::new(8.0, 8.0, 1384.0, 40.0);
         let middle = place(
             Rect::new(680.0, 12.0, 40.0, 32.0),
             (320.0, 300.0),
             (1400.0, 900.0),
             bar,
-            true,
+            Edge::Top,
             8.0,
         );
         assert_eq!(middle, Rect::new(540.0, 54.0, 320.0, 300.0));
@@ -329,7 +366,7 @@ mod tests {
             (260.0, 200.0),
             (1400.0, 900.0),
             bar,
-            true,
+            Edge::Top,
             8.0,
         );
         assert_eq!(edge.x, 1400.0 - 8.0 - 260.0);
@@ -339,10 +376,31 @@ mod tests {
             (320.0, 300.0),
             (1400.0, 900.0),
             bottom,
-            false,
+            Edge::Bottom,
             8.0,
         );
         assert_eq!(above.y, 852.0 - 6.0 - 300.0);
+        let left_bar = Rect::new(8.0, 8.0, 44.0, 884.0);
+        let from_left = place(
+            Rect::new(12.0, 430.0, 36.0, 40.0),
+            (320.0, 300.0),
+            (1400.0, 900.0),
+            left_bar,
+            Edge::Left,
+            8.0,
+        );
+        assert_eq!(from_left, Rect::new(58.0, 300.0, 320.0, 300.0));
+        let right_bar = Rect::new(1348.0, 8.0, 44.0, 884.0);
+        let from_right = place(
+            Rect::new(1352.0, 840.0, 36.0, 40.0),
+            (320.0, 300.0),
+            (1400.0, 900.0),
+            right_bar,
+            Edge::Right,
+            8.0,
+        );
+        assert_eq!(from_right.x, 1348.0 - 6.0 - 320.0);
+        assert_eq!(from_right.y, 900.0 - 8.0 - 300.0);
     }
 
     #[test]
