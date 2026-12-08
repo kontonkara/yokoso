@@ -25,6 +25,7 @@ pub const CLOCK_SECONDS: Key = &["bar", "clock", "seconds"];
 pub const DATE: Key = &["bar", "clock", "date"];
 pub const DATE_FORMAT: Key = &["bar", "clock", "date_format"];
 pub const CLOCK_WEEKS: Key = &["bar", "clock", "week_numbers"];
+pub const CLOCK_CALENDARS: Key = &["bar", "clock", "calendars"];
 pub const BATTERY_LABEL: Key = &["bar", "battery", "label"];
 pub const SOUND_LABEL: Key = &["bar", "sound", "label"];
 pub const SOUND_STEP: Key = &["bar", "sound", "step"];
@@ -165,6 +166,7 @@ pub fn typed_value(store: &Store, key: Key, place: Option<usize>, text: &str) ->
             || key == super::launcher_page::HIDDEN
             || key == TRAY_PINNED
             || key == TRAY_HIDDEN
+            || key == CLOCK_CALENDARS
             || key == super::greeter_page::SESSION_DIRS =>
         {
             let list: Vec<toml::Value> = text
@@ -216,6 +218,7 @@ pub fn typed_now(store: &Store, key: Key, place: Option<usize>) -> String {
         Some(at) => bar.network.vpn.get(at).cloned().unwrap_or_default(),
         None if key == CLOCK_FORMAT => bar.clock.format.clone(),
         None if key == DATE_FORMAT => bar.clock.date_format.clone(),
+        None if key == CLOCK_CALENDARS => bar.clock.calendars.join(", "),
         None if key == ON_CLICK[0].0 => bar.battery.on_click.join(" "),
         None if key == ON_CLICK[1].0 => bar.network.on_click.join(" "),
         None if key == ON_CLICK[2].0 => bar.sound.on_click.join(" "),
@@ -552,6 +555,12 @@ impl Settings {
                         "Week numbers",
                         "Show ISO week numbers in the calendar popup.",
                         toggle(CLOCK_WEEKS, bar.clock.week_numbers),
+                    ),
+                    self.setting_below(
+                        CLOCK_CALENDARS,
+                        "Local calendars",
+                        "Comma-separated .ics files or directories shown in the calendar popup.",
+                        self.typed_field(CLOCK_CALENDARS, None, "~/.local/share/calendars", Size::Fill(1.0)),
                     ),
                 ],
             ),
@@ -1011,6 +1020,7 @@ impl Settings {
             CLOCK_SECONDS,
             DATE,
             CLOCK_WEEKS,
+            CLOCK_CALENDARS,
             BATTERY_LABEL,
             SOUND_LABEL,
             NETWORK_LABEL,

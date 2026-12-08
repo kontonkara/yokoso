@@ -416,6 +416,7 @@ impl Lock {
             date: true,
             date_format: or(&own.date_format, &bar.date_format),
             week_numbers: bar.week_numbers,
+            calendars: Vec::new(),
         }
     }
 

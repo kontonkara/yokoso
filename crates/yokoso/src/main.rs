@@ -18,6 +18,7 @@ mod files;
 mod greetd;
 mod greeter;
 mod icon_theme;
+mod ics;
 mod idle;
 mod ipc;
 mod keys;

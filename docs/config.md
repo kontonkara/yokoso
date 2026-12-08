@@ -35,6 +35,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.clock.date` | bool | `false` | Show the date beside the time. |
 | `bar.clock.date_format` | string | `"%a %-d %b"` | `strftime` format for the date. |
 | `bar.clock.week_numbers` | bool | `true` | Show ISO week numbers in the calendar popup. |
+| `bar.clock.calendars` | string[] | `[]` | Local `.ics` files or directories (e.g. `["~/.local/share/calendars"]`) whose events are marked and listed in the calendar popup. |
 
 ### `[bar.tray]`
 

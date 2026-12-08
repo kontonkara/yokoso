@@ -20,8 +20,11 @@ pub const HERE: &str = "here";
 /// What a panel shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shows {
-    /// The clock's calendar, at a year and a month.
-    Calendar { shown: (i32, u32) },
+    /// The clock's calendar, at a year/month and selected day.
+    Calendar {
+        shown: (i32, u32),
+        selected: chrono::NaiveDate,
+    },
     /// The media player card.
     Media,
     /// A tray item's menu: the rows under `parent`, and the rows that led

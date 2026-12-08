@@ -372,6 +372,8 @@ pub struct Clock {
     pub date_format: String,
     /// Show ISO week numbers in the calendar popup.
     pub week_numbers: bool,
+    /// Local `.ics` files or directories of calendars shown in the calendar popup.
+    pub calendars: Vec<String>,
 }
 
 /// The system tray on the bar.
@@ -477,6 +479,7 @@ impl Default for Clock {
             date: false,
             date_format: "%a %-d %b".into(),
             week_numbers: true,
+            calendars: Vec::new(),
         }
     }
 }

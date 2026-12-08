@@ -2,7 +2,10 @@
 //! numbers, today marked. The arrows and the wheel go a month on or back;
 //! the month's name goes back to today's.
 
-use std::time::{Duration as StdDuration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration as StdDuration, Instant},
+};
 
 use chrono::{Datelike, Duration, NaiveDate};
 use yokoso_ui::{
@@ -11,6 +14,7 @@ use yokoso_ui::{
 };
 
 use super::Msg;
+use crate::ics::DayEvent;
 
 const CELL: f32 = 36.0;
 const WEEK: f32 = 30.0;
@@ -130,9 +134,19 @@ pub fn weeks(year: i32, month: u32) -> Vec<(u32, [NaiveDate; 7])> {
         .collect()
 }
 
-/// The panel's content for `shown` (year, month), `today` marked, with a
-/// compact Pomodoro / countdown timer footer.
-pub fn view(shown: (i32, u32), today: NaiveDate, week_numbers: bool, timer: &TimerState, theme: &Theme) -> El<Msg> {
+/// The panel's content for `shown` (year, month), `today` marked, `selected`
+/// day highlighted, optional local `.ics` events (`Some` when calendars are
+/// configured) below the grid, and a compact Pomodoro / countdown timer footer.
+pub fn view(
+    shown: (i32, u32),
+    today: NaiveDate,
+    selected: NaiveDate,
+    week_numbers: bool,
+    events: Option<&BTreeMap<NaiveDate, Vec<DayEvent>>>,
+    timer: &TimerState,
+    theme: &Theme,
+) -> El<Msg> {
+    let has_calendars = events.is_some();
     let (year, month) = shown;
     let faint = Ink::Own(theme.colors.on_surface.alpha(0.38));
     let arrow = |icon: &'static str, steps: f32| {
@@ -197,26 +211,93 @@ pub fn view(shown: (i32, u32), today: NaiveDate, week_numbers: bool, timer: &Tim
             Vec::new()
         };
         for day in days {
-            let ink = if day.month() == month { Ink::OnSurface } else { faint };
-            let ink = if day == today {
+            let is_today = day == today;
+            let is_selected = day == selected && has_calendars;
+            let has_events = events
+                .and_then(|map| map.get(&day))
+                .is_some_and(|list| !list.is_empty());
+            let ink = if is_today || is_selected {
                 Ink::Own(theme.colors.on_secondary_container)
+            } else if day.month() == month {
+                Ink::OnSurface
             } else {
-                ink
+                faint
             };
             let mut number = El::text(day.day().to_string(), Type::Body).ink(ink).tabular();
-            if day == today {
+            if is_today {
                 number = number.weight(700.0);
+            } else if is_selected {
+                number = number.weight(600.0);
             }
+            let inner = if has_events {
+                let dot_ink = if is_today || is_selected {
+                    Ink::Own(theme.colors.on_secondary_container)
+                } else {
+                    Ink::Primary
+                };
+                let dot = El::block(dot_ink, 2.0).width(Size::Fixed(4.0)).height(Size::Fixed(4.0));
+                El::column(2.0, vec![number, dot]).align(Align::Center)
+            } else {
+                number
+            };
             row.push(
-                El::press(0.0, vec![El::spacer(), number, El::spacer()], None)
-                    .selected(day == today)
-                    .width(Size::Fixed(CELL))
-                    .height(Size::Fixed(CELL))
-                    .key(("day", day.num_days_from_ce())),
+                El::press(
+                    0.0,
+                    vec![El::spacer(), inner, El::spacer()],
+                    has_calendars.then_some(Msg::CalendarSelect(day)),
+                )
+                .selected(is_today || is_selected)
+                .width(Size::Fixed(CELL))
+                .height(Size::Fixed(CELL))
+                .key(("day", day.num_days_from_ce())),
             );
         }
         // The week's number in the middle of its row, as the days are.
         rows.push(El::row(0.0, row).align(Align::Center));
+    }
+    if has_calendars {
+        let agenda_divider = El::block(Ink::Own(theme.colors.outline_variant), 0.5)
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(1.0));
+        let heading = selected.format("%a %-d %b").to_string();
+        let mut agenda = vec![
+            agenda_divider,
+            El::text(heading, Type::Label).weight(600.0).ink(Ink::OnSurfaceVariant),
+        ];
+        match events.and_then(|map| map.get(&selected)) {
+            Some(list) if !list.is_empty() => {
+                for ev in list.iter().take(4) {
+                    let when = ev.time.as_deref().unwrap_or("All day");
+                    agenda.push(
+                        El::row(
+                            8.0,
+                            vec![
+                                El::text(when, Type::Small)
+                                    .tabular()
+                                    .ink(Ink::Primary)
+                                    .width(Size::Fixed(46.0)),
+                                El::text(&ev.summary, Type::Small)
+                                    .ink(Ink::OnSurface)
+                                    .ellipsis()
+                                    .width(Size::Fill(1.0)),
+                            ],
+                        )
+                        .align(Align::Center)
+                        .width(Size::Fill(1.0)),
+                    );
+                }
+                if list.len() > 4 {
+                    agenda.push(El::text(format!("+{} more", list.len() - 4), Type::Small).ink(Ink::OnSurfaceVariant));
+                }
+            }
+            _ => {
+                agenda.push(El::text("No events", Type::Small).ink(Ink::OnSurfaceVariant));
+            }
+        }
+        rows.push(El::column(4.0, agenda).width(Size::Fill(1.0)).padding(Edges {
+            top: 6.0,
+            ..Edges::default()
+        }));
     }
     let divider = El::block(Ink::Own(theme.colors.outline_variant), 0.5)
         .width(Size::Fill(1.0))

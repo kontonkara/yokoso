@@ -37,3 +37,27 @@ for second in 1 2 3 4; do
 	[ "$(awk "BEGIN { print ($(unlike $((second - 1)) "$second") > 1) }")" = 1 ] ||
 		fail "the screen showed the same clock two seconds running: clock-$second.png"
 done
+
+# Local .ics calendar events: marker dot and selected-day agenda in the calendar popup.
+caldir=$HOME/zyxw-calendars
+mkdir -p "$caldir"
+today_ics=$(date +%Y%m%d)
+cat >"$caldir/demo.ics" <<EOT
+BEGIN:VCALENDAR
+BEGIN:VEVENT
+SUMMARY:Standup Sync
+DTSTART:${today_ics}T103000
+END:VEVENT
+END:VCALENDAR
+EOT
+printf '[bar.clock]\ncalendars = ["%s"]\n' "$caldir" >"$conf"
+sleep 0.5
+read -r x y <<EOT
+$("$binary" msg dump | jq -r '.bars[0].clock | "\(8 + .[0] + .[2] / 2 | floor) \(8 + .[1] + .[3] / 2 | floor)"')
+EOT
+move "$x" "$y"
+click
+sleep 0.5
+shot calendar-events
+[ "$("$binary" msg dump | jq -r '.popup.shows.events[0]')" = "Standup Sync" ] ||
+	fail "calendar popup events: $("$binary" msg dump | jq -c .popup)"

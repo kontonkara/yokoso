@@ -258,7 +258,7 @@ impl crate::ipc::Answer for Bar {
                                 open.panel.tree.rect_of(key).map(|r| [r.x, r.y, r.w, r.h])
                             })),
                         }),
-                        popup::Shows::Calendar { shown } => {
+                        popup::Shows::Calendar { shown, selected } => {
                             // The arrows' icons, and the Saturday and Sunday of the first week below them.
                             let tree = &open.panel.tree;
                             let rect = |r: Option<yokoso_ui::geometry::Rect>| r.map(|r| [r.x, r.y, r.w, r.h]);
@@ -267,8 +267,15 @@ impl crate::ipc::Answer for Bar {
                                 use chrono::Datelike;
                                 rect(tree.rect_of(("day", d.num_days_from_ce())))
                             };
+                            let events: Vec<&str> = self
+                                .cal_events
+                                .get(selected)
+                                .map(|list| list.iter().map(|ev| ev.summary.as_str()).collect())
+                                .unwrap_or_default();
                             json!({
                                 "calendar": [shown.0, shown.1],
+                                "selected": selected.to_string(),
+                                "events": events,
                                 "arrows": [rect(tree.rect_of(("arrow", "chevron-left"))), rect(tree.rect_of(("arrow", "chevron-right")))],
                                 "weekend": [day(first[5]), day(first[6])],
                             })

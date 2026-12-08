@@ -148,6 +148,7 @@ pub enum Msg {
     Calendar,
     CalendarStep(f32),
     CalendarToday,
+    CalendarSelect(chrono::NaiveDate),
     /// Calendar Pomodoro / countdown timer controls.
     TimerPreset(u64, &'static str),
     TimerToggle,
@@ -387,6 +388,8 @@ pub struct Bar {
     /// Calendar Pomodoro / countdown timer state and 1-second tick timer.
     cal_timer: calendar::TimerState,
     cal_timer_token: Option<yokoso_ui::calloop::RegistrationToken>,
+    /// Loaded local `.ics` events for the currently visible calendar grid.
+    cal_events: std::collections::BTreeMap<chrono::NaiveDate, Vec<crate::ics::DayEvent>>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -534,6 +537,7 @@ impl Bar {
             script_timers: Vec::new(),
             cal_timer: calendar::TimerState::default(),
             cal_timer_token: None,
+            cal_events: std::collections::BTreeMap::new(),
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -1912,7 +1916,7 @@ impl Bar {
         use chrono::Datelike;
         match &self.popup {
             Some(popup::Popup {
-                shows: popup::Shows::Calendar { shown },
+                shows: popup::Shows::Calendar { shown, .. },
                 ..
             }) => *shown,
             _ => {
@@ -1920,6 +1924,18 @@ impl Bar {
                 (today.year(), today.month())
             }
         }
+    }
+
+    /// Loads local `.ics` events covering the 6-week calendar grid for `shown`.
+    fn refresh_calendar_events(&mut self, shown: (i32, u32)) {
+        if self.config.bar.clock.calendars.is_empty() {
+            self.cal_events.clear();
+            return;
+        }
+        let grid = calendar::weeks(shown.0, shown.1);
+        let start = grid[0].1[0];
+        let end = grid[grid.len() - 1].1[6];
+        self.cal_events = crate::ics::load_range(&self.config.bar.clock.calendars, start, end);
     }
 
     /// Does what a part asks, on `place`.
@@ -1952,7 +1968,8 @@ impl Bar {
                     if showing {
                         self.close(ui);
                     } else {
-                        self.show(ui, output, popup::Shows::Calendar { shown });
+                        self.refresh_calendar_events(shown);
+                        self.show(ui, output, popup::Shows::Calendar { shown, selected: today });
                     }
                 }
             }
@@ -1986,8 +2003,13 @@ impl Bar {
                 let (year, month) = self.calendar_month();
                 // Up the wheel, back in time.
                 let shown = calendar::step(year, month, -(steps.signum() as i32));
+                self.refresh_calendar_events(shown);
                 if let Some(open) = &mut self.popup {
-                    open.shows = popup::Shows::Calendar { shown };
+                    let selected = match open.shows {
+                        popup::Shows::Calendar { selected, .. } => selected,
+                        _ => clock::now().date_naive(),
+                    };
+                    open.shows = popup::Shows::Calendar { shown, selected };
                     open.stale = true;
                     ui.dirty(Place::Popup(open.output));
                 }
@@ -1995,10 +2017,19 @@ impl Bar {
             Msg::CalendarToday => {
                 use chrono::Datelike;
                 let today = clock::now().date_naive();
+                let shown = (today.year(), today.month());
+                self.refresh_calendar_events(shown);
                 if let Some(open) = &mut self.popup {
-                    open.shows = popup::Shows::Calendar {
-                        shown: (today.year(), today.month()),
-                    };
+                    open.shows = popup::Shows::Calendar { shown, selected: today };
+                    open.stale = true;
+                    ui.dirty(Place::Popup(open.output));
+                }
+            }
+            Msg::CalendarSelect(day) => {
+                if let Some(open) = &mut self.popup
+                    && let popup::Shows::Calendar { shown, .. } = open.shows
+                {
+                    open.shows = popup::Shows::Calendar { shown, selected: *day };
                     open.stale = true;
                     ui.dirty(Place::Popup(open.output));
                 }
@@ -4034,10 +4065,12 @@ impl Shell for Bar {
                 .as_ref()
                 .filter(|open| open.stale)
                 .map(|open| match &open.shows {
-                    popup::Shows::Calendar { shown } => calendar::view(
+                    popup::Shows::Calendar { shown, selected } => calendar::view(
                         *shown,
                         clock::now().date_naive(),
+                        *selected,
                         self.config.bar.clock.week_numbers,
+                        (!self.config.bar.clock.calendars.is_empty()).then_some(&self.cal_events),
                         &self.cal_timer,
                         &self.theme,
                     ),
