@@ -2763,6 +2763,18 @@ impl Bar {
         }
     }
 
+    fn show_label(&self, place: Place, mode: crate::config::LabelMode, key: &str) -> bool {
+        let hovered = self.surfaces.get(&place).is_some_and(|s| s.tree.is_hovered(key));
+        mode.show(hovered)
+    }
+
+    fn has_hover_label(&self) -> bool {
+        use crate::config::LabelMode;
+        self.config.bar.battery.label == LabelMode::Hover
+            || self.config.bar.sound.label == LabelMode::Hover
+            || self.config.bar.network.label == LabelMode::Hover
+    }
+
     /// A part, as it shows on `place` now; None where it has nothing to show.
     fn module(&self, place: Place, module: Module) -> Option<El<Msg>> {
         let sizes = &self.theme.sizes;
@@ -2832,13 +2844,16 @@ impl Bar {
             Module::Locks => locks::view(self.locks, pad),
             Module::Session => Some(session::part(round, self.session.panel.open)),
             Module::Control => Some(control::part(round, self.open_part().as_deref() == Some("control"))),
-            Module::Battery => battery::view(
-                &self.power,
-                self.config.bar.battery.label,
-                &self.theme,
-                if self.config.bar.battery.label { pad } else { round },
-                self.opens(module),
-            ),
+            Module::Battery => {
+                let show = self.show_label(place, self.config.bar.battery.label, "battery");
+                battery::view(
+                    &self.power,
+                    show,
+                    &self.theme,
+                    if show { pad } else { round },
+                    self.opens(module),
+                )
+            }
             Module::Power => control::power::part(self, round),
             Module::Notifications => Some(history::bell(
                 self.notes.unread,
@@ -2879,21 +2894,27 @@ impl Bar {
                 self.theme.sizes.icon,
                 self.open_part().as_deref(),
             ),
-            Module::Sound => Some(sound::view(
-                &self.sound,
-                self.config.bar.sound.label,
-                &self.theme,
-                if self.config.bar.sound.label { pad } else { round },
-                self.opens(module),
-            )),
-            Module::Network => Some(network::view(
-                &network::flying(&self.net, self.airplane),
-                &self.config.bar.network.vpn,
-                self.config.bar.network.label,
-                &self.theme,
-                if self.config.bar.network.label { pad } else { round },
-                self.opens(module),
-            )),
+            Module::Sound => {
+                let show = self.show_label(place, self.config.bar.sound.label, "sound");
+                Some(sound::view(
+                    &self.sound,
+                    show,
+                    &self.theme,
+                    if show { pad } else { round },
+                    self.opens(module),
+                ))
+            }
+            Module::Network => {
+                let show = self.show_label(place, self.config.bar.network.label, "network");
+                Some(network::view(
+                    &network::flying(&self.net, self.airplane),
+                    &self.config.bar.network.vpn,
+                    show,
+                    &self.theme,
+                    if show { pad } else { round },
+                    self.opens(module),
+                ))
+            }
             Module::Workspaces => {
                 let (output, width) = self.screen(place)?;
                 workspaces::view(
@@ -3377,7 +3398,7 @@ impl Shell for Bar {
             Message::Net(net) => {
                 if net != self.net {
                     let named = &self.config.bar.network.vpn;
-                    let label = self.config.bar.network.label;
+                    let label = self.config.bar.network.label != crate::config::LabelMode::Never;
                     let airplane = self.airplane;
                     let seen = network::looks(&network::flying(&net, airplane), named, label)
                         != network::looks(&network::flying(&self.net, airplane), named, label);
@@ -3388,7 +3409,7 @@ impl Shell for Bar {
             Message::Airplane(airplane) => {
                 if airplane != self.airplane {
                     let named = &self.config.bar.network.vpn;
-                    let label = self.config.bar.network.label;
+                    let label = self.config.bar.network.label != crate::config::LabelMode::Never;
                     let seen = network::looks(&network::flying(&self.net, airplane), named, label)
                         != network::looks(&network::flying(&self.net, self.airplane), named, label);
                     self.airplane = airplane;
@@ -3832,10 +3853,17 @@ impl Shell for Bar {
                 _ => {}
             }
         }
+        let has_hover_label = self.has_hover_label();
+        let stale_gen = self.generation.wrapping_sub(1);
         let Some(surface) = self.surfaces.get_mut(&key) else {
             return;
         };
+        let was_hovered = surface.tree.hovered;
         let response = surface.tree.input(input);
+        if surface.tree.hovered != was_hovered && has_hover_label {
+            surface.built = stale_gen;
+            ui.dirty(key);
+        }
         if response.redraw {
             ui.dirty(key);
         }

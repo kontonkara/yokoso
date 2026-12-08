@@ -51,7 +51,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `bar.battery.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the power page. |
-| `bar.battery.label` | bool | `true` | Show charge percentage beside the battery icon. |
+| `bar.battery.label` | `"always"` \| `"hover"` \| `"never"` \| bool | `"always"` | When to show charge percentage beside the battery icon (`true`/`false` are accepted as aliases for `"always"`/`"never"`). |
 
 ### `[bar.network]`
 
@@ -59,7 +59,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | --- | --- | --- | --- |
 | `bar.network.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the Wi-Fi page. |
 | `bar.network.vpn` | string[] | `[]` | NetworkManager connection names to treat as VPN tunnels. |
-| `bar.network.label` | bool | `false` | Show connected Wi-Fi SSID or link name beside the network icon. |
+| `bar.network.label` | `"always"` \| `"hover"` \| `"never"` \| bool | `"never"` | When to show connected Wi-Fi SSID or link name beside the network icon (`true`/`false` are accepted as aliases for `"always"`/`"never"`). |
 
 ### `[bar.sound]`
 
@@ -68,7 +68,7 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.sound.on_click` | string[] | `[]` | Command (argv) to run on click instead of opening the sound page. |
 | `bar.sound.step` | number | `5` | Volume change per scroll wheel notch, in percent. |
 | `bar.sound.max` | number | `100` | Maximum volume reachable via scroll and mixer (up to `150` percent). |
-| `bar.sound.label` | bool | `false` | Always show volume percentage beside the speaker icon. |
+| `bar.sound.label` | `"always"` \| `"hover"` \| `"never"` \| bool | `"never"` | When to show volume percentage beside the speaker icon (`true`/`false` are accepted as aliases for `"always"`/`"never"`). |
 
 ### `[bar.media]`
 

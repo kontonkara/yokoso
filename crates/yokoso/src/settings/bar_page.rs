@@ -599,20 +599,32 @@ impl Settings {
                     self.setting(
                         BATTERY_LABEL,
                         "Battery percentage",
-                        "Show the charge percentage beside the battery icon.",
-                        toggle(BATTERY_LABEL, bar.battery.label),
+                        "When to show the charge percentage beside the battery icon.",
+                        self.choice(
+                            BATTERY_LABEL,
+                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                            bar.battery.label.word(),
+                        ),
                     ),
                     self.setting(
                         SOUND_LABEL,
                         "Volume percentage",
-                        "Always show the volume percentage beside the speaker icon.",
-                        toggle(SOUND_LABEL, bar.sound.label),
+                        "When to show the volume percentage beside the speaker icon.",
+                        self.choice(
+                            SOUND_LABEL,
+                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                            bar.sound.label.word(),
+                        ),
                     ),
                     self.setting(
                         NETWORK_LABEL,
                         "Network name",
-                        "Show the connected Wi-Fi SSID or link name beside the network icon.",
-                        toggle(NETWORK_LABEL, bar.network.label),
+                        "When to show the connected Wi-Fi SSID or link name beside the network icon.",
+                        self.choice(
+                            NETWORK_LABEL,
+                            &[("never", "Never"), ("hover", "On hover"), ("always", "Always")],
+                            bar.network.label.word(),
+                        ),
                     ),
                     self.setting(
                         MEDIA_MAX_CHARS,

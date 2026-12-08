@@ -431,6 +431,11 @@ impl<M: Clone> Tree<M> {
     pub fn rect_of(&self, key: impl std::hash::Hash) -> Option<Rect> {
         self.node_of(key).map(|node| node.rect)
     }
+
+    /// Whether the element keyed `key` is currently hovered.
+    pub fn is_hovered(&self, key: impl std::hash::Hash) -> bool {
+        self.hovered.is_some() && self.node_of(key).is_some_and(|node| Some(node.id) == self.hovered)
+    }
     /// Where the element keyed `key` shows now: gliding, on its way there.
     pub fn shown_of(&self, key: impl std::hash::Hash) -> Option<Rect> {
         let id = self.node_of(key)?.id;

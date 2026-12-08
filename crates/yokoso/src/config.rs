@@ -398,20 +398,81 @@ pub struct Part {
     pub on_click: Vec<String>,
 }
 
+/// When a bar module shows its text label beside its icon.
+/// Accepts booleans (`true` = `always`, `false` = `never`) or strings
+/// (`"always"`, `"hover"`, `"never"`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelMode {
+    Always,
+    Hover,
+    #[default]
+    Never,
+}
+
+impl LabelMode {
+    pub fn show(self, hovered: bool) -> bool {
+        match self {
+            Self::Always => true,
+            Self::Hover => hovered,
+            Self::Never => false,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Hover => "hover",
+            Self::Never => "never",
+        }
+    }
+}
+
+impl Serialize for LabelMode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.word())
+    }
+}
+
+impl<'de> Deserialize<'de> for LabelMode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = LabelMode;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a boolean or \"always\", \"hover\", \"never\"")
+            }
+            fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<LabelMode, E> {
+                Ok(if v { LabelMode::Always } else { LabelMode::Never })
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<LabelMode, E> {
+                match v {
+                    "always" => Ok(LabelMode::Always),
+                    "hover" => Ok(LabelMode::Hover),
+                    "never" => Ok(LabelMode::Never),
+                    other => Err(E::custom(format!(
+                        "invalid label mode {other:?}: want \"always\", \"hover\", \"never\", or a boolean"
+                    ))),
+                }
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 /// `[bar.battery]`.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct BatteryPart {
     pub on_click: Vec<String>,
-    /// Show charge percentage beside the battery icon.
-    pub label: bool,
+    /// Show charge percentage beside the battery icon (`"always"`, `"hover"`, `"never"`, or bool).
+    pub label: LabelMode,
 }
 
 impl Default for BatteryPart {
     fn default() -> Self {
         Self {
             on_click: Vec::new(),
-            label: true,
+            label: LabelMode::Always,
         }
     }
 }
@@ -423,8 +484,8 @@ pub struct Network {
     /// Connections that count as a VPN though NetworkManager doesn't call
     /// them one, by name: a tunnel brought up by hand.
     pub vpn: Vec<String>,
-    /// Show SSID or connection name beside the network icon.
-    pub label: bool,
+    /// Show SSID or connection name beside the network icon (`"always"`, `"hover"`, `"never"`, or bool).
+    pub label: LabelMode,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -436,8 +497,8 @@ pub struct Sound {
     /// How loud the wheel and the sound page go, percent: past 100, up to
     /// 150, is louder than the output is made to be.
     pub max: f32,
-    /// Always show volume percentage beside the speaker icon.
-    pub label: bool,
+    /// Show volume percentage beside the speaker icon (`"always"`, `"hover"`, `"never"`, or bool).
+    pub label: LabelMode,
 }
 
 impl Default for Sound {
@@ -446,7 +507,7 @@ impl Default for Sound {
             on_click: Vec::new(),
             step: 5.0,
             max: 100.0,
-            label: false,
+            label: LabelMode::Never,
         }
     }
 }
@@ -1031,6 +1092,27 @@ mod tests {
         assert!(load(&dir).unwrap_err().contains("clok"));
         let dir = dir_with("bar-format", &[("config.toml", "[bar.clock]\nformat = \"%H:%Q\"\n")]);
         assert!(load(&dir).unwrap_err().contains("strftime"));
+    }
+
+    #[test]
+    fn label_mode_accepts_booleans_and_strings() {
+        let parsed: Config = toml::from_str(
+            r#"
+            [bar.battery]
+            label = false
+            [bar.sound]
+            label = "hover"
+            [bar.network]
+            label = true
+            "#,
+        )
+        .unwrap();
+        assert_eq!(parsed.bar.battery.label, LabelMode::Never);
+        assert_eq!(parsed.bar.sound.label, LabelMode::Hover);
+        assert_eq!(parsed.bar.network.label, LabelMode::Always);
+        assert!(LabelMode::Hover.show(true));
+        assert!(!LabelMode::Hover.show(false));
+        assert!(toml::from_str::<Config>("[bar.sound]\nlabel = \"maybe\"\n").is_err());
     }
 
     #[test]
