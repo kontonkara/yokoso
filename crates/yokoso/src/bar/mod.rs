@@ -1045,7 +1045,6 @@ impl Bar {
                     let palette_changed = theme.palette != self.theme.palette || theme.colors != self.theme.colors;
                     let hook_changed = config.look.on_palette_change != self.config.look.on_palette_change;
                     let niri_rules_changed = config.look.real_blur != self.config.look.real_blur
-                        || config.bar.auto_hide != self.config.bar.auto_hide
                         || config.look.sync_niri_colors != self.config.look.sync_niri_colors
                         || (config.look.sync_niri_colors && palette_changed);
                     self.theme = theme;
@@ -1089,7 +1088,6 @@ impl Bar {
                         let _ = crate::niri::write_rules(
                             crate::settings::APP_ID,
                             self.config.look.real_blur,
-                            self.config.bar.auto_hide,
                             borders.as_ref(),
                         );
                     }

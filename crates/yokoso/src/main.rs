@@ -369,12 +369,7 @@ fn shell(window: bool) -> Result<(), String> {
         palette::run_hook(&config.look.on_palette_change, &theme);
     }
     let borders = config.look.sync_niri_colors.then(|| palette::border_colors(&theme));
-    let _ = niri::write_rules(
-        settings::APP_ID,
-        config.look.real_blur,
-        config.bar.auto_hide,
-        borders.as_ref(),
-    );
+    let _ = niri::write_rules(settings::APP_ID, config.look.real_blur, borders.as_ref());
     let mut socket = None;
     let done = yokoso_ui::app::run(bar::Bar::new(window, config), |app| {
         socket = Some(ipc::listen(&app.ui, "yokoso")?);
@@ -469,12 +464,7 @@ fn settings(page: Option<&String>) -> Result<(), String> {
     let cfg = config::load(&dir).unwrap_or_default();
     let borders = cfg.look.sync_niri_colors.then(|| palette::border_colors(&cfg.theme()));
     // Written just now, niri may take them in only after the window opens.
-    if niri::write_rules(
-        settings::APP_ID,
-        cfg.look.real_blur,
-        cfg.bar.auto_hide,
-        borders.as_ref(),
-    ) {
+    if niri::write_rules(settings::APP_ID, cfg.look.real_blur, borders.as_ref()) {
         niri::float_own(settings::APP_ID);
     }
     let mut socket = None;

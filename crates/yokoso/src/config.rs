@@ -650,11 +650,13 @@ pub struct Look {
     pub blur: bool,
     /// Blur behind notification toasts (`ext-background-effect-v1`).
     pub toast_blur: bool,
-    /// Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost).
+    /// Blur behind the bar. With `real_blur`, the strip samples live windows.
     pub bar_blur: bool,
     /// Blur behind the `yokoso settings` window (`ext-background-effect-v1`).
     pub settings_blur: bool,
-    /// Include live windows behind blurred panels/toasts/OSD (`xray false` in niri.kdl).
+    /// Live windows behind the bar, panels, launcher, toasts, OSD, and the
+    /// settings window (`xray false` in niri.kdl). Each surface is re-blurred
+    /// only when something under it changes.
     pub real_blur: bool,
     /// Sync active/inactive/urgent window border and focus-ring colors into `niri.kdl`.
     pub sync_niri_colors: bool,

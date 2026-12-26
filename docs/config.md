@@ -358,9 +358,9 @@ Hardware-accelerated screen recording preferences used whenever `shot.recorder` 
 | `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. When any blur toggle is enabled and `opacity` is left at `1.0`, yokoso uses `0.78` automatically so blur shows through. |
 | `look.blur` | bool | `false` | Blur behind panels, launcher, and OSD (`ext-background-effect-v1`, sized tightly to the active card). |
 | `look.toast_blur` | bool | `false` | Blur behind notification toasts (`ext-background-effect-v1`, enabled once toasts settle). |
-| `look.bar_blur` | bool | `false` | Blur behind the bar (cached wallpaper blur in niri, near-zero GPU cost). |
+| `look.bar_blur` | bool | `false` | Blur behind the bar. With `look.real_blur`, the strip samples live windows; otherwise niri reuses a cached wallpaper blur. |
 | `look.settings_blur` | bool | `false` | Blur behind the `yokoso settings` window (`ext-background-effect-v1`). |
-| `look.real_blur` | bool | `false` | Blur live windows behind overlays (and an auto-hidden bar) via `xray false` in `niri.kdl`; a reserved bar keeps cached wallpaper blur. |
+| `look.real_blur` | bool | `false` | Blur live windows behind the bar, panels, launcher, toasts, OSD, and the settings window (`xray false` in `niri.kdl`). Each surface is re-blurred only when the content behind it changes. |
 | `look.sync_niri_colors` | bool | `false` | Write active, inactive, and urgent window focus-ring, border, and tab-indicator colors from the active palette into `$XDG_STATE_HOME/yokoso/niri.kdl`. |
 | `look.on_palette_change` | string | `""` | Optional shell command (`sh -c`) run whenever the active theme palette changes and `$XDG_STATE_HOME/yokoso/palette.{json,css}` are written. Receives `YOKOSO_PALETTE_JSON`, `YOKOSO_PALETTE_CSS`, `YOKOSO_THEME`, `YOKOSO_SEED`, `YOKOSO_PRIMARY`, `YOKOSO_SURFACE`, `YOKOSO_ON_SURFACE`, `YOKOSO_ERROR`, and `YOKOSO_OUTLINE`. |
 

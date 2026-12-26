@@ -99,7 +99,7 @@ If `yokoso shell` fails three times within a minute, systemd stops restarting it
 
 ## niri integration
 
-yokoso writes window and layer rules it needs (floating the settings window, placing the overview wallpaper backdrop, and optional `xray false` blur rules when `look.real_blur = true`) to `~/.local/state/yokoso/niri.kdl`. Include it from your niri `config.kdl`:
+yokoso writes window and layer rules it needs (floating the settings window, placing the overview wallpaper backdrop, and `xray false` on the bar, panels, launcher, toasts, OSD, and settings window when `look.real_blur = true`) to `~/.local/state/yokoso/niri.kdl`. Include it from your niri `config.kdl`:
 
 ```kdl
 include optional=true "~/.local/state/yokoso/niri.kdl"

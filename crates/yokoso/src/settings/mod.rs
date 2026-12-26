@@ -1835,7 +1835,7 @@ impl Settings {
                     self.setting(
                         LOOK_BAR_BLUR,
                         "Blur behind the bar",
-                        "Cached wallpaper blur in niri; near-zero GPU cost.",
+                        "The bar strip. With live windows on, what is under the bar shows through.",
                         El::toggle(
                             config.look.bar_blur,
                             false,
@@ -1858,7 +1858,7 @@ impl Settings {
                     self.setting(
                         LOOK_REAL_BLUR,
                         "Windows in the blur too",
-                        "Not only the wallpaper: writes xray false to niri.kdl; uses more iGPU.",
+                        "Bar, panels, toasts, OSD, and this window sample live windows. Writes xray false to niri.kdl.",
                         El::toggle(
                             config.look.real_blur,
                             false,
