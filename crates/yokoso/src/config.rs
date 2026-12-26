@@ -1129,256 +1129,6 @@ pub fn watch(dir: PathBuf, changed: impl Fn(Result<Config, String>) + Send + 'st
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn dir_with(test: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("yokoso-config-{}-{test}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (name, source) in files {
-            std::fs::write(dir.join(name), source).unwrap();
-        }
-        dir
-    }
-
-    #[test]
-    fn no_files_is_the_defaults() {
-        let dir = dir_with("none", &[]);
-        assert_eq!(load(&dir).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn overrides_lie_over_the_config_key_by_key() {
-        let dir = dir_with(
-            "over",
-            &[
-                ("config.toml", "[probe]\naccent = \"#ff0000\"\nradius = 4\n"),
-                ("overrides.toml", "[probe]\nradius = 12\n"),
-            ],
-        );
-        let config = load(&dir).unwrap();
-        assert_eq!(config.probe.accent, Color::hex("#ff0000").unwrap());
-        assert_eq!(config.probe.radius, 12.0);
-    }
-
-    #[test]
-    fn the_bar_takes_its_parts_by_name_and_names_one_it_does_not_know() {
-        let dir = dir_with(
-            "bar",
-            &[(
-                "config.toml",
-                "[bar]\nposition = \"bottom\"\nleft = [\"clock\"]\n[bar.clock]\nformat = \"%H:%M:%S\"\n",
-            )],
-        );
-        let bar = load(&dir).unwrap().bar;
-        assert_eq!(bar.position, Edge::Bottom);
-        assert_eq!(bar.left, vec![Module::Clock]);
-        assert_eq!(bar.clock.format, "%H:%M:%S");
-        assert_eq!(bar.right, Bar::default().right, "the rest stays as it was");
-        let dir = dir_with("bar-typo", &[("config.toml", "[bar]\nright = [\"clok\"]\n")]);
-        assert!(load(&dir).unwrap_err().contains("clok"));
-        let dir = dir_with("bar-format", &[("config.toml", "[bar.clock]\nformat = \"%H:%Q\"\n")]);
-        assert!(load(&dir).unwrap_err().contains("strftime"));
-    }
-
-    #[test]
-    fn label_mode_accepts_booleans_and_strings() {
-        let parsed: Config = toml::from_str(
-            r#"
-            [bar.battery]
-            label = false
-            [bar.sound]
-            label = "hover"
-            [bar.network]
-            label = true
-            "#,
-        )
-        .unwrap();
-        assert_eq!(parsed.bar.battery.label, LabelMode::Never);
-        assert_eq!(parsed.bar.sound.label, LabelMode::Hover);
-        assert_eq!(parsed.bar.network.label, LabelMode::Always);
-        assert!(LabelMode::Hover.show(true));
-        assert!(!LabelMode::Hover.show(false));
-        assert!(toml::from_str::<Config>("[bar.sound]\nlabel = \"maybe\"\n").is_err());
-    }
-
-    #[test]
-    fn no_look_nor_motion_and_no_scheme_is_the_theme_chosen_live() {
-        assert_eq!(Config::default().theme_with(None), Theme::default());
-    }
-
-    #[test]
-    fn a_scheme_gives_the_colors_and_its_base09_or_the_slot_asked_for_the_accent() {
-        let base: [Color; 16] =
-            std::array::from_fn(|slot| Color::hex(&format!("#{:02x}{:02x}{:02x}", slot * 16, slot * 8, 40)).unwrap());
-        let mut config = Config::default();
-        let theme = config.theme_with(Some(base));
-        assert_eq!((theme.colors.surface, theme.palette.seed), (base[0], base[9]));
-        assert!(theme.palette.dark, "its background darker than its text");
-        config.look.accent = Accent::parse("base0D");
-        assert_eq!(config.theme_with(Some(base)).palette.seed, base[0xD]);
-        config.look.accent = Accent::parse("#123456");
-        assert_eq!(
-            config.theme_with(Some(base)).palette.seed,
-            Color::hex("#123456").unwrap()
-        );
-        // Material's asked for: no scheme, whatever there is.
-        config.look.palette = Source::Material;
-        assert_eq!(config.theme().palette.base16, None);
-        assert_eq!(Accent::parse("base10"), None);
-        assert_eq!(Accent::parse("BASE0f"), Some(Accent::Slot(15)));
-        assert_eq!(Accent::Slot(9).word(), "base09");
-    }
-
-    #[test]
-    fn the_look_and_motion_make_the_theme_and_a_bad_speed_is_named() {
-        let dir = dir_with(
-            "look",
-            &[(
-                "config.toml",
-                "[look]\ntheme = \"light\"\naccent = \"#3366ff\"\n[motion]\npreset = \"calm\"\nspeed = 2\nmode = \"reduced\"\n",
-            )],
-        );
-        let theme = load(&dir).unwrap().theme_with(None);
-        assert!(!theme.palette.dark);
-        assert_eq!(theme.palette.seed, Color::hex("#3366ff").unwrap());
-        assert_eq!(theme.motion.global, Preset::Calm.params());
-        assert_eq!((theme.motion.speed, theme.motion.mode), (2.0, Mode::Reduced));
-        assert_eq!(theme.motion.parts, Motion::default().parts, "the parts keep their own");
-        let dir = dir_with("speed", &[("config.toml", "[motion]\nspeed = 9\n")]);
-        assert!(load(&dir).unwrap_err().contains("speed 9"));
-        let dir = dir_with("preset", &[("config.toml", "[motion]\npreset = \"wobbly\"\n")]);
-        assert!(load(&dir).unwrap_err().contains("wobbly"));
-    }
-
-    #[test]
-    fn the_launchers_modes_are_read_and_a_bad_one_is_named() {
-        let dir = dir_with(
-            "modes",
-            &[(
-                "config.toml",
-                "[[launcher.modes]]\nname = \"todo\"\nlist = \"cat todo.txt\"\n\n[[launcher.modes]]\nname = \"notes\"\nlist = \"notes list \\\"$1\\\"\"\nrun = \"notes open \\\"$1\\\"\"\nlive = true\nicon = \"file\"\n",
-            )],
-        );
-        let modes = load(&dir).unwrap().launcher.modes;
-        assert_eq!(modes.len(), 2);
-        assert_eq!(
-            modes[0],
-            Custom {
-                name: "todo".into(),
-                list: "cat todo.txt".into(),
-                ..Custom::default()
-            }
-        );
-        assert_eq!(modes[1].run, "notes open \"$1\"");
-        assert!(modes[1].live);
-        assert_eq!(modes[1].icon, "file");
-        let bad = |test: &str, mode: &str| {
-            let source = format!("[[launcher.modes]]\n{mode}\n");
-            let dir = dir_with(test, &[("config.toml", source.as_str())]);
-            load(&dir).unwrap_err()
-        };
-        assert!(bad("modes-name", "name = \"To Do\"\nlist = \"true\"").contains("To Do"));
-        assert!(bad("modes-own", "name = \"calc\"\nlist = \"true\"").contains("already"));
-        assert!(bad("modes-none", "list = \"true\"").contains("no name"));
-        assert!(bad("modes-list", "name = \"todo\"").contains("lists nothing"));
-        assert!(bad("modes-key", "name = \"todo\"\nlist = \"true\"\nlife = true").contains("life"));
-    }
-
-    #[test]
-    fn a_broken_file_says_where() {
-        let dir = dir_with("broken", &[("config.toml", "[probe]\nradius = = 4\n")]);
-        let error = load(&dir).unwrap_err();
-        assert!(error.contains("config.toml:2:"), "{error}");
-    }
-
-    #[test]
-    fn a_typo_and_a_bad_color_are_named() {
-        let dir = dir_with("typo", &[("config.toml", "[probe]\nradios = 4\n")]);
-        assert!(load(&dir).unwrap_err().contains("radios"));
-        let dir = dir_with("color", &[("config.toml", "[probe]\naccent = \"red\"\n")]);
-        assert!(load(&dir).unwrap_err().contains("not a color"));
-    }
-
-    #[test]
-    fn docs_config_covers_every_key_and_names_no_other() {
-        use std::collections::BTreeSet;
-
-        fn collect(prefix: &str, value: &toml::Value, out: &mut BTreeSet<String>) {
-            match value {
-                toml::Value::Table(table) => {
-                    for (key, child) in table {
-                        let path = if prefix.is_empty() {
-                            key.clone()
-                        } else {
-                            format!("{prefix}.{key}")
-                        };
-                        collect(&path, child, out);
-                    }
-                }
-                toml::Value::Array(items) if matches!(items.first(), Some(toml::Value::Table(_))) => {
-                    collect(prefix, &items[0], out);
-                }
-                _ => {
-                    out.insert(prefix.to_owned());
-                }
-            }
-        }
-
-        let mut full = Config::default();
-        full.look.accent = Some(Accent::Slot(9));
-        full.bar.weather.latitude = Some(0.0);
-        full.bar.weather.longitude = Some(0.0);
-        full.idle.battery = IdleBattery {
-            dim: Some(0),
-            lock: Some(0),
-            screens_off: Some(0),
-            suspend: Some(0),
-        };
-        full.notifications.rules.push(Rule::default());
-        full.launcher.modes.push(Custom::default());
-        full.bar.scripts.push(BarScript::default());
-        full.control.custom.push(CustomTile::default());
-        full.wallpaper.outputs.insert(
-            "<screen>".into(),
-            crate::wallpaper::Screen {
-                path: Some(String::new()),
-                fit: Some(crate::wallpaper::Fit::Cover),
-            },
-        );
-        let value = toml::Value::try_from(&full).expect("config serializes to toml");
-        let mut actual = BTreeSet::new();
-        collect("", &value, &mut actual);
-
-        let docs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config.md");
-        let docs = std::fs::read_to_string(&docs_path).expect("docs/config.md exists");
-        let mut documented = BTreeSet::new();
-        for line in docs.lines() {
-            let trimmed = line.trim();
-            let Some(rest) = trimmed.strip_prefix('|') else {
-                continue;
-            };
-            let Some(cell) = rest.split('|').next().map(str::trim) else {
-                continue;
-            };
-            if let Some(key) = cell.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
-                && key.contains('.')
-            {
-                documented.insert(key.to_owned());
-            }
-        }
-
-        let missing: Vec<&String> = actual.difference(&documented).collect();
-        let extra: Vec<&String> = documented.difference(&actual).collect();
-        assert!(
-            missing.is_empty() && extra.is_empty(),
-            "docs/config.md mismatch:\n  missing: {missing:?}\n  extra: {extra:?}"
-        );
-    }
-}
-
 /// Notifications: their toasts, their history, quiet times and rules.
 /// Screen corner where notification toasts appear.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -2184,4 +1934,254 @@ fn command<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Stri
         return Err(serde::de::Error::custom("a command needs a program: its first word"));
     }
     Ok(words)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir_with(test: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("yokoso-config-{}-{test}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, source) in files {
+            std::fs::write(dir.join(name), source).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn no_files_is_the_defaults() {
+        let dir = dir_with("none", &[]);
+        assert_eq!(load(&dir).unwrap(), Config::default());
+    }
+
+    #[test]
+    fn overrides_lie_over_the_config_key_by_key() {
+        let dir = dir_with(
+            "over",
+            &[
+                ("config.toml", "[probe]\naccent = \"#ff0000\"\nradius = 4\n"),
+                ("overrides.toml", "[probe]\nradius = 12\n"),
+            ],
+        );
+        let config = load(&dir).unwrap();
+        assert_eq!(config.probe.accent, Color::hex("#ff0000").unwrap());
+        assert_eq!(config.probe.radius, 12.0);
+    }
+
+    #[test]
+    fn the_bar_takes_its_parts_by_name_and_names_one_it_does_not_know() {
+        let dir = dir_with(
+            "bar",
+            &[(
+                "config.toml",
+                "[bar]\nposition = \"bottom\"\nleft = [\"clock\"]\n[bar.clock]\nformat = \"%H:%M:%S\"\n",
+            )],
+        );
+        let bar = load(&dir).unwrap().bar;
+        assert_eq!(bar.position, Edge::Bottom);
+        assert_eq!(bar.left, vec![Module::Clock]);
+        assert_eq!(bar.clock.format, "%H:%M:%S");
+        assert_eq!(bar.right, Bar::default().right, "the rest stays as it was");
+        let dir = dir_with("bar-typo", &[("config.toml", "[bar]\nright = [\"clok\"]\n")]);
+        assert!(load(&dir).unwrap_err().contains("clok"));
+        let dir = dir_with("bar-format", &[("config.toml", "[bar.clock]\nformat = \"%H:%Q\"\n")]);
+        assert!(load(&dir).unwrap_err().contains("strftime"));
+    }
+
+    #[test]
+    fn label_mode_accepts_booleans_and_strings() {
+        let parsed: Config = toml::from_str(
+            r#"
+            [bar.battery]
+            label = false
+            [bar.sound]
+            label = "hover"
+            [bar.network]
+            label = true
+            "#,
+        )
+        .unwrap();
+        assert_eq!(parsed.bar.battery.label, LabelMode::Never);
+        assert_eq!(parsed.bar.sound.label, LabelMode::Hover);
+        assert_eq!(parsed.bar.network.label, LabelMode::Always);
+        assert!(LabelMode::Hover.show(true));
+        assert!(!LabelMode::Hover.show(false));
+        assert!(toml::from_str::<Config>("[bar.sound]\nlabel = \"maybe\"\n").is_err());
+    }
+
+    #[test]
+    fn no_look_nor_motion_and_no_scheme_is_the_theme_chosen_live() {
+        assert_eq!(Config::default().theme_with(None), Theme::default());
+    }
+
+    #[test]
+    fn a_scheme_gives_the_colors_and_its_base09_or_the_slot_asked_for_the_accent() {
+        let base: [Color; 16] =
+            std::array::from_fn(|slot| Color::hex(&format!("#{:02x}{:02x}{:02x}", slot * 16, slot * 8, 40)).unwrap());
+        let mut config = Config::default();
+        let theme = config.theme_with(Some(base));
+        assert_eq!((theme.colors.surface, theme.palette.seed), (base[0], base[9]));
+        assert!(theme.palette.dark, "its background darker than its text");
+        config.look.accent = Accent::parse("base0D");
+        assert_eq!(config.theme_with(Some(base)).palette.seed, base[0xD]);
+        config.look.accent = Accent::parse("#123456");
+        assert_eq!(
+            config.theme_with(Some(base)).palette.seed,
+            Color::hex("#123456").unwrap()
+        );
+        // Material's asked for: no scheme, whatever there is.
+        config.look.palette = Source::Material;
+        assert_eq!(config.theme().palette.base16, None);
+        assert_eq!(Accent::parse("base10"), None);
+        assert_eq!(Accent::parse("BASE0f"), Some(Accent::Slot(15)));
+        assert_eq!(Accent::Slot(9).word(), "base09");
+    }
+
+    #[test]
+    fn the_look_and_motion_make_the_theme_and_a_bad_speed_is_named() {
+        let dir = dir_with(
+            "look",
+            &[(
+                "config.toml",
+                "[look]\ntheme = \"light\"\naccent = \"#3366ff\"\n[motion]\npreset = \"calm\"\nspeed = 2\nmode = \"reduced\"\n",
+            )],
+        );
+        let theme = load(&dir).unwrap().theme_with(None);
+        assert!(!theme.palette.dark);
+        assert_eq!(theme.palette.seed, Color::hex("#3366ff").unwrap());
+        assert_eq!(theme.motion.global, Preset::Calm.params());
+        assert_eq!((theme.motion.speed, theme.motion.mode), (2.0, Mode::Reduced));
+        assert_eq!(theme.motion.parts, Motion::default().parts, "the parts keep their own");
+        let dir = dir_with("speed", &[("config.toml", "[motion]\nspeed = 9\n")]);
+        assert!(load(&dir).unwrap_err().contains("speed 9"));
+        let dir = dir_with("preset", &[("config.toml", "[motion]\npreset = \"wobbly\"\n")]);
+        assert!(load(&dir).unwrap_err().contains("wobbly"));
+    }
+
+    #[test]
+    fn the_launchers_modes_are_read_and_a_bad_one_is_named() {
+        let dir = dir_with(
+            "modes",
+            &[(
+                "config.toml",
+                "[[launcher.modes]]\nname = \"todo\"\nlist = \"cat todo.txt\"\n\n[[launcher.modes]]\nname = \"notes\"\nlist = \"notes list \\\"$1\\\"\"\nrun = \"notes open \\\"$1\\\"\"\nlive = true\nicon = \"file\"\n",
+            )],
+        );
+        let modes = load(&dir).unwrap().launcher.modes;
+        assert_eq!(modes.len(), 2);
+        assert_eq!(
+            modes[0],
+            Custom {
+                name: "todo".into(),
+                list: "cat todo.txt".into(),
+                ..Custom::default()
+            }
+        );
+        assert_eq!(modes[1].run, "notes open \"$1\"");
+        assert!(modes[1].live);
+        assert_eq!(modes[1].icon, "file");
+        let bad = |test: &str, mode: &str| {
+            let source = format!("[[launcher.modes]]\n{mode}\n");
+            let dir = dir_with(test, &[("config.toml", source.as_str())]);
+            load(&dir).unwrap_err()
+        };
+        assert!(bad("modes-name", "name = \"To Do\"\nlist = \"true\"").contains("To Do"));
+        assert!(bad("modes-own", "name = \"calc\"\nlist = \"true\"").contains("already"));
+        assert!(bad("modes-none", "list = \"true\"").contains("no name"));
+        assert!(bad("modes-list", "name = \"todo\"").contains("lists nothing"));
+        assert!(bad("modes-key", "name = \"todo\"\nlist = \"true\"\nlife = true").contains("life"));
+    }
+
+    #[test]
+    fn a_broken_file_says_where() {
+        let dir = dir_with("broken", &[("config.toml", "[probe]\nradius = = 4\n")]);
+        let error = load(&dir).unwrap_err();
+        assert!(error.contains("config.toml:2:"), "{error}");
+    }
+
+    #[test]
+    fn a_typo_and_a_bad_color_are_named() {
+        let dir = dir_with("typo", &[("config.toml", "[probe]\nradios = 4\n")]);
+        assert!(load(&dir).unwrap_err().contains("radios"));
+        let dir = dir_with("color", &[("config.toml", "[probe]\naccent = \"red\"\n")]);
+        assert!(load(&dir).unwrap_err().contains("not a color"));
+    }
+
+    #[test]
+    fn docs_config_covers_every_key_and_names_no_other() {
+        use std::collections::BTreeSet;
+
+        fn collect(prefix: &str, value: &toml::Value, out: &mut BTreeSet<String>) {
+            match value {
+                toml::Value::Table(table) => {
+                    for (key, child) in table {
+                        let path = if prefix.is_empty() {
+                            key.clone()
+                        } else {
+                            format!("{prefix}.{key}")
+                        };
+                        collect(&path, child, out);
+                    }
+                }
+                toml::Value::Array(items) if matches!(items.first(), Some(toml::Value::Table(_))) => {
+                    collect(prefix, &items[0], out);
+                }
+                _ => {
+                    out.insert(prefix.to_owned());
+                }
+            }
+        }
+
+        let mut full = Config::default();
+        full.look.accent = Some(Accent::Slot(9));
+        full.bar.weather.latitude = Some(0.0);
+        full.bar.weather.longitude = Some(0.0);
+        full.idle.battery = IdleBattery {
+            dim: Some(0),
+            lock: Some(0),
+            screens_off: Some(0),
+            suspend: Some(0),
+        };
+        full.notifications.rules.push(Rule::default());
+        full.launcher.modes.push(Custom::default());
+        full.bar.scripts.push(BarScript::default());
+        full.control.custom.push(CustomTile::default());
+        full.wallpaper.outputs.insert(
+            "<screen>".into(),
+            crate::wallpaper::Screen {
+                path: Some(String::new()),
+                fit: Some(crate::wallpaper::Fit::Cover),
+            },
+        );
+        let value = toml::Value::try_from(&full).expect("config serializes to toml");
+        let mut actual = BTreeSet::new();
+        collect("", &value, &mut actual);
+
+        let docs_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config.md");
+        let docs = std::fs::read_to_string(&docs_path).expect("docs/config.md exists");
+        let mut documented = BTreeSet::new();
+        for line in docs.lines() {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix('|') else {
+                continue;
+            };
+            let Some(cell) = rest.split('|').next().map(str::trim) else {
+                continue;
+            };
+            if let Some(key) = cell.strip_prefix('`').and_then(|s| s.strip_suffix('`'))
+                && key.contains('.')
+            {
+                documented.insert(key.to_owned());
+            }
+        }
+
+        let missing: Vec<&String> = actual.difference(&documented).collect();
+        let extra: Vec<&String> = documented.difference(&actual).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "docs/config.md mismatch:\n  missing: {missing:?}\n  extra: {extra:?}"
+        );
+    }
 }
