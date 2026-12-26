@@ -41,8 +41,8 @@ use serde_json::{Value, json};
 use yokoso_ui::{
     Rect,
     app::{
-        Anchor, Frame, FrameTime, KeyboardInteractivity, Layer, LayerSpec, Output, OutputId, Shell, Spec, Ui, View,
-        WindowSpec,
+        Anchor, Blur, Frame, FrameTime, KeyboardInteractivity, Layer, LayerSpec, Output, OutputId, Shell, Spec, Ui,
+        View, WindowSpec,
     },
     calloop::timer::{TimeoutAction, Timer},
     el::{Align, Edges, El, Size, Type, tree::Tree},
@@ -1045,6 +1045,7 @@ impl Bar {
                     let palette_changed = theme.palette != self.theme.palette || theme.colors != self.theme.colors;
                     let hook_changed = config.look.on_palette_change != self.config.look.on_palette_change;
                     let niri_rules_changed = config.look.real_blur != self.config.look.real_blur
+                        || config.bar_blur_radius() != self.config.bar_blur_radius()
                         || config.look.sync_niri_colors != self.config.look.sync_niri_colors
                         || (config.look.sync_niri_colors && palette_changed);
                     self.theme = theme;
@@ -1088,6 +1089,7 @@ impl Bar {
                         let _ = crate::niri::write_rules(
                             crate::settings::APP_ID,
                             self.config.look.real_blur,
+                            self.config.bar_blur_radius(),
                             borders.as_ref(),
                         );
                     }
@@ -4869,60 +4871,99 @@ impl Shell for Bar {
         }
     }
 
-    fn blur_region(&self, key: Place) -> Option<Vec<(Rect, f32)>> {
-        // Never request compositor blur on opaque surfaces or while game mode suppresses blur.
-        if self.theme.opacity >= 0.999 || self.blur_suppressed() {
-            return None;
+    fn blur_region(&self, key: Place) -> Blur {
+        // Opaque glass and game mode turn blur off. A whole bar is rounded by
+        // a niri rule, so it has to send an empty region to cancel that rule.
+        // The other surfaces only blur when they send a region.
+        let blocked = self.theme.opacity >= 0.999 || self.blur_suppressed();
+        if blocked {
+            return if matches!(key, Place::Screen(_)) && self.config.bar_blur_radius().is_some() {
+                Blur::Off
+            } else {
+                Blur::Rule
+            };
         }
         let radius = self.theme.sizes.radius;
         match key {
             Place::Screen(output) => {
-                if !self.config.look.bar_blur {
-                    return None;
+                if !self.config.look.bar_blur || self.config.bar_blur_radius().is_some() {
+                    return Blur::Rule;
                 }
-                let surface = self.surfaces.get(&key)?;
+                let Some(surface) = self.surfaces.get(&key) else {
+                    return Blur::Rule;
+                };
                 if self.config.bar.auto_hide && (!self.bar_revealed(output) || surface.reveal.value < 0.99) {
-                    return None;
+                    return Blur::Rule;
                 }
-                let bar_rect = self.bar_local_rect(output)?;
+                let Some(bar_rect) = self.bar_local_rect(output) else {
+                    return Blur::Rule;
+                };
                 let pills: Vec<(Rect, f32)> = self
                     .bar_rects(key, bar_rect)
                     .into_iter()
                     .map(|pill| (pill, radius.min(pill.h / 2.0).min(pill.w / 2.0)))
                     .collect();
-                (!pills.is_empty()).then_some(pills)
+                if pills.is_empty() {
+                    Blur::Rule
+                } else {
+                    Blur::Region(pills)
+                }
             }
+            // The panel and launcher surfaces cover the card's travel and its
+            // shadow, so the blur stays a region inside that buffer.
             Place::Popup(_) => {
                 if !self.config.look.blur {
-                    return None;
+                    return Blur::Rule;
                 }
-                let open = self
+                let Some(open) = self
                     .popup
                     .as_ref()
-                    .filter(|open| open.panel.open && open.panel.visible())?;
+                    .filter(|open| open.panel.open && open.panel.visible())
+                else {
+                    return Blur::Rule;
+                };
                 let shape = open.panel.shape();
                 let local = Rect::new(shape.x - open.bounds.x, shape.y - open.bounds.y, shape.w, shape.h);
-                (local.w >= 4.0 && local.h >= 4.0).then(|| vec![(local, radius)])
+                if local.w >= 4.0 && local.h >= 4.0 {
+                    Blur::Region(vec![(local, radius)])
+                } else {
+                    Blur::Rule
+                }
             }
             Place::Launcher(output) => {
                 if !self.config.look.blur || !self.launcher.panel.open || !self.launcher.panel.visible() {
-                    return None;
+                    return Blur::Rule;
                 }
                 let bounds = self.launcher_bounds(output);
                 let shape = self.launcher.panel.shape();
                 let local = Rect::new(shape.x - bounds.x, shape.y - bounds.y, shape.w, shape.h);
-                (local.w >= 4.0 && local.h >= 4.0).then(|| vec![(local, radius)])
+                if local.w >= 4.0 && local.h >= 4.0 {
+                    Blur::Region(vec![(local, radius)])
+                } else {
+                    Blur::Rule
+                }
             }
-            Place::Toasts(_) => (self.config.look.toast_blur && !self.toasts.moving())
-                .then(|| self.toasts.rects().into_iter().map(|r| (r, radius)).collect::<Vec<_>>())
-                .filter(|r| !r.is_empty()),
-            Place::Osd(_) => (self.config.look.blur && self.osd.settled()).then(|| {
-                vec![(
+            Place::Toasts(_) => {
+                if !self.config.look.toast_blur || self.toasts.moving() {
+                    return Blur::Rule;
+                }
+                let rects: Vec<(Rect, f32)> = self.toasts.rects().into_iter().map(|r| (r, radius)).collect();
+                if rects.is_empty() {
+                    Blur::Rule
+                } else {
+                    Blur::Region(rects)
+                }
+            }
+            Place::Osd(_) => {
+                if !self.config.look.blur || !self.osd.settled() {
+                    return Blur::Rule;
+                }
+                Blur::Region(vec![(
                     Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT),
                     osd::HEIGHT / 2.0,
-                )]
-            }),
-            _ => None,
+                )])
+            }
+            _ => Blur::Rule,
         }
     }
 

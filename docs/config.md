@@ -358,7 +358,7 @@ Hardware-accelerated screen recording preferences used whenever `shot.recorder` 
 | `look.opacity` | number | `1.0` | Surface background opacity (`0.3` to `1.0`) for bars, panels, toasts, and OSD. When any blur toggle is enabled and `opacity` is left at `1.0`, yokoso uses `0.78` automatically so blur shows through. |
 | `look.blur` | bool | `false` | Blur behind panels, launcher, and OSD (`ext-background-effect-v1`, sized tightly to the active card). |
 | `look.toast_blur` | bool | `false` | Blur behind notification toasts (`ext-background-effect-v1`, enabled once toasts settle). |
-| `look.bar_blur` | bool | `false` | Blur behind the bar. With `look.real_blur`, the strip samples live windows; otherwise niri reuses a cached wallpaper blur. |
+| `look.bar_blur` | bool | `false` | Blur behind the bar. A whole bar is rounded by niri (`geometry-corner-radius`). Islands, capsules, and an auto-hidden bar keep a client blur region. With `look.real_blur`, the strip samples live windows; otherwise niri reuses a cached wallpaper blur. |
 | `look.settings_blur` | bool | `false` | Blur behind the `yokoso settings` window (`ext-background-effect-v1`). |
 | `look.real_blur` | bool | `false` | Blur live windows behind the bar, panels, launcher, toasts, OSD, and the settings window (`xray false` in `niri.kdl`). Each surface is re-blurred only when the content behind it changes. |
 | `look.sync_niri_colors` | bool | `false` | Write active, inactive, and urgent window focus-ring, border, and tab-indicator colors from the active palette into `$XDG_STATE_HOME/yokoso/niri.kdl`. |

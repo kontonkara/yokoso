@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use yokoso_ui::{
     Color, Rect,
-    app::{Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
+    app::{Blur, Frame, FrameTime, Output, Shell, Spec, Ui, View, WindowSpec},
     el::{Align, ButtonStyle, CardStyle, Edges, El, Ink, Size, Type, tree::Tree},
     input::Input,
     text::Text,
@@ -2782,12 +2782,16 @@ impl Shell for Settings {
         (w > 0 && h > 0).then(|| vec![Rect::new(0.0, 0.0, w as f32, h as f32)])
     }
 
-    fn blur_region(&self, _: ()) -> Option<Vec<(Rect, f32)>> {
+    fn blur_region(&self, _: ()) -> Blur {
         if !self.store.config.look.settings_blur || self.theme.opacity >= 0.999 {
-            return None;
+            return Blur::Rule;
         }
         let (w, h) = self.kept.size;
-        (w > 0 && h > 0).then(|| vec![(Rect::new(0.0, 0.0, w as f32, h as f32), 0.0)])
+        if w > 0 && h > 0 {
+            Blur::Region(vec![(Rect::new(0.0, 0.0, w as f32, h as f32), 0.0)])
+        } else {
+            Blur::Rule
+        }
     }
 
     fn closed(&mut self, ui: &mut Ui<Self>, _: ()) {

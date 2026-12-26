@@ -139,6 +139,26 @@ pub struct FrameTime {
     pub frames: u64,
 }
 
+/// How a surface asks for compositor background blur.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blur {
+    /// No protocol region. A layer rule may blur the surface geometry,
+    /// rounded by `geometry-corner-radius`.
+    Rule,
+    /// An empty protocol region, which keeps blur off even when a rule asks.
+    Off,
+    /// Rounded rectangles approximated by a stair of `wl_region` rects.
+    Region(Vec<(Rect, f32)>),
+}
+
+/// What was last sent for one surface.
+#[derive(Clone, Debug, PartialEq)]
+enum AppliedBlur {
+    Rule,
+    Off,
+    Region(Vec<[i32; 5]>),
+}
+
 /// The shell: what it shows and how it answers. Its methods go in the order
 /// of a frame: update, layout, render.
 pub trait Shell: Sized + 'static {
@@ -193,11 +213,12 @@ pub trait Shell: Sized + 'static {
         None
     }
 
-    /// Regions of `key` (logical pixels + corner radius) behind which the
-    /// compositor should apply background blur (`ext-background-effect-v1`),
-    /// when supported. `None` or empty disables blur on this surface.
-    fn blur_region(&self, _key: Self::Key) -> Option<Vec<(Rect, f32)>> {
-        None
+    /// How `key` wants compositor blur (`ext-background-effect-v1`).
+    /// [`Blur::Rule`] leaves the shape to a layer rule. [`Blur::Off`] forces
+    /// it off. [`Blur::Region`] is a stair of rectangles, for a surface that
+    /// holds more than one rounded card.
+    fn blur_region(&self, _key: Self::Key) -> Blur {
+        Blur::Rule
     }
 
     /// Regions of `key` (logical pixels) that are completely opaque so the
@@ -411,10 +432,9 @@ struct Surface<K> {
     input: Option<Vec<Rect>>,
     /// Quantized opaque region rects `[x, y, w, h]` last sent to the compositor.
     opaque: Option<Vec<[i32; 4]>>,
-    /// Active compositor background-effect handle and last quantized blur rects
-    /// `[x, y, w, h, r]`.
+    /// Active compositor background-effect handle, and what was last asked of it.
     blur_surface: Option<ExtBackgroundEffectSurfaceV1>,
-    blur: Option<Vec<[i32; 5]>>,
+    blur: AppliedBlur,
     /// What each of the last few frames drew, buffer pixels, newest last.
     history: Vec<Rect>,
     /// The buffer size the last frame was drawn at.
@@ -780,7 +800,7 @@ impl<S: Shell> Ui<S> {
             input: None,
             opaque: None,
             blur_surface: None,
-            blur: None,
+            blur: AppliedBlur::Rule,
             history: Vec::new(),
             drawn: (0, 0),
             wake_at: None,
@@ -993,16 +1013,24 @@ impl<S: Shell> Ui<S> {
         if self.blur_supported
             && let Some(mgr) = &self.bg_effect
         {
-            let blur = shell.blur_region(key).and_then(|rects| {
-                let quantized: Vec<[i32; 5]> = rects
-                    .into_iter()
-                    .filter_map(|(rect, radius)| quantize_blur_rect(rect, radius, self.zoom))
-                    .collect();
-                (!quantized.is_empty()).then_some(quantized)
-            });
+            let blur = match shell.blur_region(key) {
+                Blur::Rule => AppliedBlur::Rule,
+                Blur::Off => AppliedBlur::Off,
+                Blur::Region(rects) => {
+                    let quantized: Vec<[i32; 5]> = rects
+                        .into_iter()
+                        .filter_map(|(rect, radius)| quantize_blur_rect(rect, radius, self.zoom))
+                        .collect();
+                    if quantized.is_empty() {
+                        AppliedBlur::Off
+                    } else {
+                        AppliedBlur::Region(quantized)
+                    }
+                }
+            };
             if blur != surface.blur {
                 match &blur {
-                    Some(rects) => {
+                    AppliedBlur::Region(rects) => {
                         if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
                             for &[x, y, w, h, r] in rects {
                                 for [sx, sy, sw, sh] in rounded_rect_strips(x, y, w, h, r) {
@@ -1016,7 +1044,16 @@ impl<S: Shell> Ui<S> {
                             bs.set_blur_region(Some(region.wl_region()));
                         }
                     }
-                    None => {
+                    AppliedBlur::Off => {
+                        if let Ok(region) = smithay_client_toolkit::compositor::Region::new(&self.compositor) {
+                            let wl = surface.wl().clone();
+                            let bs = surface
+                                .blur_surface
+                                .get_or_insert_with(|| mgr.get_background_effect(&wl, &self.qh, ()));
+                            bs.set_blur_region(Some(region.wl_region()));
+                        }
+                    }
+                    AppliedBlur::Rule => {
                         if let Some(bs) = surface.blur_surface.take() {
                             bs.set_blur_region(None);
                             bs.destroy();

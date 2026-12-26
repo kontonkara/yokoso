@@ -815,6 +815,16 @@ pub struct BorderColors {
     pub urgent: String,
 }
 
+/// A logical-pixel length for a niri rule: whole numbers stay whole.
+fn px(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if (rounded - rounded.round()).abs() < 0.05 {
+        format!("{}", rounded.round() as i32)
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
 /// What yokoso needs of niri's config, in a file of its own for niri to
 /// take in with `include optional=true "~/.local/state/yokoso/niri.kdl"`:
 /// the settings window floats, and the wallpaper's blurred copy goes behind
@@ -822,25 +832,45 @@ pub struct BorderColors {
 /// Activation tokens need no line here: niri honors the ones asked for
 /// from the shell's layers by an input's serial as they are, with no
 /// `honor-xdg-activation-with-invalid-serial`.
-pub fn rules(settings_app_id: &str, blur: bool, colors: Option<&BorderColors>) -> String {
+/// `bar_radius` rounds a whole bar in niri; `None` leaves that bar on a
+/// client region, with the other glass surfaces.
+pub fn rules(settings_app_id: &str, live: bool, bar_radius: Option<f32>, colors: Option<&BorderColors>) -> String {
     let mut out = format!(
         "// Written by yokoso: it won't stay if it's changed here.\n\
          window-rule {{\n    match app-id=\"^{settings_app_id}$\"\n    open-floating true\n"
     );
-    if blur {
+    if live {
         // The settings window is glass too. With no blur region requested,
         // niri draws nothing extra for this block.
         out.push_str("    background-effect {\n        xray false\n    }\n");
     }
     out.push_str("}\nlayer-rule {\n    match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n}\n");
-    if blur {
-        // Live pixels behind each glass surface. The bar is a thin strip and
-        // the other layers are the card alone, so niri re-blurs only that
-        // area, and only when something under it changes. The full-screen
-        // click-catcher, wallpaper, backdrop and dim overlay stay out.
+    if let Some(radius) = bar_radius {
+        // The whole bar's buffer is the pill, so niri can round the blur
+        // itself. A client region would stair-step that corner.
+        let radius = px(radius);
+        out.push_str(&format!(
+            "layer-rule {{\n    \
+             match namespace=\"^yokoso-bar$\"\n    \
+             geometry-corner-radius {radius}\n    \
+             background-effect {{\n        \
+             blur true\n"
+        ));
+        if live {
+            out.push_str("        xray false\n");
+        }
+        out.push_str("    }\n}\n");
+    }
+    if live {
+        // Panels, the launcher, toasts and the OSD are larger than their
+        // cards (shadow, and the room an opening card travels through), so
+        // they still send a region. The catcher, wallpaper, backdrop and
+        // dim overlay stay out: a full-screen layer would blur the output.
+        out.push_str("layer-rule {\n");
+        if bar_radius.is_none() {
+            out.push_str("    match namespace=\"^yokoso-bar$\"\n");
+        }
         out.push_str(concat!(
-            "layer-rule {\n",
-            "    match namespace=\"^yokoso-bar$\"\n",
             "    match namespace=\"^yokoso-panel$\"\n",
             "    match namespace=\"^yokoso-launcher$\"\n",
             "    match namespace=\"^yokoso-toasts$\"\n",
@@ -881,9 +911,9 @@ pub fn rules(settings_app_id: &str, blur: bool, colors: Option<&BorderColors>) -
 /// The rules written where the include looks, unless they are there already:
 /// niri reads the file again each time it changes.
 /// Whether they were written now.
-pub fn write_rules(settings_app_id: &str, blur: bool, colors: Option<&BorderColors>) -> bool {
+pub fn write_rules(settings_app_id: &str, live: bool, bar_radius: Option<f32>, colors: Option<&BorderColors>) -> bool {
     let path = crate::notes::Store::path().with_file_name("niri.kdl");
-    let rules = rules(settings_app_id, blur, colors);
+    let rules = rules(settings_app_id, live, bar_radius, colors);
     if std::fs::read_to_string(&path).is_ok_and(|now| now == rules) {
         return false;
     }
@@ -910,24 +940,35 @@ mod tests {
 
     #[test]
     fn the_rules_float_the_settings_window_by_its_app_id() {
-        let plain = rules("yokoso-settings", false, None);
+        let plain = rules("yokoso-settings", false, None, None);
         assert!(plain.contains("match app-id=\"^yokoso-settings$\"\n    open-floating true\n"));
         assert!(plain.contains("match namespace=\"^yokoso-backdrop$\"\n    place-within-backdrop true\n"));
         assert!(!plain.contains("xray false"));
         assert!(!plain.contains("focus-ring"));
+        assert!(!plain.contains("geometry-corner-radius"));
         assert!(plain.starts_with("// "));
-        let blurred = rules("yokoso-settings", true, None);
+        let blurred = rules("yokoso-settings", true, None, None);
         assert!(blurred.contains("    match namespace=\"^yokoso-bar$\"\n"));
         assert!(blurred.contains("    match namespace=\"^yokoso-panel$\"\n"));
         assert!(blurred.contains("    match namespace=\"^yokoso-launcher$\"\n"));
         assert!(blurred.contains("    match namespace=\"^yokoso-toasts$\"\n"));
         assert!(blurred.contains("    match namespace=\"^yokoso-osd$\"\n"));
         assert!(blurred.contains("    background-effect {\n        xray false\n    }\n"));
+        assert!(!blurred.contains("geometry-corner-radius"));
         assert!(!blurred.contains("yokoso-catcher"));
         assert!(!blurred.contains("yokoso-dim"));
+        let rounded = rules("yokoso-settings", true, Some(7.0), None);
+        assert!(rounded.contains("match namespace=\"^yokoso-bar$\"\n    geometry-corner-radius 7\n"));
+        assert!(rounded.contains("        blur true\n        xray false\n"));
+        assert_eq!(rounded.matches("yokoso-bar").count(), 1);
+        let wallpaper = rules("yokoso-settings", false, Some(7.5), None);
+        assert!(wallpaper.contains("geometry-corner-radius 7.5\n"));
+        assert!(wallpaper.contains("blur true\n"));
+        assert!(!wallpaper.contains("xray false"));
         let colored = rules(
             "yokoso-settings",
             false,
+            None,
             Some(&BorderColors {
                 active: "#f3a17a".into(),
                 inactive: "#45475a".into(),

@@ -876,6 +876,18 @@ fn wallpaper_seed(path: &str) -> Option<Color> {
 }
 
 impl Config {
+    /// Corner radius niri should clip the bar with, when the bar surface is
+    /// that one rounded rect. Islands, capsules, and an auto-hidden bar are
+    /// `None`: their blur stays a client region.
+    pub fn bar_blur_radius(&self) -> Option<f32> {
+        if !self.look.bar_blur || self.bar.auto_hide || self.bar.look != BarLook::Whole {
+            return None;
+        }
+        let radius = self.look.radius.clamp(0.0, 24.0);
+        let thick = self.bar.height.max(0.0);
+        Some(radius.min(thick / 2.0).max(0.0))
+    }
+
     /// Resolves `(latitude, longitude)` for `[bar.weather]`, falling back to
     /// `[night]` coordinates when non-zero.
     pub fn weather_coords(&self) -> Option<(f64, f64)> {
