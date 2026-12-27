@@ -110,6 +110,15 @@ pub const SHADOW_PAD: f32 = 32.0;
 
 /// Tight integer-aligned surface box on screen covering `content` plus shadow
 /// padding, clamped to `screen`.
+/// The card itself, on whole pixels, with no room for the shadow.
+pub fn card_box(content: Rect) -> Rect {
+    let x = content.x.floor();
+    let y = content.y.floor();
+    let right = (content.x + content.w).ceil().max(x + 1.0);
+    let bottom = (content.y + content.h).ceil().max(y + 1.0);
+    Rect::new(x, y, right - x, bottom - y)
+}
+
 pub fn tight_box(content: Rect, screen: (f32, f32)) -> Rect {
     let x = (content.x - SHADOW_PAD).max(0.0).floor();
     let y = (content.y - SHADOW_PAD).max(0.0).floor();

@@ -1124,6 +1124,7 @@ impl Bar {
                     let hook_changed = config.look.on_palette_change != self.config.look.on_palette_change;
                     let niri_rules_changed = config.look.real_blur != self.config.look.real_blur
                         || config.bar_blur_radius() != self.config.bar_blur_radius()
+                        || config.panel_blur_radius() != self.config.panel_blur_radius()
                         || config.look.sync_niri_colors != self.config.look.sync_niri_colors
                         || (config.look.sync_niri_colors && palette_changed);
                     self.theme = theme;
@@ -1169,6 +1170,7 @@ impl Bar {
                             crate::settings::APP_ID,
                             self.config.look.real_blur,
                             self.config.bar_blur_radius(),
+                            self.config.panel_blur_radius(),
                             borders.as_ref(),
                         );
                     }
@@ -2831,8 +2833,12 @@ impl Bar {
         }
     }
 
-    /// Tight screen-space bounding box around the launcher card + shadow.
+    /// The launcher's layer: the card alone once it has settled, otherwise
+    /// the box it travels through, with room for the shadow.
     fn launcher_bounds(&self, output: OutputId) -> Rect {
+        if self.launcher.panel.resting() {
+            return popup::card_box(self.launcher.panel.shape());
+        }
         let screen = self
             .screens
             .borrow()
@@ -4471,7 +4477,14 @@ impl Shell for Bar {
             return self.idle.update(time.now, &self.config.idle, self.theme.motion.mode);
         }
         if let Place::Launcher(_) = key {
-            return self.launcher.update(time.dt as f32, time.now, &self.theme);
+            let was = self.launcher.panel.resting();
+            let moving = self.launcher.update(time.dt as f32, time.now, &self.theme);
+            if self.launcher.panel.resting() != was
+                && let Some(sender) = &self.ui_sender
+            {
+                let _ = sender.send(Message::RefreshSurfaces);
+            }
+            return moving;
         }
         if let Place::Session(_) = key {
             return self.session.update(time.dt as f32, time.now, &self.theme);
@@ -4493,11 +4506,27 @@ impl Shell for Bar {
                 None => false,
             };
         }
-        if let Place::Popup(_) = key {
-            return match &mut self.popup {
-                Some(open) => open.panel.update(time.dt as f32, time.now, &self.theme),
-                None => false,
+        if let Place::Popup(output) = key {
+            let Some(open) = &mut self.popup else {
+                return false;
             };
+            let moving = open.panel.update(time.dt as f32, time.now, &self.theme);
+            let screen = self
+                .screens
+                .borrow()
+                .get(&output)
+                .map_or((1920.0, 1080.0), |&(_, w, h)| (w, h));
+            let wanted = if open.panel.resting() {
+                popup::card_box(open.panel.shape())
+            } else {
+                popup::tight_box(open.button.union(&open.panel.target()), screen)
+            };
+            if wanted != open.bounds
+                && let Some(sender) = &self.ui_sender
+            {
+                let _ = sender.send(Message::ResizePopup(output, wanted));
+            }
+            return moving;
         }
         let reveal_target = match key {
             Place::Screen(output) => Some(if self.bar_revealed(output) { 1.0 } else { 0.0 }),
@@ -4747,7 +4776,24 @@ impl Shell for Bar {
     }
 
     fn render(&self, key: Place, frame: &mut Frame) {
-        if let Place::Catcher(..) = key {
+        if let Place::Catcher(_, kind) = key {
+            // A resting card's surface is the card, so its shadow is drawn
+            // here, on the full-screen catcher, and is not blurred.
+            let theme = &self.theme;
+            match kind {
+                Catcher::Panel => {
+                    if let Some(open) = &self.popup
+                        && open.panel.resting()
+                    {
+                        open.panel.render_shadow(frame, theme);
+                    }
+                }
+                Catcher::Modal => {
+                    if self.launcher.panel.resting() {
+                        self.launcher.panel.render_shadow(frame, theme);
+                    }
+                }
+            }
             return;
         }
         if let Place::Auth(_) = key {
@@ -4789,7 +4835,11 @@ impl Shell for Bar {
         if let Place::Popup(_) = key {
             if let Some(open) = &self.popup {
                 frame.set_offset(-open.bounds.x, -open.bounds.y);
-                open.panel.render_with_opacity(frame, theme, self.panel_alpha());
+                if open.panel.resting() {
+                    open.panel.render_card(frame, theme, self.panel_alpha());
+                } else {
+                    open.panel.render_with_opacity(frame, theme, self.panel_alpha());
+                }
                 frame.set_offset(0.0, 0.0);
             }
             return;
@@ -4978,11 +5028,12 @@ impl Shell for Bar {
         // The other surfaces only blur when they send a region.
         let blocked = self.theme.opacity >= 0.999 || self.blur_suppressed();
         if blocked {
-            return if matches!(key, Place::Screen(_)) && self.config.bar_blur_radius().is_some() {
-                Blur::Off
-            } else {
-                Blur::Rule
+            let ruled = match key {
+                Place::Screen(_) => self.config.bar_blur_radius().is_some(),
+                Place::Popup(_) | Place::Launcher(_) => self.config.panel_blur_radius().is_some(),
+                _ => false,
             };
+            return if ruled { Blur::Off } else { Blur::Rule };
         }
         let radius = self.theme.sizes.radius;
         match key {
@@ -5010,8 +5061,9 @@ impl Shell for Bar {
                     Blur::Region(pills)
                 }
             }
-            // The panel and launcher surfaces cover the card's travel and its
-            // shadow, so the blur stays a region inside that buffer.
+            // While a card is still moving, its surface is the travel box and
+            // the blur is a region inside it. Once it rests, the surface is
+            // the card and niri rounds the blur.
             Place::Popup(_) => {
                 if !self.config.look.blur {
                     return Blur::Rule;
@@ -5024,6 +5076,10 @@ impl Shell for Bar {
                     return Blur::Rule;
                 };
                 let shape = open.panel.shape();
+                if open.panel.resting() && (open.bounds.x - shape.x).abs() < 1.5 && (open.bounds.y - shape.y).abs() < 1.5
+                {
+                    return Blur::Rule;
+                }
                 let local = Rect::new(shape.x - open.bounds.x, shape.y - open.bounds.y, shape.w, shape.h);
                 if local.w >= 4.0 && local.h >= 4.0 {
                     Blur::Region(vec![(local, radius)])
@@ -5037,6 +5093,12 @@ impl Shell for Bar {
                 }
                 let bounds = self.launcher_bounds(output);
                 let shape = self.launcher.panel.shape();
+                if self.launcher.panel.resting()
+                    && (bounds.x - shape.x).abs() < 1.5
+                    && (bounds.y - shape.y).abs() < 1.5
+                {
+                    return Blur::Rule;
+                }
                 let local = Rect::new(shape.x - bounds.x, shape.y - bounds.y, shape.w, shape.h);
                 if local.w >= 4.0 && local.h >= 4.0 {
                     Blur::Region(vec![(local, radius)])

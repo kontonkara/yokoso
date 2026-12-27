@@ -373,6 +373,7 @@ fn shell(window: bool) -> Result<(), String> {
         settings::APP_ID,
         config.look.real_blur,
         config.bar_blur_radius(),
+        config.panel_blur_radius(),
         borders.as_ref(),
     );
     let mut socket = None;
@@ -473,6 +474,7 @@ fn settings(page: Option<&String>) -> Result<(), String> {
         settings::APP_ID,
         cfg.look.real_blur,
         cfg.bar_blur_radius(),
+        cfg.panel_blur_radius(),
         borders.as_ref(),
     ) {
         niri::float_own(settings::APP_ID);

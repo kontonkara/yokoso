@@ -197,6 +197,18 @@ impl<M: Clone> Panel<M> {
         self.shape.value > 0.0 || self.shape.is_moving()
     }
 
+    /// Open and still: the card can be the whole surface, so the compositor
+    /// can round its blur. While it grows or shrinks, the surface stays the
+    /// larger box the card travels through.
+    pub fn resting(&self) -> bool {
+        self.open
+            && self.shape.value >= 0.98
+            && !self.x.is_moving()
+            && !self.y.is_moving()
+            && !self.w.is_moving()
+            && !self.h.is_moving()
+    }
+
     /// Where its content goes: where it will be when open; or, grown to
     /// new content, at its shape's top left as that moves.
     pub fn content_rect(&self) -> Rect {
@@ -306,7 +318,29 @@ impl<M: Clone> Panel<M> {
         self.render_with_opacity(frame, theme, theme.opacity);
     }
 
+    /// The shadow alone, in screen space, for a catcher under a resting card.
+    pub fn render_shadow(&self, frame: &mut Frame, theme: &Theme) {
+        let shown = self.shape.value.clamp(0.0, 1.0);
+        if shown <= 0.0 {
+            return;
+        }
+        let shape = Rect::new(self.x.value, self.y.value, self.w.value.max(0.0), self.h.value.max(0.0));
+        frame.alpha(shown);
+        frame.shadow(shape, theme.sizes.radius, 16.0, theme.colors.shadow.alpha(0.4));
+        frame.alpha(1.0);
+    }
+
     pub fn render_with_opacity(&self, frame: &mut Frame, theme: &Theme, opacity: f32) {
+        self.paint(frame, theme, opacity, true);
+    }
+
+    /// The card without its shadow. The shadow is on the catcher once the
+    /// surface has shrunk to the card.
+    pub fn render_card(&self, frame: &mut Frame, theme: &Theme, opacity: f32) {
+        self.paint(frame, theme, opacity, false);
+    }
+
+    fn paint(&self, frame: &mut Frame, theme: &Theme, opacity: f32, shadow: bool) {
         let shown = self.shape.value.clamp(0.0, 1.0);
         if shown <= 0.0 {
             return;
@@ -315,7 +349,9 @@ impl<M: Clone> Panel<M> {
         let shape = Rect::new(self.x.value, self.y.value, self.w.value.max(0.0), self.h.value.max(0.0));
         let radius = theme.sizes.radius;
         frame.alpha(shown);
-        frame.shadow(shape, radius, 16.0, colors.shadow.alpha(0.4));
+        if shadow {
+            frame.shadow(shape, radius, 16.0, colors.shadow.alpha(0.4));
+        }
         frame.fill(shape, radius, colors.surface_container_high.alpha(opacity));
         frame.clip(Some(shape));
         frame.alpha(shown * self.content.value.clamp(0.0, 1.0));
