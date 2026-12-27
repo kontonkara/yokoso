@@ -408,6 +408,9 @@ pub struct Bar {
     cal_timer_token: Option<yokoso_ui::calloop::RegistrationToken>,
     /// Loaded local `.ics` events for the currently visible calendar grid.
     cal_events: std::collections::BTreeMap<chrono::NaiveDate, Vec<crate::ics::DayEvent>>,
+    /// `date time summary` keys already toasted, so a minute is said once.
+    cal_reminded: std::collections::HashSet<String>,
+    cal_remind_token: Option<yokoso_ui::calloop::RegistrationToken>,
     /// The OSD, the screen it shows on, until when (monotonic seconds); the
     /// brightness as last heard.
     osd: osd::Osd,
@@ -574,6 +577,8 @@ impl Bar {
             cal_timer: calendar::TimerState::default(),
             cal_timer_token: None,
             cal_events: std::collections::BTreeMap::new(),
+            cal_reminded: std::collections::HashSet::new(),
+            cal_remind_token: None,
             osd: osd::Osd::default(),
             osd_on: None,
             menu_here: None,
@@ -640,6 +645,7 @@ impl Bar {
         bar.idle_start(ui);
         bar.shot_start(ui);
         bar.arm_clock(ui);
+        bar.arm_calendar_reminders(ui);
         bar.arm_wallpaper_slideshow(ui);
         bar.arm_scripts(ui);
         bar.arm_system(ui);
@@ -1214,6 +1220,7 @@ impl Bar {
                     self.refresh_ws_icons();
                     if clocked {
                         self.arm_clock(ui);
+                        self.arm_calendar_reminders(ui);
                     }
                     if slideshow {
                         self.arm_wallpaper_slideshow(ui);
@@ -2204,6 +2211,61 @@ impl Bar {
                 let today = clock::now().date_naive();
                 (today.year(), today.month())
             }
+        }
+    }
+
+    fn arm_calendar_reminders(&mut self, ui: &mut Ui<Self>) {
+        if let Some(token) = self.cal_remind_token.take() {
+            ui.handle().remove(token);
+        }
+        if self.config.bar.clock.calendars.is_empty() {
+            return;
+        }
+        self.remind_calendar(ui);
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_secs(30)), |_, _, app| {
+                app.shell.remind_calendar(&mut app.ui);
+                TimeoutAction::ToDuration(Duration::from_secs(30))
+            })
+        {
+            self.cal_remind_token = Some(token);
+        }
+    }
+
+    /// Toasts an event whose start is this minute. An all-day event is not
+    /// a reminder. Each one is said once.
+    fn remind_calendar(&mut self, ui: &mut Ui<Self>) {
+        use chrono::Timelike;
+        let now = clock::now();
+        let today = now.date_naive();
+        let minute = format!("{:02}:{:02}", now.hour(), now.minute());
+        let events = crate::ics::load_range(&self.config.bar.clock.calendars, today, today);
+        let Some(list) = events.get(&today) else {
+            return;
+        };
+        for event in list {
+            let Some(time) = event.time.as_deref() else { continue };
+            if time != minute {
+                continue;
+            }
+            let key = format!("{today} {time} {}", event.summary);
+            if !self.cal_reminded.insert(key) {
+                continue;
+            }
+            let id = self.local_notify_id;
+            self.local_notify_id = self.local_notify_id.wrapping_add(1);
+            let note = notify::Notification {
+                id,
+                app: "Calendar".into(),
+                summary: event.summary.clone(),
+                body: time.to_owned(),
+                timeout: notify::Timeout::Ours,
+                ..notify::Notification::default()
+            };
+            let most = self.config.notifications.history;
+            self.notes.add(note.clone(), most);
+            self.toast(ui, note);
         }
     }
 
