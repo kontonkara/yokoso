@@ -399,6 +399,10 @@ pub struct Bar {
     script_timers: Vec<yokoso_ui::calloop::RegistrationToken>,
     /// Long-running script commands, stopped when the set of scripts changes.
     script_jobs: Vec<ScriptJob>,
+    /// Redraws the glass once a niri window open or close animation is over.
+    /// During that animation niri drops non-xray blur, and an idle bar would
+    /// keep the last frame, which has none.
+    blur_nudge: Option<yokoso_ui::calloop::RegistrationToken>,
     /// Calendar Pomodoro / countdown timer state and 1-second tick timer.
     cal_timer: calendar::TimerState,
     cal_timer_token: Option<yokoso_ui::calloop::RegistrationToken>,
@@ -566,6 +570,7 @@ impl Bar {
             script_outputs: HashMap::new(),
             script_timers: Vec::new(),
             script_jobs: Vec::new(),
+            blur_nudge: None,
             cal_timer: calendar::TimerState::default(),
             cal_timer_token: None,
             cal_events: std::collections::BTreeMap::new(),
@@ -802,6 +807,28 @@ impl Bar {
             })
         {
             self.locks_timer = Some(token);
+        }
+    }
+
+    /// Asks for one more frame after a window has finished opening or closing,
+    /// so niri paints the glass blur again.
+    fn nudge_blur(&mut self, ui: &mut Ui<Self>) {
+        let look = &self.config.look;
+        if !look.real_blur && !look.blur && !look.bar_blur && !look.toast_blur {
+            return;
+        }
+        if let Some(token) = self.blur_nudge.take() {
+            ui.handle().remove(token);
+        }
+        if let Ok(token) = ui
+            .handle()
+            .insert_source(Timer::from_duration(Duration::from_millis(400)), |_, _, app| {
+                app.shell.blur_nudge = None;
+                app.ui.dirty_all();
+                TimeoutAction::Drop
+            })
+        {
+            self.blur_nudge = Some(token);
         }
     }
 
@@ -2987,6 +3014,7 @@ impl Bar {
                     app.shell.launcher_on = None;
                     app.shell.last_damage.remove(&Place::Launcher(output));
                     app.ui.refresh_surfaces();
+                    app.ui.dirty_all();
                     TimeoutAction::Drop
                 }
             });
@@ -4014,6 +4042,10 @@ impl Shell for Bar {
                 }
             }
             Message::Niri(event) => {
+                let window_moved = matches!(
+                    event,
+                    niri::Event::WindowClosed(_) | niri::Event::WindowOpenedOrChanged(_)
+                );
                 let before = self.niri.shown();
                 let has_title = self.has_module(Module::Title);
                 let before_title = has_title.then(|| title::active_title(&self.niri));
@@ -4034,6 +4066,9 @@ impl Shell for Bar {
                     let title_changed = has_title && before_title != Some(title::active_title(&self.niri));
                     let seen = self.niri.shown() != before || title_changed;
                     self.changed_if(ui, seen);
+                    if window_moved {
+                        self.nudge_blur(ui);
+                    }
                     // Another layout of the same ones: the OSD names it.
                     let now = &self.niri.layouts;
                     if now.names == layouts.names
@@ -5017,11 +5052,7 @@ impl Shell for Bar {
                 if !self.config.look.blur {
                     return Blur::Rule;
                 }
-                let Some(open) = self
-                    .popup
-                    .as_ref()
-                    .filter(|open| open.panel.open && open.panel.visible())
-                else {
+                let Some(open) = self.popup.as_ref().filter(|open| open.panel.visible()) else {
                     return Blur::Rule;
                 };
                 let shape = open.panel.shape();
@@ -5033,7 +5064,7 @@ impl Shell for Bar {
                 }
             }
             Place::Launcher(output) => {
-                if !self.config.look.blur || !self.launcher.panel.open || !self.launcher.panel.visible() {
+                if !self.config.look.blur || !self.launcher.panel.visible() {
                     return Blur::Rule;
                 }
                 let bounds = self.launcher_bounds(output);

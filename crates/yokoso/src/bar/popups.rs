@@ -303,6 +303,7 @@ impl Bar {
                     app.shell.popup = None;
                     app.shell.last_damage.remove(&place);
                     app.ui.refresh_surfaces();
+                    app.ui.dirty_all();
                     TimeoutAction::Drop
                 }
                 _ => TimeoutAction::Drop,
