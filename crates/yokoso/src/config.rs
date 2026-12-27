@@ -924,12 +924,6 @@ impl Config {
     /// Corner radius niri should clip the bar with, when the bar surface is
     /// that one rounded rect. Islands, capsules, and an auto-hidden bar are
     /// `None`: their blur stays a client region.
-    /// Corner radius for a resting panel or launcher card. `None` while blur
-    /// is off: those surfaces keep a client region, or no blur at all.
-    pub fn panel_blur_radius(&self) -> Option<f32> {
-        self.look.blur.then(|| self.look.radius.clamp(0.0, 24.0))
-    }
-
     pub fn bar_blur_radius(&self) -> Option<f32> {
         if !self.look.bar_blur || self.bar.auto_hide || self.bar.look != BarLook::Whole {
             return None;
