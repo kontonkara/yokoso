@@ -40,7 +40,7 @@ pub enum Security {
     Personal,
     /// A password, WPA3 only.
     Sae,
-    /// A name and more, as a company's has it: shown, not joined yet.
+    /// A company network: a name and a password, PEAP with MSCHAPv2.
     Enterprise,
     /// The old key nothing should use any more: shown, not joined.
     Wep,
@@ -53,7 +53,10 @@ impl Security {
 
     /// Whether it can be joined from here.
     pub fn supported(self) -> bool {
-        matches!(self, Security::Open | Security::Personal | Security::Sae)
+        matches!(
+            self,
+            Security::Open | Security::Personal | Security::Sae | Security::Enterprise
+        )
     }
 
     pub fn name(self) -> &'static str {
@@ -159,8 +162,10 @@ pub struct Vpn {
 pub enum Step {
     Connecting,
     /// It wants a password: the first time, or as the one it had was wrong.
+    /// `named` asks for the account name too, as a company network does.
     Password {
         wrong: bool,
+        named: bool,
     },
     /// It failed, and why, in words to show.
     Failed(&'static str),
@@ -217,6 +222,10 @@ pub struct Wifi {
     pub points: Vec<Point>,
     pub vpns: Vec<Vpn>,
     pub trying: Option<Trying>,
+    /// The network wants a sign-in page before it lets traffic through.
+    pub portal: bool,
+    /// Where that page is asked for. Empty until NetworkManager says.
+    pub portal_uri: String,
 }
 
 /// What is asked of it. Never printed: a password is in it.
@@ -225,10 +234,14 @@ pub enum Ask {
     Watch(bool),
     Enable(bool),
     Scan,
-    /// Join the network of this name, with a password where one was typed.
+    /// Join the network of this name. A password where one was typed, and
+    /// the account name of a company network. `hidden` is one that does not
+    /// broadcast its name: there is no access point to point at.
     Connect {
         ssid: String,
         password: Option<String>,
+        identity: Option<String>,
+        hidden: bool,
     },
     /// The try given up, a password asked for not given.
     Cancel,
@@ -283,33 +296,54 @@ fn ssid_of(settings: &Settings) -> Option<String> {
 }
 
 /// The settings of a connection to make for the network `ssid`: its name
-/// and, where it wants one, the password.
+/// and, where it wants one, the password. A company network also takes the
+/// account `identity`. `hidden` is a network that does not broadcast.
 pub fn fresh<'a>(
     ssid: &'a str,
     security: Security,
+    identity: Option<&'a str>,
     password: Option<&'a str>,
+    hidden: bool,
 ) -> HashMap<&'static str, HashMap<&'static str, Variant<'a>>> {
+    let mut wireless = HashMap::from([
+        ("ssid", Variant::from(ssid.as_bytes().to_vec())),
+        ("mode", Variant::from("infrastructure")),
+    ]);
+    if hidden {
+        wireless.insert("hidden", Variant::from(true));
+    }
     let mut settings = HashMap::from([
         (
             "connection",
             HashMap::from([("id", Variant::from(ssid)), ("type", Variant::from(WIFI))]),
         ),
-        (
-            WIFI,
-            HashMap::from([
-                ("ssid", Variant::from(ssid.as_bytes().to_vec())),
-                ("mode", Variant::from("infrastructure")),
-            ]),
-        ),
+        (WIFI, wireless),
     ]);
-    if let Some(password) = password
-        && security.secured()
-    {
-        let keys = if security == Security::Sae { "sae" } else { "wpa-psk" };
-        settings.insert(
-            WIFI_SECURITY,
-            HashMap::from([("key-mgmt", Variant::from(keys)), ("psk", Variant::from(password))]),
-        );
+    match security {
+        Security::Open | Security::Wep => {}
+        Security::Personal | Security::Sae => {
+            if let Some(password) = password {
+                let keys = if security == Security::Sae { "sae" } else { "wpa-psk" };
+                settings.insert(
+                    WIFI_SECURITY,
+                    HashMap::from([("key-mgmt", Variant::from(keys)), ("psk", Variant::from(password))]),
+                );
+            }
+        }
+        Security::Enterprise => {
+            settings.insert(WIFI_SECURITY, HashMap::from([("key-mgmt", Variant::from("wpa-eap"))]));
+            let mut eap = HashMap::from([
+                ("eap", Variant::from(vec!["peap".to_owned()])),
+                ("phase2-auth", Variant::from("mschapv2")),
+            ]);
+            if let Some(identity) = identity {
+                eap.insert("identity", Variant::from(identity));
+            }
+            if let Some(password) = password {
+                eap.insert("password", Variant::from(password));
+            }
+            settings.insert("802-1x", eap);
+        }
     }
     settings
 }
@@ -379,6 +413,8 @@ struct Known {
     on: Option<String>,
     saved: Vec<Saved>,
     live: Vec<Live>,
+    portal: bool,
+    portal_uri: String,
 }
 
 impl Known {
@@ -413,10 +449,18 @@ async fn read(bus: &Connection, saved: Vec<Saved>) -> zbus::Result<Known> {
     const WIFI_DEVICE: u32 = 2;
     const ACTIVATED: u32 = 100;
     let root = proxy(bus, ROOT, NM).await?;
+    // 2 is a captive portal. The check address is where a browser is sent;
+    // an older NetworkManager has no such property.
+    let connectivity: u32 = root.get_property("Connectivity").await.unwrap_or(0);
     let mut known = Known {
         enabled: root.get_property("WirelessEnabled").await?,
         hardware: root.get_property("WirelessHardwareEnabled").await.unwrap_or(true),
         saved,
+        portal: connectivity == 2,
+        portal_uri: root
+            .get_property("ConnectivityCheckUri")
+            .await
+            .unwrap_or_else(|_| "http://nmcheck.gnome.org/".into()),
         ..Known::default()
     };
     for path in paths(&root, "GetDevices", "Devices").await {
@@ -483,7 +527,10 @@ struct Wanted {
     again: bool,
     /// It may wait for someone to type.
     interactive: bool,
-    reply: async_channel::Sender<Option<String>>,
+    /// A company network: the account name as well as the password.
+    eap: bool,
+    /// The password, and the account name where `eap`.
+    reply: async_channel::Sender<Option<(String, Option<String>)>>,
 }
 
 enum FromAgent {
@@ -537,8 +584,9 @@ impl Agent {
             .get(WIFI_SECURITY)
             .and_then(|security| get(security, "key-mgmt"))
             .unwrap_or_default();
-        let ssid =
-            ssid_of(&connection).filter(|_| setting_name == WIFI_SECURITY && (keys == "wpa-psk" || keys == "sae"));
+        let eap = setting_name == "802-1x" || keys == "wpa-eap";
+        let psk = setting_name == WIFI_SECURITY && (keys == "wpa-psk" || keys == "sae");
+        let ssid = ssid_of(&connection).filter(|_| eap || psk);
         let Some(ssid) = ssid else {
             return Err(AgentError::NoSecrets("only a Wi-Fi password is asked for here".into()));
         };
@@ -548,18 +596,28 @@ impl Agent {
             path: connection_path.to_string(),
             again: flags & NEW != 0,
             interactive: flags & INTERACTIVE != 0,
+            eap,
             reply,
         };
         if self.wanted.send(FromAgent::Wanted(wanted)).await.is_err() {
             return Err(AgentError::NoSecrets("nobody to ask".into()));
         }
         match answer.recv().await {
-            Ok(Some(password)) => {
-                let psk = Variant::from(password.as_str()).try_to_owned()?;
-                Ok(HashMap::from([(
-                    WIFI_SECURITY.to_owned(),
-                    HashMap::from([("psk".to_owned(), psk)]),
-                )]))
+            Ok(Some((password, identity))) => {
+                if eap {
+                    let mut section =
+                        HashMap::from([("password".to_owned(), Variant::from(password.as_str()).try_to_owned()?)]);
+                    if let Some(identity) = identity {
+                        section.insert("identity".to_owned(), Variant::from(identity).try_to_owned()?);
+                    }
+                    Ok(HashMap::from([("802-1x".to_owned(), section)]))
+                } else {
+                    let psk = Variant::from(password.as_str()).try_to_owned()?;
+                    Ok(HashMap::from([(
+                        WIFI_SECURITY.to_owned(),
+                        HashMap::from([("psk".to_owned(), psk)]),
+                    )]))
+                }
             }
             Ok(None) => Err(AgentError::UserCanceled("no password given".into())),
             Err(_) => Err(AgentError::NoSecrets("the question was taken back".into())),
@@ -595,8 +653,9 @@ struct Service {
     saved: Option<Vec<Saved>>,
     trying: Option<Trying>,
     /// A password typed for a saved network that could not be saved into
-    /// it: given when NetworkManager asks, and kept no longer than that.
-    offered: Option<(String, String, std::time::Instant)>,
+    /// it, and the account name of a company network: given when
+    /// NetworkManager asks, and kept no longer than that.
+    offered: Option<(String, String, Option<String>, std::time::Instant)>,
     /// NetworkManager waiting for a password.
     pending: Option<Wanted>,
 }
@@ -627,6 +686,8 @@ impl Service {
             points: self.known.points(),
             vpns: vpns(&self.known.saved, &self.known.live),
             trying: self.trying.clone(),
+            portal: self.known.portal,
+            portal_uri: self.known.portal_uri.clone(),
         }
     }
 
@@ -661,9 +722,9 @@ impl Service {
             FromAgent::Wanted(wanted) => {
                 let kept = self
                     .offered
-                    .take_if(|(ssid, _, at)| *ssid == wanted.ssid && at.elapsed() < OFFER);
-                if let Some((_, password, _)) = kept {
-                    let _ = wanted.reply.try_send(Some(password));
+                    .take_if(|(ssid, _, _, at)| *ssid == wanted.ssid && at.elapsed() < OFFER);
+                if let Some((_, password, identity, _)) = kept {
+                    let _ = wanted.reply.try_send(Some((password, identity)));
                     return;
                 }
                 if !wanted.interactive {
@@ -673,7 +734,10 @@ impl Service {
                 self.refuse();
                 self.trying = Some(Trying {
                     ssid: wanted.ssid.clone(),
-                    step: Step::Password { wrong: wanted.again },
+                    step: Step::Password {
+                        wrong: wanted.again,
+                        named: wanted.eap,
+                    },
                 });
                 self.pending = Some(wanted);
             }
@@ -691,33 +755,56 @@ impl Service {
         });
     }
 
-    /// The password of a saved connection set anew. Whether it took.
-    async fn rekey(&self, saved: &str, password: &str) -> bool {
+    /// The password of a saved connection set anew, and the account name
+    /// where `identity` is one. Whether it took.
+    async fn rekey(&self, saved: &str, password: &str, identity: Option<&str>) -> bool {
         let Ok(connection) = proxy(&self.bus, saved, SAVED).await else {
             return false;
         };
         let Ok(mut all) = connection.call::<_, _, Settings>("GetSettings", &()).await else {
             return false;
         };
-        let (Ok(psk), Ok(keys)) = (
-            Variant::from(password).try_to_owned(),
-            Variant::from("wpa-psk").try_to_owned(),
-        ) else {
-            return false;
-        };
-        let security = all.entry(WIFI_SECURITY.to_owned()).or_default();
-        security.insert("psk".to_owned(), psk);
-        security.entry("key-mgmt".to_owned()).or_insert(keys);
+        if identity.is_some() {
+            let Ok(password) = Variant::from(password).try_to_owned() else {
+                return false;
+            };
+            let eap = all.entry("802-1x".to_owned()).or_default();
+            eap.insert("password".to_owned(), password);
+            if let Some(identity) = identity.and_then(|identity| Variant::from(identity).try_to_owned().ok()) {
+                eap.insert("identity".to_owned(), identity);
+            }
+            if let Ok(eap_method) = Variant::from(vec!["peap".to_owned()]).try_to_owned() {
+                eap.entry("eap".to_owned()).or_insert(eap_method);
+            }
+            if let Ok(phase) = Variant::from("mschapv2").try_to_owned() {
+                eap.entry("phase2-auth".to_owned()).or_insert(phase);
+            }
+            if let Ok(keys) = Variant::from("wpa-eap").try_to_owned() {
+                let security = all.entry(WIFI_SECURITY.to_owned()).or_default();
+                security.insert("key-mgmt".to_owned(), keys);
+                security.remove("psk");
+            }
+        } else {
+            let (Ok(psk), Ok(keys)) = (
+                Variant::from(password).try_to_owned(),
+                Variant::from("wpa-psk").try_to_owned(),
+            ) else {
+                return false;
+            };
+            let security = all.entry(WIFI_SECURITY.to_owned()).or_default();
+            security.insert("psk".to_owned(), psk);
+            security.entry("key-mgmt".to_owned()).or_insert(keys);
+        }
         connection.call_method("Update", &(all,)).await.is_ok()
     }
 
-    async fn connect(&mut self, ssid: String, password: Option<String>) {
+    async fn connect(&mut self, ssid: String, password: Option<String>, identity: Option<String>, hidden: bool) {
         // A password for the one NetworkManager is asking about.
         if let Some(pending) = self.pending.take() {
             if pending.ssid == ssid
                 && let Some(password) = &password
             {
-                let _ = pending.reply.try_send(Some(password.clone()));
+                let _ = pending.reply.try_send(Some((password.clone(), identity.clone())));
                 self.trying = Some(Trying {
                     ssid,
                     step: Step::Connecting,
@@ -730,23 +817,58 @@ impl Service {
             return self.fail(ssid, "No Wi-Fi device");
         };
         let point = self.known.points().into_iter().find(|point| point.ssid == ssid);
-        let saved = self
-            .known
-            .saved
-            .iter()
-            .find(|saved| saved.ssid.as_deref() == Some(ssid.as_str()))
-            .map(|saved| saved.path.clone());
-        let target = path(point.as_ref().map_or("/", |point| point.path.as_str()));
+        let saved = (!hidden).then(|| {
+            self.known
+                .saved
+                .iter()
+                .find(|saved| saved.ssid.as_deref() == Some(ssid.as_str()))
+                .map(|saved| saved.path.clone())
+        });
+        let saved = saved.flatten();
+        let target = path(if hidden {
+            "/"
+        } else {
+            point.as_ref().map_or("/", |point| point.path.as_str())
+        });
         let Ok(root) = proxy(&self.bus, ROOT, NM).await else {
             return self.fail(ssid, "Couldn't connect");
         };
         let asked = if let Some(saved) = saved {
             if let Some(password) = &password
-                && !self.rekey(&saved, password).await
+                && !self.rekey(&saved, password, identity.as_deref()).await
             {
-                self.offered = Some((ssid.clone(), password.clone(), std::time::Instant::now()));
+                self.offered = Some((
+                    ssid.clone(),
+                    password.clone(),
+                    identity.clone(),
+                    std::time::Instant::now(),
+                ));
             }
             root.call_method("ActivateConnection", &(path(&saved), path(&device), target))
+                .await
+        } else if hidden {
+            if ssid.is_empty() {
+                return self.fail(ssid, "Out of reach");
+            }
+            let security = if identity.as_ref().is_some_and(|name| !name.is_empty()) {
+                Security::Enterprise
+            } else if password.is_some() {
+                Security::Personal
+            } else {
+                Security::Open
+            };
+            if security == Security::Enterprise && password.is_none() {
+                self.trying = Some(Trying {
+                    ssid,
+                    step: Step::Password {
+                        wrong: false,
+                        named: true,
+                    },
+                });
+                return;
+            }
+            let settings = fresh(&ssid, security, identity.as_deref(), password.as_deref(), true);
+            root.call_method("AddAndActivateConnection", &(settings, path(&device), target))
                 .await
         } else {
             let Some(point) = point else {
@@ -755,14 +877,20 @@ impl Service {
             if !point.security.supported() {
                 return self.fail(ssid, "Not supported yet");
             }
-            if point.security.secured() && password.is_none() {
+            let named = point.security == Security::Enterprise;
+            let ready = if named {
+                password.is_some() && identity.as_ref().is_some_and(|name| !name.is_empty())
+            } else {
+                !point.security.secured() || password.is_some()
+            };
+            if !ready {
                 self.trying = Some(Trying {
                     ssid,
-                    step: Step::Password { wrong: false },
+                    step: Step::Password { wrong: false, named },
                 });
                 return;
             }
-            let settings = fresh(&ssid, point.security, password.as_deref());
+            let settings = fresh(&ssid, point.security, identity.as_deref(), password.as_deref(), false);
             root.call_method("AddAndActivateConnection", &(settings, path(&device), target))
                 .await
         };
@@ -805,8 +933,13 @@ impl Service {
                 }
                 Ok(())
             }
-            Ask::Connect { ssid, password } => {
-                self.connect(ssid, password).await;
+            Ask::Connect {
+                ssid,
+                password,
+                identity,
+                hidden,
+            } => {
+                self.connect(ssid, password, identity, hidden).await;
                 Ok(())
             }
             Ask::Cancel => {
@@ -1017,7 +1150,8 @@ mod tests {
         assert_eq!(security(1, 0, 0), Security::Wep);
         assert_eq!(security(1, 0, 0x800), Security::Open);
         assert!(Security::Sae.supported() && Security::Sae.secured());
-        assert!(!Security::Enterprise.supported());
+        assert!(Security::Enterprise.supported() && Security::Enterprise.secured());
+        assert!(!Security::Wep.supported());
         assert!(!Security::Open.secured());
     }
 
@@ -1063,7 +1197,15 @@ mod tests {
             trying(Step::Failed("Wrong password"))
         );
         assert_eq!(
-            step(trying(Step::Password { wrong: true }), 120, 11, None),
+            step(
+                trying(Step::Password {
+                    wrong: true,
+                    named: false
+                }),
+                120,
+                11,
+                None
+            ),
             trying(Step::Failed("Timed out"))
         );
         assert_eq!(
@@ -1084,15 +1226,22 @@ mod tests {
 
     #[test]
     fn a_new_networks_settings_carry_its_name_and_its_password_where_it_wants_one() {
-        let open = fresh("Cafe", Security::Open, None);
+        let open = fresh("Cafe", Security::Open, None, None, false);
         assert!(open.contains_key("connection") && open.contains_key(WIFI));
         assert!(!open.contains_key(WIFI_SECURITY));
         assert_eq!(open[WIFI]["ssid"], Variant::from(b"Cafe".to_vec()));
-        let secured = fresh("Home", Security::Personal, Some("secret12"));
+        let secured = fresh("Home", Security::Personal, None, Some("secret12"), false);
         assert_eq!(secured[WIFI_SECURITY]["key-mgmt"], Variant::from("wpa-psk"));
         assert_eq!(secured[WIFI_SECURITY]["psk"], Variant::from("secret12"));
-        let newest = fresh("Home", Security::Sae, Some("secret12"));
+        let newest = fresh("Home", Security::Sae, None, Some("secret12"), false);
         assert_eq!(newest[WIFI_SECURITY]["key-mgmt"], Variant::from("sae"));
+        let office = fresh("Office", Security::Enterprise, Some("ada"), Some("secret"), false);
+        assert_eq!(office[WIFI_SECURITY]["key-mgmt"], Variant::from("wpa-eap"));
+        assert_eq!(office["802-1x"]["identity"], Variant::from("ada"));
+        assert_eq!(office["802-1x"]["password"], Variant::from("secret"));
+        assert_eq!(office["802-1x"]["phase2-auth"], Variant::from("mschapv2"));
+        let quiet = fresh("Quiet", Security::Personal, None, Some("secret12"), true);
+        assert_eq!(quiet[WIFI]["hidden"], Variant::from(true));
     }
 
     #[test]

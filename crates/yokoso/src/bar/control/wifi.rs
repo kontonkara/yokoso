@@ -42,8 +42,16 @@ pub struct State {
     open: Option<String>,
     /// The password being typed for it. Never dumped, never logged.
     draft: String,
+    /// The account name of a company network. Never dumped.
+    identity: String,
     /// The password shown as typed, not as dots.
     reveal: bool,
+    /// The hidden-network row is unfolded.
+    hidden_open: bool,
+    /// The name typed for a network that does not broadcast.
+    name: String,
+    /// How that hidden network is locked: 0 open, 1 a password, 2 a company.
+    kind: u8,
     /// The Wi-Fi asked on or off, until it is.
     wanted: Option<bool>,
     /// Generated QR code for sharing the currently connected Wi-Fi network.
@@ -69,7 +77,9 @@ impl State {
     fn fold(&mut self, ssid: Option<String>) {
         self.open = ssid;
         self.draft.clear();
+        self.identity.clear();
         self.reveal = false;
+        self.hidden_open = false;
         self.qr = None;
     }
 }
@@ -83,8 +93,18 @@ pub enum Msg {
     Row(String),
     /// The password as typed so far.
     Draft(String),
+    /// The account name as typed so far.
+    Identity(String),
     Reveal,
     Connect(String),
+    /// The hidden-network row, unfolded or folded.
+    Hidden,
+    /// Its name as typed so far.
+    Name(String),
+    /// Open, a password, or a company network.
+    Kind(u8),
+    /// Open the captive-portal sign-in page.
+    Portal,
     Cancel,
     Disconnect,
     Forget(String),
@@ -101,8 +121,13 @@ impl std::fmt::Debug for Msg {
             Msg::Scan => "Scan",
             Msg::Row(_) => "Row",
             Msg::Draft(_) => "Draft",
+            Msg::Identity(_) => "Identity",
             Msg::Reveal => "Reveal",
             Msg::Connect(_) => "Connect",
+            Msg::Hidden => "Hidden",
+            Msg::Name(_) => "Name",
+            Msg::Kind(_) => "Kind",
+            Msg::Portal => "Portal",
             Msg::Cancel => "Cancel",
             Msg::Disconnect => "Disconnect",
             Msg::Forget(_) => "Forget",
@@ -181,19 +206,56 @@ pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
             state.fold(open);
         }
         Msg::Draft(text) => state.draft = text.clone(),
+        Msg::Identity(text) => state.identity = text.clone(),
         Msg::Reveal => state.reveal = !state.reveal,
         Msg::Connect(ssid) => {
             let password = (!state.draft.is_empty()).then(|| std::mem::take(&mut state.draft));
+            let identity = (!state.identity.is_empty()).then(|| std::mem::take(&mut state.identity));
             state.reveal = false;
             // Said at once; the thread says where it got to.
             state.wifi.trying = Some(nm_wifi::Trying {
                 ssid: ssid.clone(),
                 step: Step::Connecting,
             });
+            let hidden = state.hidden_open && state.name == *ssid;
             state.ask(Ask::Connect {
                 ssid: ssid.clone(),
                 password,
+                identity,
+                hidden,
             });
+        }
+        Msg::Hidden => {
+            state.hidden_open = !state.hidden_open;
+            state.open = None;
+            state.draft.clear();
+            state.identity.clear();
+            state.name.clear();
+            state.kind = 0;
+            state.reveal = false;
+        }
+        Msg::Name(text) => state.name = text.clone(),
+        Msg::Kind(kind) => {
+            state.kind = *kind;
+            if *kind == 0 {
+                state.draft.clear();
+                state.identity.clear();
+            } else if *kind == 1 {
+                state.identity.clear();
+            }
+        }
+        Msg::Portal => {
+            let uri = if state.wifi.portal_uri.is_empty() {
+                "http://nmcheck.gnome.org/".to_owned()
+            } else {
+                state.wifi.portal_uri.clone()
+            };
+            let _ = std::process::Command::new("xdg-open")
+                .arg(uri)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
         }
         Msg::Cancel => {
             state.wifi.trying = None;
@@ -266,9 +328,31 @@ pub fn answer(bar: &mut Bar, words: &[String]) -> Result<Value, String> {
         Some("enable") => state.ask(Ask::Enable(true)),
         Some("disable") => state.ask(Ask::Enable(false)),
         Some("connect") => state.ask(Ask::Connect {
-            ssid: word(1, "connect <ssid> [password]")?,
+            ssid: word(1, "connect <ssid> [password] [identity]")?,
             password: words.get(2).cloned(),
+            identity: words.get(3).cloned(),
+            hidden: false,
         }),
+        Some("hidden") => {
+            let ssid = word(1, "hidden <ssid> open|password|enterprise [password] [identity]")?;
+            let kind = word(2, "hidden <ssid> open|password|enterprise [password] [identity]")?;
+            let (password, identity) = match kind.as_str() {
+                "open" => (None, None),
+                "password" => (words.get(3).cloned(), None),
+                "enterprise" => (words.get(3).cloned(), words.get(4).cloned()),
+                other => {
+                    return Err(format!(
+                        "hidden <ssid> open|password|enterprise [password] [identity], not {other}"
+                    ));
+                }
+            };
+            state.ask(Ask::Connect {
+                ssid,
+                password,
+                identity,
+                hidden: true,
+            });
+        }
         Some("cancel") => state.ask(Ask::Cancel),
         Some("disconnect") => state.ask(Ask::Disconnect),
         Some("forget") => state.ask(Ask::Forget(word(1, "forget <ssid>")?)),
@@ -283,7 +367,7 @@ pub fn answer(bar: &mut Bar, words: &[String]) -> Result<Value, String> {
         }
         Some(other) => {
             return Err(format!(
-                "list, scan, enable, disable, connect <ssid> [password], cancel, disconnect, forget <ssid> or vpn <name> on|off, not {other}"
+                "list, scan, enable, disable, connect <ssid> [password] [identity], hidden <ssid> open|password|enterprise [password] [identity], cancel, disconnect, forget <ssid> or vpn <name> on|off, not {other}"
             ));
         }
     }
@@ -314,19 +398,23 @@ fn dump(state: &State) -> Value {
             "ssid": trying.ssid,
             "step": match &trying.step {
                 Step::Connecting => "connecting",
-                Step::Password { wrong: false } => "password",
-                Step::Password { wrong: true } => "wrong-password",
+                Step::Password { wrong: false, .. } => "password",
+                Step::Password { wrong: true, .. } => "wrong-password",
                 Step::Failed(_) => "failed",
             },
             "why": match &trying.step {
                 Step::Failed(why) => Some(*why),
-                Step::Password { wrong: true } => Some("Wrong password"),
+                Step::Password { wrong: true, .. } => Some("Wrong password"),
                 _ => None,
             },
         })),
+        "portal": wifi.portal,
         "open": state.open,
         "typed": state.draft.chars().count(),
+        "named": state.identity.chars().count(),
         "reveal": state.reveal,
+        "hidden": state.hidden_open,
+        "hidden_ssid": state.name,
         "watching": state.watching.get(),
     })
 }
@@ -401,6 +489,14 @@ fn rows(point: &Point, state: &State) -> f32 {
         return 1.0;
     }
     match fold(point, &state.wifi) {
+        Fold::Password
+            if point.security == nm_wifi::Security::Enterprise
+                || state.wifi.trying.as_ref().is_some_and(|trying| {
+                    trying.ssid == point.ssid && matches!(trying.step, Step::Password { named: true, .. })
+                }) =>
+        {
+            4.0
+        }
         Fold::Password => 3.0,
         _ => 2.0,
     }
@@ -459,6 +555,23 @@ fn view(bar: &Bar) -> El<Sent> {
     .width(Size::Fill(1.0))
     .height(Size::Fixed(ROW));
     let mut all = vec![head];
+    if state.wifi.portal && on {
+        all.push(
+            El::row(
+                8.0,
+                vec![
+                    El::text("This network wants a sign-in", Type::Body)
+                        .ellipsis()
+                        .width(Size::Fill(1.0)),
+                    El::button("Sign in", ButtonStyle::Filled, Some(say(Msg::Portal))).key("wifi:portal"),
+                ],
+            )
+            .align(Align::Center)
+            .padding(Edges::xy(8.0, 0.0))
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(ROW)),
+        );
+    }
     match note(bar) {
         Some(words) => all.push(
             El::row(0.0, vec![El::text(words, Type::Body).ink(faint).key("wifi:note")])
@@ -482,6 +595,9 @@ fn view(bar: &Bar) -> El<Sent> {
                 list.height(Size::Fixed(shown)).key("wifi:networks")
             });
         }
+    }
+    if on && state.wifi.known && state.wifi.device && state.wifi.hardware && !bar.airplane {
+        all.extend(hidden_rows(state));
     }
     if let Some((ssid, pic)) = &state.qr {
         all.push(
@@ -554,6 +670,107 @@ fn view(bar: &Bar) -> El<Sent> {
     El::column(0.0, all).padding(Edges::all(PAD)).width(Size::Fill(1.0))
 }
 
+/// The hidden-network row, and what it unfolds to: a name, how it is
+/// locked, and Connect.
+fn hidden_rows(state: &State) -> Vec<El<Sent>> {
+    let line = |parts: Vec<El<Sent>>| {
+        El::row(8.0, parts)
+            .align(Align::Center)
+            .padding(Edges::xy(8.0, 0.0))
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(ROW))
+    };
+    let mut lines = vec![
+        El::press(
+            10.0,
+            vec![
+                El::icon("wifi-off"),
+                El::text("Hidden network", Type::Body).width(Size::Fill(1.0)),
+            ],
+            Some(say(Msg::Hidden)),
+        )
+        .selected(state.hidden_open)
+        .align(Align::Center)
+        .key("wifi:hidden")
+        .padding(Edges::xy(8.0, 0.0))
+        .width(Size::Fill(1.0))
+        .height(Size::Fixed(ROW)),
+    ];
+    if !state.hidden_open {
+        return lines;
+    }
+    lines.push(line(vec![
+        El::field(
+            state.name.clone(),
+            "Network name",
+            Some(|text: String| say(Msg::Name(text))),
+        )
+        .key("wifi:hidden-name")
+        .width(Size::Fill(1.0)),
+    ]));
+    let pick = |label: &str, kind: u8| {
+        El::button(
+            label,
+            if state.kind == kind {
+                ButtonStyle::Filled
+            } else {
+                ButtonStyle::Text
+            },
+            Some(say(Msg::Kind(kind))),
+        )
+        .key(("wifi:kind", label))
+    };
+    lines.push(line(vec![pick("Open", 0), pick("Password", 1), pick("Company", 2)]));
+    if state.kind == 2 {
+        lines.push(line(vec![
+            El::field(
+                state.identity.clone(),
+                "Account",
+                Some(|text: String| say(Msg::Identity(text))),
+            )
+            .key("wifi:hidden-identity")
+            .width(Size::Fill(1.0)),
+        ]));
+    }
+    if state.kind != 0 {
+        let mut field = El::field(
+            state.draft.clone(),
+            "Password",
+            Some(|text: String| say(Msg::Draft(text))),
+        )
+        .key("wifi:hidden-password")
+        .width(Size::Fill(1.0));
+        if !state.reveal {
+            field = field.password();
+        }
+        lines.push(line(vec![
+            field,
+            El::button(
+                if state.reveal { "Hide" } else { "Show" },
+                ButtonStyle::Text,
+                Some(say(Msg::Reveal)),
+            )
+            .key("wifi:hidden-reveal"),
+        ]));
+    }
+    let ready = !state.name.trim().is_empty()
+        && match state.kind {
+            0 => true,
+            1 => state.draft.chars().count() >= SHORTEST,
+            _ => !state.identity.trim().is_empty() && !state.draft.is_empty(),
+        };
+    lines.push(line(vec![
+        El::spacer().width(Size::Fill(1.0)),
+        El::button(
+            "Connect",
+            ButtonStyle::Filled,
+            ready.then(|| say(Msg::Connect(state.name.clone()))),
+        )
+        .key("wifi:hidden-connect"),
+    ]));
+    lines
+}
+
 /// A network's row: its strength in arcs, lighting in turn while it is
 /// tried, its name, where a try at it is, a lock if it wants a password and
 /// a check on the one the Wi-Fi is on.
@@ -578,8 +795,10 @@ fn point_row(point: &Point, state: &State, faint: Ink, dim: Ink) -> El<Sent> {
     match step {
         Some(Step::Connecting) => parts.push(El::text("Connecting", Type::Small).ink(faint)),
         Some(Step::Failed(why)) => parts.push(El::text(*why, Type::Small).ink(Ink::Error)),
-        Some(Step::Password { wrong: true }) => parts.push(El::text("Wrong password", Type::Small).ink(Ink::Error)),
-        Some(Step::Password { wrong: false }) | None => {}
+        Some(Step::Password { wrong: true, .. }) => {
+            parts.push(El::text("Wrong password", Type::Small).ink(Ink::Error));
+        }
+        Some(Step::Password { wrong: false, .. }) | None => {}
     }
     if point.security.secured() {
         parts.push(El::icon("padlock").ink(faint));
@@ -626,11 +845,24 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
             button("Cancel", ButtonStyle::Text, Some(Msg::Cancel)),
         ],
         Fold::Password => {
-            let wrong = state
-                .wifi
-                .trying
-                .as_ref()
-                .is_some_and(|trying| trying.ssid == *ssid && trying.step == Step::Password { wrong: true });
+            let wrong = state.wifi.trying.as_ref().is_some_and(|trying| {
+                trying.ssid == *ssid && matches!(trying.step, Step::Password { wrong: true, .. })
+            });
+            let named = point.security == nm_wifi::Security::Enterprise
+                || state.wifi.trying.as_ref().is_some_and(|trying| {
+                    trying.ssid == *ssid && matches!(trying.step, Step::Password { named: true, .. })
+                });
+            if named {
+                lines.push(line(vec![
+                    El::field(
+                        state.identity.clone(),
+                        "Account",
+                        Some(|text: String| say(Msg::Identity(text))),
+                    )
+                    .key("wifi:identity")
+                    .width(Size::Fill(1.0)),
+                ]));
+            }
             let submit = ssid.clone();
             let mut field = El::field(
                 state.draft.clone(),
@@ -652,11 +884,16 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
                     Some(Msg::Reveal),
                 ),
             ]));
+            let ready = if named {
+                !state.identity.trim().is_empty() && !state.draft.is_empty()
+            } else {
+                state.draft.chars().count() >= SHORTEST
+            };
             let mut actions = vec![El::spacer().width(Size::Fill(1.0))];
             if point.saved {
                 actions.push(forget());
             }
-            actions.push(connect(state.draft.chars().count() >= SHORTEST));
+            actions.push(connect(ready));
             actions
         }
         Fold::Active => vec![
@@ -726,13 +963,16 @@ mod tests {
         assert_eq!(fold(&point("a", Security::Personal, true, true), &wifi), Fold::Active);
         assert_eq!(
             fold(&point("a", Security::Enterprise, false, false), &wifi),
-            Fold::Unsupported
+            Fold::Password
         );
         // A saved one of a kind not joined from here is still NetworkManager's to bring up.
         assert_eq!(fold(&point("a", Security::Enterprise, true, false), &wifi), Fold::Saved);
         wifi.trying = Some(Trying {
             ssid: "a".into(),
-            step: Step::Password { wrong: true },
+            step: Step::Password {
+                wrong: true,
+                named: false,
+            },
         });
         // A saved one whose password was turned down asks for it again; the others stay as they were.
         assert_eq!(
@@ -771,6 +1011,10 @@ mod tests {
         state.open = Some("Home".into());
         // Its row, the password, and Connect under it.
         assert_eq!(rows(&home, &state), 3.0);
+        state.open = Some("Office".into());
+        // A company network adds the account name above the password.
+        assert_eq!(rows(&point("Office", Security::Enterprise, false, false), &state), 4.0);
+        state.open = Some("Home".into());
         assert_eq!(rows(&point("Home", Security::Open, false, false), &state), 2.0);
         assert_eq!(rows(&point("Cafe", Security::Open, false, false), &state), 1.0);
     }
