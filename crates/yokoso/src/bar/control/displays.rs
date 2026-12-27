@@ -1,7 +1,7 @@
 //! The control center's displays page: live niri output management for
-//! resolution, refresh rate, scale, rotation, variable refresh rate (VRR), and
-//! powering displays on or off (while guarding against disabling the last
-//! active display).
+//! resolution, refresh rate, scale, rotation, position, variable refresh rate
+//! (VRR), and powering displays on or off (while guarding against disabling
+//! the last active display).
 
 use serde_json::{Value, json};
 use yokoso_ui::{
@@ -13,7 +13,7 @@ use super::{
     super::{Bar, Message, Msg as Sent},
     Page, Tile,
 };
-use crate::niri::{self, OutputChange, OutputInfo, OutputMode};
+use crate::niri::{self, OutputChange, OutputInfo, OutputMode, Side};
 
 const PAD: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -48,6 +48,8 @@ pub enum Msg {
     Scale(String, f64),
     Transform(String, &'static str),
     Vrr(String, bool),
+    /// Move `name` so its logical origin is `(x, y)`.
+    Place(String, i32, i32),
 }
 
 /// What its background queries send back.
@@ -161,6 +163,7 @@ pub fn update(bar: &mut Bar, ui: &mut Ui<Bar>, msg: &Msg) {
         Msg::Scale(name, scale) => apply_change(bar, ui, name.clone(), OutputChange::Scale(*scale)),
         Msg::Transform(name, transform) => apply_change(bar, ui, name.clone(), OutputChange::Transform(transform)),
         Msg::Vrr(name, on) => apply_change(bar, ui, name.clone(), OutputChange::Vrr(*on)),
+        Msg::Place(name, x, y) => apply_change(bar, ui, name.clone(), OutputChange::Position(*x, *y)),
     }
 }
 
@@ -458,6 +461,38 @@ fn output_card(output: &OutputInfo, all: &[OutputInfo], state: &State, faint: In
             .collect();
         details.push(chip_grid(rot_chips, 4));
 
+        if let Some(here) = &output.logical {
+            let others: Vec<&OutputInfo> = all
+                .iter()
+                .filter(|other| other.name != output.name && other.logical.is_some())
+                .collect();
+            if !others.is_empty() {
+                details.push(El::text(format!("Position \u{b7} {}, {}", here.x, here.y), Type::Label).ink(faint));
+                let mut chips = Vec::new();
+                for other in others {
+                    let Some(there) = &other.logical else { continue };
+                    for (side, word) in [
+                        (Side::Left, "Left of"),
+                        (Side::Right, "Right of"),
+                        (Side::Above, "Above"),
+                        (Side::Below, "Below"),
+                    ] {
+                        let (x, y) = here.place_against(there, side);
+                        let selected = here.x == x && here.y == y;
+                        chips.push(chip(
+                            format!("{word} {}", other.name),
+                            selected,
+                            busy,
+                            faint,
+                            (!selected).then(|| Msg::Place(output.name.clone(), x, y)),
+                            ("displays:place", output.name.as_str(), other.name.as_str(), word),
+                        ));
+                    }
+                }
+                details.push(chip_grid(chips, 2));
+            }
+        }
+
         if output.vrr_supported {
             details.push(
                 El::row(
@@ -564,6 +599,8 @@ fn dump(bar: &Bar) -> Value {
                         "transform": o.transform_cli(),
                         "vrr_supported": o.vrr_supported,
                         "vrr_enabled": o.vrr_enabled,
+                        "x": o.logical.as_ref().map(|l| l.x),
+                        "y": o.logical.as_ref().map(|l| l.y),
                         "modes": o.modes.len(),
                     })
                 })
@@ -575,7 +612,7 @@ fn dump(bar: &Bar) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::niri::OutputLogical;
+    use crate::niri::{OutputLogical, Side};
 
     fn sample_output(name: &str, enabled: bool) -> OutputInfo {
         OutputInfo {
@@ -656,6 +693,33 @@ mod tests {
         let dumped = (page.dump)(&bar);
         assert_eq!(dumped["outputs"][0]["name"], "eDP-1");
         assert_eq!(dumped["outputs"][0]["can_disable"], false);
+        assert_eq!(dumped["outputs"][0]["x"], 0);
         let _ = (page.view)(&bar);
+    }
+
+    #[test]
+    fn two_screens_offer_a_place_beside_each_other() {
+        let laptop = sample_output("eDP-1", true);
+        let mut external = sample_output("HDMI-A-1", true);
+        external.logical = Some(OutputLogical {
+            x: 1707,
+            y: 0,
+            width: 1920,
+            height: 1080,
+            scale: 1.0,
+            transform: "Normal".into(),
+        });
+        let here = external.logical.as_ref().unwrap();
+        let there = laptop.logical.as_ref().unwrap();
+        assert_eq!(here.place_against(there, Side::Right), (1707, 0));
+        assert_eq!(here.place_against(there, Side::Below), (0, 960));
+        let mut bar = Bar::new(true, crate::config::Config::default());
+        bar.control.displays.outputs = Some(vec![laptop, external]);
+        bar.control.displays.open = Some("HDMI-A-1".into());
+        let page = super::super::page("displays").expect("displays page registered");
+        let _ = (page.view)(&bar);
+        let dumped = (page.dump)(&bar);
+        assert_eq!(dumped["outputs"][1]["x"], 1707);
+        assert_eq!(dumped["outputs"][1]["y"], 0);
     }
 }

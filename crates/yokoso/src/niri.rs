@@ -170,6 +170,33 @@ pub struct OutputLogical {
     pub transform: String,
 }
 
+/// Which edge of another output this one should sit against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl OutputLogical {
+    /// Logical origin that places `self` flush against `other` on `side`.
+    ///
+    /// Coordinates are the same ones `niri msg output position set` takes.
+    pub fn place_against(&self, other: &Self, side: Side) -> (i32, i32) {
+        let width = i32::try_from(self.width).unwrap_or(i32::MAX);
+        let height = i32::try_from(self.height).unwrap_or(i32::MAX);
+        let other_width = i32::try_from(other.width).unwrap_or(i32::MAX);
+        let other_height = i32::try_from(other.height).unwrap_or(i32::MAX);
+        match side {
+            Side::Right => (other.x.saturating_add(other_width), other.y),
+            Side::Left => (other.x.saturating_sub(width), other.y),
+            Side::Below => (other.x, other.y.saturating_add(other_height)),
+            Side::Above => (other.x, other.y.saturating_sub(height)),
+        }
+    }
+}
+
 /// Display information reported by niri's `Outputs` IPC query.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -237,6 +264,8 @@ pub enum OutputChange {
     Scale(f64),
     Transform(&'static str),
     Vrr(bool),
+    /// Logical origin. niri forgets it when its own output config reloads.
+    Position(i32, i32),
 }
 
 impl OutputChange {
@@ -254,6 +283,7 @@ impl OutputChange {
             Self::Transform(t) => vec!["transform".into(), (*t).to_owned()],
             Self::Vrr(true) => vec!["vrr".into(), "on".into()],
             Self::Vrr(false) => vec!["vrr".into(), "off".into()],
+            Self::Position(x, y) => vec!["position".into(), "set".into(), x.to_string(), y.to_string()],
         }
     }
 }
@@ -1114,6 +1144,16 @@ mod tests {
         assert_eq!(OutputChange::Scale(1.25).args(), vec!["scale", "1.25"]);
         assert_eq!(OutputChange::Vrr(true).args(), vec!["vrr", "on"]);
         assert_eq!(OutputChange::Power(false).args(), vec!["off"]);
+        assert_eq!(
+            OutputChange::Position(1707, 0).args(),
+            vec!["position", "set", "1707", "0"]
+        );
+        let laptop = list[0].logical.as_ref().unwrap();
+        let external = list[1].logical.as_ref().unwrap();
+        assert_eq!(external.place_against(laptop, Side::Right), (1707, 0));
+        assert_eq!(external.place_against(laptop, Side::Left), (-2560, 0));
+        assert_eq!(external.place_against(laptop, Side::Below), (0, 960));
+        assert_eq!(laptop.place_against(external, Side::Above), (2560, -960));
     }
 
     #[test]
