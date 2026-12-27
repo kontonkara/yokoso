@@ -21,6 +21,17 @@ Stylix base16 palettes are read from `$XDG_CONFIG_HOME/stylix/palette.json` and 
 | `bar.left` | module[] | `["launcher", "workspaces", "media"]` | Modules on the left. Valid modules: `launcher`, `workspaces`, `title`, `media`, `clock`, `weather`, `privacy`, `locks`, `units`, `system`, `tray`, `layout`, `network`, `sound`, `battery`, `power`, `control`, `notifications`, `clipboard`, `session`. |
 | `bar.center` | module[] | `["clock"]` | Modules in the center. |
 | `bar.right` | module[] | `["privacy", "units", "tray", "layout", "network", "sound", "battery", "control", "notifications"]` | Modules on the right. |
+
+### `[[bar.layout]]`
+
+A screen whose modules are not `bar.left`, `bar.center`, and `bar.right`. The first named match wins. `screen = "*"` covers every screen a named entry did not take. An empty side shows nothing on that side.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bar.layout.screen` | string | `""` | Connector (`eDP-1`), a piece of the monitor description, or `*`. |
+| `bar.layout.left` | module[] | `[]` | Modules on the left of this screen. |
+| `bar.layout.center` | module[] | `[]` | Modules in the center of this screen. |
+| `bar.layout.right` | module[] | `[]` | Modules on the right of this screen. |
 | `bar.hover_switch` | bool | `true` | When a bar panel is open, hovering another module with a panel switches to it. |
 | `bar.auto_hide` | bool | `false` | Hide the bar without reserving space; reveal it when the pointer touches its screen edge or a panel is open. |
 | `bar.auto_hide_mode` | `"always"` \| `"fullscreen"` \| `"occupied"` | `"always"` | Condition under which `bar.auto_hide` hides the bar: `always` hides whenever the pointer is away; `fullscreen` stays visible unless a fullscreen window is active on that output; `occupied` stays visible on an empty workspace and hides when windows are present. |

@@ -457,6 +457,8 @@ pub struct Bar {
     /// Each screen's connector and logical width, as the surfaces were asked
     /// for: what a bar there shows depends on it.
     screens: RefCell<HashMap<OutputId, (String, f32, f32)>>,
+    /// Monitor description for each output, for `[[bar.layout]]` matching.
+    screen_desc: RefCell<HashMap<OutputId, String>>,
     /// Channel back to the main loop for layout-triggered surface updates.
     ui_sender: Option<yokoso_ui::calloop::channel::Sender<Message>>,
     /// Previous local dirty rect per animated overlay surface for partial damage.
@@ -587,6 +589,7 @@ impl Bar {
             clock_timer: None,
             menu_asked: None,
             screens: RefCell::default(),
+            screen_desc: RefCell::default(),
             ui_sender: None,
             last_damage: HashMap::new(),
         }
@@ -726,9 +729,15 @@ impl Bar {
     }
 
     fn has_module(&self, module: Module) -> bool {
-        self.config.bar.left.contains(&module)
-            || self.config.bar.center.contains(&module)
-            || self.config.bar.right.contains(&module)
+        let bar = &self.config.bar;
+        let side = |modules: &[Module]| modules.contains(&module);
+        side(&bar.left)
+            || side(&bar.center)
+            || side(&bar.right)
+            || bar
+                .layout
+                .iter()
+                .any(|layout| side(&layout.left) || side(&layout.center) || side(&layout.right))
     }
 
     fn arm_system(&mut self, ui: &mut Ui<Self>) {
@@ -1136,7 +1145,8 @@ impl Bar {
                             != (self.config.night.latitude, self.config.night.longitude);
                     let modules_changed = config.bar.left != self.config.bar.left
                         || config.bar.center != self.config.bar.center
-                        || config.bar.right != self.config.bar.right;
+                        || config.bar.right != self.config.bar.right
+                        || config.bar.layout != self.config.bar.layout;
                     self.config = config;
                     if !self.config.wallpaper.backdrop {
                         self.backdrop.clear();
@@ -3240,6 +3250,41 @@ impl Bar {
         }
     }
 
+    fn remember_screens(&self, outputs: &[Output]) {
+        *self.screens.borrow_mut() = outputs
+            .iter()
+            .map(|output| {
+                (
+                    output.id,
+                    (output.name.clone(), output.size.0 as f32, output.size.1 as f32),
+                )
+            })
+            .collect();
+        *self.screen_desc.borrow_mut() = outputs
+            .iter()
+            .map(|output| (output.id, output.description.clone()))
+            .collect();
+    }
+
+    /// Modules for this bar: a `[[bar.layout]]` match, else the shared lists.
+    fn bar_modules(&self, place: Place) -> (&[Module], &[Module], &[Module]) {
+        let bar = &self.config.bar;
+        let Place::Screen(id) = place else {
+            return (&bar.left, &bar.center, &bar.right);
+        };
+        let connector = self
+            .screens
+            .borrow()
+            .get(&id)
+            .map(|screen| screen.0.clone())
+            .unwrap_or_default();
+        let description = self.screen_desc.borrow().get(&id).cloned().unwrap_or_default();
+        match crate::config::bar_layout(&bar.layout, &connector, &description) {
+            Some(layout) => (&layout.left, &layout.center, &layout.right),
+            None => (&bar.left, &bar.center, &bar.right),
+        }
+    }
+
     /// The whole bar on `place`: its start, its middle, and its end, the
     /// middle in the middle however long the others are.
     fn view(&self, place: Place) -> El<Msg> {
@@ -3278,9 +3323,10 @@ impl Bar {
                 })
                 .collect()
         };
-        let mut left = parts(&bar.left);
+        let (left_modules, center_modules, right_modules) = self.bar_modules(place);
+        let mut left = parts(left_modules);
         left.extend(script_parts(crate::config::BarSection::Left));
-        let mut center = parts(&bar.center);
+        let mut center = parts(center_modules);
         center.extend(script_parts(crate::config::BarSection::Center));
         let mut right = Vec::new();
         right.extend(capture::part(self.shot.recording.as_ref(), &self.theme).map(|part| {
@@ -3288,7 +3334,7 @@ impl Bar {
             part.glide().roams()
         }));
         right.extend(script_parts(crate::config::BarSection::Right));
-        right.extend(parts(&bar.right));
+        right.extend(parts(right_modules));
 
         if vertical {
             let left_slot = El::column(
@@ -4015,15 +4061,7 @@ impl Shell for Bar {
     }
 
     fn outputs_changed(&mut self, ui: &mut Ui<Self>, outputs: &[Output]) {
-        *self.screens.borrow_mut() = outputs
-            .iter()
-            .map(|output| {
-                (
-                    output.id,
-                    (output.name.clone(), output.size.0 as f32, output.size.1 as f32),
-                )
-            })
-            .collect();
+        self.remember_screens(outputs);
         let live = |id: OutputId| outputs.iter().any(|output| output.id == id);
         self.surfaces.retain(|place, _| place.output().is_none_or(live));
         self.last_damage.retain(|place, _| place.output().is_none_or(live));
@@ -4092,15 +4130,7 @@ impl Shell for Bar {
     }
 
     fn surfaces(&self, outputs: &[Output]) -> Vec<(Place, Spec)> {
-        *self.screens.borrow_mut() = outputs
-            .iter()
-            .map(|output| {
-                (
-                    output.id,
-                    (output.name.clone(), output.size.0 as f32, output.size.1 as f32),
-                )
-            })
-            .collect();
+        self.remember_screens(outputs);
         let bar = &self.config.bar;
         if self.hidden {
             return self.overlays(outputs);

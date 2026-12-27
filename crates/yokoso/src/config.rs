@@ -69,6 +69,9 @@ pub struct Bar {
     pub left: Vec<Module>,
     pub center: Vec<Module>,
     pub right: Vec<Module>,
+    /// A bar whose modules differ on one screen. The first match wins;
+    /// `*` is every screen that a named entry did not take.
+    pub layout: Vec<BarLayout>,
     /// With a panel open, the pointer on another part opens that one's.
     pub hover_switch: bool,
     /// Hide the bar until the pointer reaches its screen edge or a panel opens.
@@ -112,6 +115,7 @@ impl Default for Bar {
                 Module::Control,
                 Module::Notifications,
             ],
+            layout: Vec::new(),
             hover_switch: true,
             auto_hide: false,
             auto_hide_mode: AutoHideMode::Always,
@@ -129,6 +133,36 @@ impl Default for Bar {
             scripts: Vec::new(),
         }
     }
+}
+
+/// Modules for one screen, instead of `bar.left`, `bar.center`, and `bar.right`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct BarLayout {
+    /// Connector, a piece of the monitor's description, or `*`.
+    pub screen: String,
+    pub left: Vec<Module>,
+    pub center: Vec<Module>,
+    pub right: Vec<Module>,
+}
+
+impl BarLayout {
+    /// Whether this entry is the one for a screen named `connector`, whose
+    /// monitor description is `description`.
+    pub fn matches(&self, connector: &str, description: &str) -> bool {
+        if self.screen.is_empty() {
+            return false;
+        }
+        self.screen == "*" || self.screen == connector || description.contains(&self.screen)
+    }
+}
+
+/// The layout for this screen: a named match before `*`, else none.
+pub fn bar_layout<'a>(layouts: &'a [BarLayout], connector: &str, description: &str) -> Option<&'a BarLayout> {
+    layouts
+        .iter()
+        .find(|layout| layout.screen != "*" && layout.matches(connector, description))
+        .or_else(|| layouts.iter().find(|layout| layout.screen == "*"))
 }
 
 /// Optional UI feedback sounds played via `pw-play`.
@@ -1959,6 +1993,31 @@ mod tests {
     }
 
     #[test]
+    fn a_named_screen_layout_beats_the_star() {
+        let named = BarLayout {
+            screen: "HDMI-A-1".into(),
+            left: vec![Module::Clock],
+            ..BarLayout::default()
+        };
+        let any = BarLayout {
+            screen: "*".into(),
+            right: vec![Module::Battery],
+            ..BarLayout::default()
+        };
+        let layouts = [named, any];
+        assert_eq!(
+            bar_layout(&layouts, "HDMI-A-1", "Dell").map(|layout| layout.left.as_slice()),
+            Some([Module::Clock].as_slice())
+        );
+        assert_eq!(
+            bar_layout(&layouts, "eDP-1", "Built-in").map(|layout| layout.right.as_slice()),
+            Some([Module::Battery].as_slice())
+        );
+        assert!(bar_layout(&layouts, "eDP-1", "HDMI-A-1 panel").is_some_and(|layout| layout.screen == "HDMI-A-1"));
+        assert!(bar_layout(&[], "eDP-1", "").is_none());
+    }
+
+    #[test]
     fn no_files_is_the_defaults() {
         let dir = dir_with("none", &[]);
         assert_eq!(load(&dir).unwrap(), Config::default());
@@ -2155,6 +2214,7 @@ mod tests {
         full.notifications.rules.push(Rule::default());
         full.launcher.modes.push(Custom::default());
         full.bar.scripts.push(BarScript::default());
+        full.bar.layout.push(BarLayout::default());
         full.control.custom.push(CustomTile::default());
         full.wallpaper.outputs.insert(
             "<screen>".into(),
