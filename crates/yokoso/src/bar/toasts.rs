@@ -347,6 +347,46 @@ impl Toasts {
     }
 }
 
+/// The body as lines of plain text, bold, and links.
+fn body_spans(notification: &Notification) -> El<Msg> {
+    let id = notification.id;
+    let mut lines: Vec<Vec<El<Msg>>> = vec![Vec::new()];
+    for span in &notification.spans {
+        let pieces: Vec<&str> = match span {
+            crate::notify::Span::Text(text) | crate::notify::Span::Bold(text) => text.split('\n').collect(),
+            crate::notify::Span::Link { label, .. } => vec![label.as_str()],
+        };
+        for (at, piece) in pieces.into_iter().enumerate() {
+            if at > 0 {
+                lines.push(Vec::new());
+            }
+            if piece.is_empty() {
+                continue;
+            }
+            let el = match span {
+                crate::notify::Span::Bold(_) => El::text(piece, Type::Body).weight(700.0).ink(Ink::OnSurface),
+                crate::notify::Span::Link { url, .. } => El::press(
+                    0.0,
+                    vec![El::text(piece, Type::Body).ink(Ink::Primary)],
+                    Some(Msg::OpenUrl(url.clone())),
+                )
+                .key(("body-link", id, url.as_str())),
+                crate::notify::Span::Text(_) => El::text(piece, Type::Body).ink(Ink::OnSurfaceVariant),
+            };
+            lines.last_mut().unwrap().push(el);
+        }
+    }
+    El::column(
+        2.0,
+        lines
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .map(|line| El::row(4.0, line).width(Size::Fill(1.0)))
+            .collect(),
+    )
+    .width(Size::Fill(1.0))
+}
+
 /// A toast's content: the app with its icon and a close button; the summary
 /// and the body, a picture of its own beside them; its buttons; a field for a
 /// reply where the app takes one, `draft` in it.
@@ -395,11 +435,32 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
             .ink(summary_ink)
             .width(Size::Fill(1.0)),
     ];
-    if !notification.body.is_empty() {
+    if !notification.spans.is_empty() {
+        words.push(body_spans(notification));
+    } else if !notification.body.is_empty() {
         words.push(
             El::text(notification.body.clone(), Type::Body)
                 .ink(Ink::OnSurfaceVariant)
                 .width(Size::Fill(1.0)),
+        );
+    }
+    if let Some(value) = notification.progress {
+        let done = f32::from(value);
+        words.push(
+            El::row(
+                0.0,
+                vec![
+                    El::block(Ink::Primary, 2.0)
+                        .width(Size::Fill(done.max(0.01)))
+                        .height(Size::Fixed(4.0)),
+                    El::block(faint, 2.0)
+                        .width(Size::Fill((100.0 - done).max(0.01)))
+                        .height(Size::Fixed(4.0)),
+                ],
+            )
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(4.0))
+            .key(("progress", id)),
         );
     }
     let mut middle = vec![El::column(3.0, words).width(Size::Fill(1.0))];
@@ -440,12 +501,24 @@ pub fn view(notification: &Notification, draft: &str, theme: &Theme) -> El<Msg> 
                 .collect(),
         ));
     }
-    if !notification.links.is_empty() {
+    let inline: Vec<&str> = notification
+        .spans
+        .iter()
+        .filter_map(|span| match span {
+            crate::notify::Span::Link { url, .. } => Some(url.as_str()),
+            _ => None,
+        })
+        .collect();
+    let chips: Vec<&String> = notification
+        .links
+        .iter()
+        .filter(|url| !inline.contains(&url.as_str()))
+        .collect();
+    if !chips.is_empty() {
         rows.push(El::row(
             6.0,
-            notification
-                .links
-                .iter()
+            chips
+                .into_iter()
                 .enumerate()
                 .map(|(idx, url)| {
                     El::press(

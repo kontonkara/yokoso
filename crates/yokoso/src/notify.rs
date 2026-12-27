@@ -46,8 +46,13 @@ pub struct Notification {
     pub summary: String,
     /// Plain text: any markup taken out.
     pub body: String,
+    /// The body with bold and links kept, for the toast. Empty when there is
+    /// nothing but the plain text.
+    pub spans: Vec<Span>,
     /// Clickable `http://` / `https://` URLs extracted from the raw body markup or text.
     pub links: Vec<String>,
+    /// A download or a copy, 0 to 100, from the `value` hint.
+    pub progress: Option<u8>,
     /// The app's icon, and a picture of its own (a sender's face, a cover).
     pub icon: Option<Picture>,
     pub image: Option<Picture>,
@@ -218,6 +223,7 @@ pub fn from_cli(req: CliNotify, id: u32) -> Notification {
         app,
         summary: req.summary,
         body: plain(&req.body),
+        spans: spans(&req.body),
         links,
         icon,
         icon_name,
@@ -234,6 +240,102 @@ pub fn from_cli(req: CliNotify, id: u32) -> Notification {
             .map_or(0, |since| since.as_secs() as i64),
         ..Notification::default()
     }
+}
+
+/// A piece of a notification body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Span {
+    Text(String),
+    Bold(String),
+    Link { url: String, label: String },
+}
+
+/// The body as spans: `<b>` / `<strong>` stay bold, `<a href>` stays a link,
+/// `<br>` is a line break. Other tags are dropped. Empty pieces are left out.
+pub fn spans(raw: &str) -> Vec<Span> {
+    let mut out = Vec::new();
+    let mut bold = false;
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let Some(start) = rest.find('<') else {
+            push_span(&mut out, &decode(rest), bold);
+            break;
+        };
+        push_span(&mut out, &decode(&rest[..start]), bold);
+        let Some(end) = rest[start..].find('>') else {
+            push_span(&mut out, &decode(&rest[start..]), bold);
+            break;
+        };
+        let tag = rest[start + 1..start + end].trim();
+        let lower = tag.to_ascii_lowercase();
+        rest = &rest[start + end + 1..];
+        if lower.starts_with("br") {
+            push_span(&mut out, "\n", false);
+        } else if lower == "b" || lower == "strong" {
+            bold = true;
+        } else if lower == "/b" || lower == "/strong" {
+            bold = false;
+        } else if lower == "a" || lower.starts_with("a ") {
+            let href = href_of(tag);
+            let close_at = rest.to_ascii_lowercase().find("</a>");
+            let (label_raw, after) = match close_at {
+                Some(at) => (&rest[..at], &rest[at + 4..]),
+                None => (rest, ""),
+            };
+            let label = plain(label_raw);
+            if let Some(url) = href.filter(|url| url.starts_with("https://") || url.starts_with("http://")) {
+                if !label.is_empty() {
+                    out.push(Span::Link { url, label });
+                }
+            } else {
+                push_span(&mut out, &label, bold);
+            }
+            rest = after;
+        }
+    }
+    out
+}
+
+fn push_span(out: &mut Vec<Span>, text: &str, bold: bool) {
+    if text.is_empty() {
+        return;
+    }
+    match (bold, out.last_mut()) {
+        (true, Some(Span::Bold(have))) => have.push_str(text),
+        (false, Some(Span::Text(have))) => have.push_str(text),
+        (true, _) => out.push(Span::Bold(text.to_owned())),
+        (false, _) => out.push(Span::Text(text.to_owned())),
+    }
+}
+
+fn href_of(tag: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let at = lower.find("href=")?;
+    let rest = &tag[at + 5..];
+    let url = if let Some(inner) = rest.strip_prefix('"') {
+        inner.split('"').next()?
+    } else if let Some(inner) = rest.strip_prefix('\'') {
+        inner.split('\'').next()?
+    } else {
+        rest.split_whitespace().next()?
+    };
+    let url = decode(url);
+    (!url.is_empty()).then_some(url)
+}
+
+fn decode(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
+/// A `value` hint in 0..=100. Anything else is not a bar.
+fn progress_of(hints: &HashMap<String, OwnedVariant>) -> Option<u8> {
+    let value = hint::<i32>(hints, &["value"])?;
+    u8::try_from(value).ok().filter(|value| *value <= 100)
 }
 
 /// Text without markup: tags out, the five entities back to their
@@ -258,14 +360,7 @@ pub fn plain(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    out.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&#39;", "'")
-        .replace("&amp;", "&")
-        .trim()
-        .to_owned()
+    decode(&out).trim().to_owned()
 }
 
 /// `image-data` as the specification has it: width, height, bytes a row,
@@ -441,7 +536,9 @@ fn notification(
         desktop,
         summary: plain(summary),
         body: plain(body),
+        spans: spans(body),
         links: extract_links(body),
+        progress: progress_of(hints),
         icon,
         image,
         icon_name,
@@ -475,6 +572,7 @@ impl Server {
         vec![
             "actions",
             "body",
+            "body-markup",
             "body-hyperlinks",
             "icon-static",
             "persistence",
@@ -728,6 +826,7 @@ mod tests {
             &mut icons,
         );
         assert_eq!((made.summary.as_str(), made.body.as_str()), ("Ann", "hi & bye"));
+        assert_eq!(made.spans, vec![Span::Text("hi & bye".into())]);
         assert!(made.default_action);
         assert_eq!(made.actions, [("mark".to_owned(), "Mark as read".to_owned())]);
         assert_eq!(made.reply.as_deref(), Some("Reply"));
@@ -737,6 +836,20 @@ mod tests {
         let quick = notification(8, "", false, "", "", "", &[], &HashMap::new(), 1500, &mut icons);
         assert_eq!(quick.timeout, Timeout::After(Duration::from_millis(1500)));
         assert_eq!(quick.urgency, Urgency::Normal);
+        let hints = HashMap::from([("value".to_owned(), OwnedVariant::from(40i32))]);
+        let fetching = notification(9, "Files", false, "", "Copy", "Photos", &[], &hints, -1, &mut icons);
+        assert_eq!(fetching.progress, Some(40));
+        assert_eq!(
+            spans(r#"See <a href="https://example.org/a">the note</a>."#),
+            vec![
+                Span::Text("See ".into()),
+                Span::Link {
+                    url: "https://example.org/a".into(),
+                    label: "the note".into(),
+                },
+                Span::Text(".".into()),
+            ]
+        );
     }
 
     #[test]
