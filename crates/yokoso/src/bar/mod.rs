@@ -5076,7 +5076,9 @@ impl Shell for Bar {
                     return Blur::Rule;
                 };
                 let shape = open.panel.shape();
-                if open.panel.resting() && (open.bounds.x - shape.x).abs() < 1.5 && (open.bounds.y - shape.y).abs() < 1.5
+                if open.panel.resting()
+                    && (open.bounds.x - shape.x).abs() < 1.5
+                    && (open.bounds.y - shape.y).abs() < 1.5
                 {
                     return Blur::Rule;
                 }
@@ -5093,9 +5095,7 @@ impl Shell for Bar {
                 }
                 let bounds = self.launcher_bounds(output);
                 let shape = self.launcher.panel.shape();
-                if self.launcher.panel.resting()
-                    && (bounds.x - shape.x).abs() < 1.5
-                    && (bounds.y - shape.y).abs() < 1.5
+                if self.launcher.panel.resting() && (bounds.x - shape.x).abs() < 1.5 && (bounds.y - shape.y).abs() < 1.5
                 {
                     return Blur::Rule;
                 }
