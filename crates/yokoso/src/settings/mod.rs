@@ -132,7 +132,7 @@ impl Page {
 
     /// What it holds, a line under its name.
     fn about(self) -> &'static str {
-        match self {
+        crate::lang::help(match self {
             Page::Look => "Theme, accent, glass blur, typography, motion, and UI sounds.",
             Page::Bar => "Position, style, modules, workspaces, clock, tray, and wheel actions.",
             Page::Wallpaper => "Background image, fit mode, slideshow folder, and overview backdrop.",
@@ -146,7 +146,7 @@ impl Page {
             Page::Session => "Session menu confirmation, visible actions, and polkit authentication agent.",
             Page::Greeter => "Login screen defaults, monitor pinning, idle fade, UEFI, and boot entries.",
             Page::About => "Live Nix / TOML export of overrides.toml, reset controls, and paths.",
-        }
+        })
     }
 
     /// Top-level TOML sections owned by this page (used to mark pages with overrides).
@@ -1565,6 +1565,7 @@ impl Settings {
     /// A setting of several keys, `key` naming it: changed if any is, all
     /// back at once.
     fn setting_of(&self, key: Key, keys: &[Key], name: &str, about: &str, control: El<Msg>, below: bool) -> El<Msg> {
+        let about = crate::lang::help(about);
         let sizes = &self.theme.sizes;
         if let Some(page) = self.indexing.get() {
             self.index.borrow_mut().push(Found {

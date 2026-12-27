@@ -27,6 +27,7 @@ mod idle;
 mod ipc;
 mod keys;
 mod lang;
+mod lang_help;
 mod launch;
 mod lock;
 mod logind;

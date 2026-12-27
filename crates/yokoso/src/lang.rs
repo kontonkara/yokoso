@@ -109,6 +109,11 @@ pub fn t(phrase: Phrase) -> &'static str {
     say(current(), phrase)
 }
 
+/// Help under a setting. The English sentence is the key; an unknown one stays as written.
+pub fn help(english: &str) -> &str {
+    crate::lang_help::help_in(current(), english)
+}
+
 /// The phrase in one catalog. Tests use this so they do not change the process language.
 pub fn say(lang: Lang, phrase: Phrase) -> &'static str {
     match (lang, phrase) {
