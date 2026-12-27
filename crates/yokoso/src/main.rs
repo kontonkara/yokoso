@@ -3,6 +3,7 @@
 // The dump is one large `json!`, and the macro takes a step for each token of it.
 #![recursion_limit = "512"]
 
+mod a11y;
 mod apps;
 mod backlight;
 mod bar;

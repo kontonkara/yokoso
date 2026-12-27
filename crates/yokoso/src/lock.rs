@@ -319,6 +319,8 @@ pub struct Lock {
     fprint: Option<crate::fprint::Guard>,
     fp_ready: bool,
     fp_status: Option<(String, bool)>,
+    /// Screen reader tree. Absent when the accessibility bus cannot start.
+    a11y: Option<crate::a11y::Bridge>,
 }
 
 impl Lock {
@@ -379,6 +381,7 @@ impl Lock {
             fprint: None,
             fp_ready: false,
             fp_status: None,
+            a11y: None,
         }
     }
 
@@ -434,7 +437,24 @@ impl Lock {
             let av = face::avatar(&user, home.as_deref());
             let _ = sender.send(Message::Avatar(av));
         });
+        lock.a11y = crate::a11y::Bridge::start(lock.a11y_snap());
         Ok(())
+    }
+
+    fn a11y_snap(&self) -> crate::a11y::Snap {
+        crate::a11y::Snap {
+            user: self.user.clone(),
+            typed: self.entry.len(),
+            checking: matches!(self.entry.state, State::Checking),
+            status: self.status(),
+        }
+    }
+
+    fn publish_a11y(&mut self) {
+        let snap = self.a11y_snap();
+        if let Some(bridge) = &mut self.a11y {
+            bridge.publish(snap);
+        }
     }
 
     /// The clock as it is written here: the bar's, unless the lock has its
@@ -895,6 +915,7 @@ impl Shell for Lock {
             ("media-title", media_title, 13.5, 600.0, Some(200.0)),
             ("media-artist", media_artist, 12.0, 400.0, Some(200.0)),
         ];
+        self.publish_a11y();
         let laid = self.laid.entry(key).or_default();
         if laid.scale != view.scale {
             laid.lines.clear();

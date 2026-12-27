@@ -95,7 +95,7 @@ Optional compositor background blur (`[look]` `blur`, `toast_blur`, `bar_blur`, 
 
 ## Lock screen, idle, and session menu
 
-- `yokoso lock` locks all outputs using `ext-session-lock-v1` and authenticates via PAM (`lock.pam_service`) and optional `fprintd` fingerprint verification (`lock.fingerprint`), with optional media playback controls (`lock.show_media`). It runs as a separate process so a shell restart never drops the lock.
+- `yokoso lock` locks all outputs using `ext-session-lock-v1` and authenticates via PAM (`lock.pam_service`) and optional `fprintd` fingerprint verification (`lock.fingerprint`), with optional media playback controls (`lock.show_media`). It runs as a separate process so a shell restart never drops the lock. A screen reader sees the password field and the Unlock button; the typed password stays off the accessibility bus and only its length is shown as dots.
 - Idle management (`[idle]`) dims screens, locks the session, turns monitors off, and optionally suspends after configured timeouts. Active media playback (`idle.playing_holds`) or the Control Center **Keep awake** tile pauses idle steps.
 - `yokoso session toggle` opens the session overlay (lock, logout, suspend, hibernate, reboot, poweroff). Destructive actions require a second confirmation click when `session.confirm = true`.
 
