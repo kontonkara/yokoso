@@ -5047,14 +5047,20 @@ impl Shell for Bar {
             }
             // The panel surface stays the box the card travels through, shadow
             // included. Resizing it to the card when the spring stops moves
-            // the layer and the picture jumps. The blur is a region of the card.
+            // the layer and the picture jumps. The blur is a region of the card
+            // only while it is open. Closing clears it at once: an empty region,
+            // not dropping the protocol object, so niri does not keep the last
+            // blur until the layer goes away a second later.
             Place::Popup(_) => {
                 if !self.config.look.blur {
                     return Blur::Rule;
                 }
-                let Some(open) = self.popup.as_ref().filter(|open| open.panel.visible()) else {
+                let Some(open) = self.popup.as_ref() else {
                     return Blur::Rule;
                 };
+                if !open.panel.open {
+                    return if open.panel.visible() { Blur::Off } else { Blur::Rule };
+                }
                 let shape = open.panel.shape();
                 let local = Rect::new(shape.x - open.bounds.x, shape.y - open.bounds.y, shape.w, shape.h);
                 if local.w >= 4.0 && local.h >= 4.0 {
@@ -5064,8 +5070,15 @@ impl Shell for Bar {
                 }
             }
             Place::Launcher(output) => {
-                if !self.config.look.blur || !self.launcher.panel.visible() {
+                if !self.config.look.blur {
                     return Blur::Rule;
+                }
+                if !self.launcher.panel.open {
+                    return if self.launcher.panel.visible() {
+                        Blur::Off
+                    } else {
+                        Blur::Rule
+                    };
                 }
                 let bounds = self.launcher_bounds(output);
                 let shape = self.launcher.panel.shape();
@@ -5077,8 +5090,11 @@ impl Shell for Bar {
                 }
             }
             Place::Toasts(_) => {
-                if !self.config.look.toast_blur || self.toasts.moving() {
+                if !self.config.look.toast_blur {
                     return Blur::Rule;
+                }
+                if self.toasts.moving() {
+                    return Blur::Off;
                 }
                 let rects: Vec<(Rect, f32)> = self.toasts.rects().into_iter().map(|r| (r, radius)).collect();
                 if rects.is_empty() {
@@ -5088,8 +5104,11 @@ impl Shell for Bar {
                 }
             }
             Place::Osd(_) => {
-                if !self.config.look.blur || !self.osd.settled() {
+                if !self.config.look.blur || self.osd_on.is_none() {
                     return Blur::Rule;
+                }
+                if !self.osd.settled() {
+                    return Blur::Off;
                 }
                 Blur::Region(vec![(
                     Rect::new(osd::PAD, osd::PAD, osd::WIDTH, osd::HEIGHT),
