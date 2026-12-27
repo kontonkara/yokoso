@@ -53,7 +53,7 @@ pub fn dump(bar: &Bar) -> Value {
 pub fn page() -> Option<Page> {
     Some(Page {
         id: "sound",
-        title: "Sound",
+        title: crate::lang::t(crate::lang::Phrase::Sound),
         view,
         tile: None,
         dump,

@@ -65,7 +65,7 @@ pub fn say(msg: Msg) -> Sent {
 pub fn page() -> Option<Page> {
     Some(Page {
         id: "displays",
-        title: "Displays",
+        title: crate::lang::t(crate::lang::Phrase::Displays),
         view,
         tile: Some(tile),
         dump,

@@ -23,6 +23,7 @@ mod ics;
 mod idle;
 mod ipc;
 mod keys;
+mod lang;
 mod launch;
 mod lock;
 mod logind;

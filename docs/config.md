@@ -362,6 +362,7 @@ Hardware-accelerated screen recording preferences used whenever `shot.recorder` 
 | --- | --- | --- | --- |
 | `look.palette` | `"auto"` \| `"stylix"` \| `"material"` \| `"wallpaper"` | `"auto"` | Color source: `auto` uses Stylix if `$XDG_CONFIG_HOME/stylix/palette.json` exists, `material` uses Material 3 with the configured accent, and `wallpaper` extracts a Material 3 seed color directly from `wallpaper.path`. |
 | `look.theme` | `"dark"` \| `"light"` | `"dark"` | Theme polarity for Material 3 (base16 schemes determine their own polarity). |
+| `look.lang` | `"auto"` \| `"en"` \| `"ru"` | `"auto"` | Language of the shell's own words. `auto` uses Russian when `LANG` or `LC_MESSAGES` starts with `ru`. |
 | `look.accent` | string | unset | Accent color as `"#rrggbb"` or a base16 slot (`"base08"`–`"base0F"`). Unset uses `base09` (Stylix) or peach (Material). |
 | `look.density` | `"compact"` \| `"normal"` \| `"comfortable"` | `"normal"` | UI spacing and sizing density across panels, controls, and typography. |
 | `look.font` | string | `""` | Font family name across the shell. Empty uses the system sans-serif. |

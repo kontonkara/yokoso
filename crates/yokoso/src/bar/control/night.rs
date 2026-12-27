@@ -41,7 +41,7 @@ pub fn say(msg: Msg) -> Sent {
 pub fn page() -> Option<Page> {
     Some(Page {
         id: "night",
-        title: "Night light",
+        title: crate::lang::t(crate::lang::Phrase::NightLight),
         view,
         tile: Some(tile),
         dump,

@@ -90,7 +90,7 @@ pub fn say(msg: Msg) -> Sent {
 pub fn page() -> Option<Page> {
     Some(Page {
         id: "bluetooth",
-        title: "Bluetooth",
+        title: crate::lang::t(crate::lang::Phrase::Bluetooth),
         view,
         tile: Some(tile),
         dump,

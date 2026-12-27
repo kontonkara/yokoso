@@ -64,12 +64,12 @@ impl Action {
     /// As its button says it.
     pub fn label(self) -> &'static str {
         match self {
-            Action::Lock => "Lock",
-            Action::Logout => "Log out",
-            Action::Suspend => "Suspend",
-            Action::Hibernate => "Hibernate",
-            Action::Reboot => "Restart",
-            Action::Poweroff => "Power off",
+            Action::Lock => crate::lang::t(crate::lang::Phrase::Lock),
+            Action::Logout => crate::lang::t(crate::lang::Phrase::LogOut),
+            Action::Suspend => crate::lang::t(crate::lang::Phrase::Suspend),
+            Action::Hibernate => crate::lang::t(crate::lang::Phrase::Hibernate),
+            Action::Reboot => crate::lang::t(crate::lang::Phrase::Restart),
+            Action::Poweroff => crate::lang::t(crate::lang::Phrase::PowerOff),
         }
     }
 
@@ -466,7 +466,7 @@ pub fn part(pad: Edges, open: bool) -> El<super::Msg> {
     .key("session")
     .padding(pad)
     .height(Size::Fill(1.0))
-    .tooltip("Session")
+    .tooltip(crate::lang::t(crate::lang::Phrase::Session))
 }
 
 /// The program a command's first word names: this very one for `yokoso`,

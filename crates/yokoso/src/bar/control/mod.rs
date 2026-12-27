@@ -670,9 +670,19 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
                 nm::Net::Unknown => None,
             };
             let off = matches!(&known, Some(tile) if !tile.on);
-            paged("wifi", if off { "wifi-off" } else { "wifi" }, "Wi-Fi", known)
+            paged(
+                "wifi",
+                if off { "wifi-off" } else { "wifi" },
+                crate::lang::t(crate::lang::Phrase::Wifi),
+                known,
+            )
         }
-        "bluetooth" => paged("bluetooth", "bluetooth", "Bluetooth", None),
+        "bluetooth" => paged(
+            "bluetooth",
+            "bluetooth",
+            crate::lang::t(crate::lang::Phrase::Bluetooth),
+            None,
+        ),
         "night" => paged("night", "moon", "Night light", None),
         "power" => paged("power", "bolt", "Power", None),
         "displays" => paged("displays", "screen", "Displays", None),
@@ -680,7 +690,7 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
         "airplane" => Shown {
             id: "airplane".into(),
             icon: "airplane",
-            title: "Airplane".into(),
+            title: crate::lang::t(crate::lang::Phrase::Airplane).into(),
             tile: Tile {
                 on: bar.airplane,
                 pending: bar.control.airplane_asked.is_some_and(|wanted| wanted != bar.airplane),
@@ -692,7 +702,7 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
         "awake" => Shown {
             id: "awake".into(),
             icon: "eye",
-            title: "Keep awake".into(),
+            title: crate::lang::t(crate::lang::Phrase::KeepAwake).into(),
             tile: Tile {
                 on: bar.idle.awake,
                 pending: false,
@@ -713,7 +723,7 @@ fn tile(bar: &Bar, id: &str) -> Option<Shown> {
             Shown {
                 id: "game".into(),
                 icon: "gamepad",
-                title: "Game mode".into(),
+                title: crate::lang::t(crate::lang::Phrase::GameMode).into(),
                 tile: Tile {
                     on: active,
                     pending: false,

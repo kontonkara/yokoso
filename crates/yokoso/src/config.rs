@@ -672,6 +672,8 @@ pub struct Look {
     pub palette: Source,
     /// For Material's colors; a base16 scheme is dark or light itself.
     pub theme: Shade,
+    /// `en`, `ru`, or `auto` (a locale that starts with `ru`).
+    pub lang: String,
     /// "#rrggbb", or a base16 slot, "base09"; none for the palette's own:
     /// base09 of a scheme, Material's peach.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -711,6 +713,7 @@ impl Default for Look {
         Self {
             palette: Source::default(),
             theme: Shade::default(),
+            lang: "auto".into(),
             accent: None,
             density: Pack::default(),
             font: String::new(),
@@ -962,6 +965,7 @@ impl Config {
     /// The theme the shell draws with: the look and the motion asked for,
     /// the rest as it comes.
     pub fn theme(&self) -> Theme {
+        crate::lang::use_config(&self.look.lang);
         match self.look.palette {
             Source::Material => self.theme_with_seed(None, None),
             Source::Wallpaper => {

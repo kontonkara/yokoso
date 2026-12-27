@@ -74,10 +74,13 @@ impl Page {
 
     /// Grouped navigation sections shown in the sidebar (About lives in the
     /// sticky export footer below them).
-    const GROUPS: [(&'static str, &'static [Page]); 3] = [
-        ("Appearance", &[Page::Look, Page::Bar, Page::Wallpaper]),
+    const GROUPS: [(crate::lang::Phrase, &'static [Page]); 3] = [
         (
-            "Shell",
+            crate::lang::Phrase::Appearance,
+            &[Page::Look, Page::Bar, Page::Wallpaper],
+        ),
+        (
+            crate::lang::Phrase::Shell,
             &[
                 Page::Launcher,
                 Page::Control,
@@ -87,25 +90,26 @@ impl Page {
                 Page::Screenshots,
             ],
         ),
-        ("System", &[Page::Lock, Page::Session, Page::Greeter]),
+        (crate::lang::Phrase::System, &[Page::Lock, Page::Session, Page::Greeter]),
     ];
 
     fn name(self) -> &'static str {
-        match self {
-            Page::Look => "Look & motion",
-            Page::Bar => "Bar",
-            Page::Wallpaper => "Wallpaper",
-            Page::Launcher => "Launcher",
-            Page::Control => "Control center",
-            Page::Notifications => "Notifications",
-            Page::Osd => "OSD",
-            Page::Clipboard => "Clipboard",
-            Page::Screenshots => "Screenshots",
-            Page::Lock => "Lock & idle",
-            Page::Session => "Session",
-            Page::Greeter => "Greeter",
-            Page::About => "Export & About",
-        }
+        use crate::lang::{Phrase, t};
+        t(match self {
+            Page::Look => Phrase::LookMotion,
+            Page::Bar => Phrase::Bar,
+            Page::Wallpaper => Phrase::Wallpaper,
+            Page::Launcher => Phrase::Launcher,
+            Page::Control => Phrase::ControlCenter,
+            Page::Notifications => Phrase::Notifications,
+            Page::Osd => Phrase::Osd,
+            Page::Clipboard => Phrase::Clipboard,
+            Page::Screenshots => Phrase::Screenshots,
+            Page::Lock => Phrase::LockIdle,
+            Page::Session => Phrase::SessionPage,
+            Page::Greeter => Phrase::Greeter,
+            Page::About => Phrase::ExportAbout,
+        })
     }
 
     fn icon(self) -> &'static str {
@@ -358,6 +362,7 @@ pub enum Msg {
 const PALETTE: Key = &["look", "palette"];
 const THEME: Key = &["look", "theme"];
 const DENSITY: Key = &["look", "density"];
+const LANG: Key = &["look", "lang"];
 pub const LOOK_FONT: Key = &["look", "font"];
 const LOOK_FONT_SIZE: Key = &["look", "font_size"];
 const LOOK_SCALE: Key = &["look", "scale"];
@@ -1293,7 +1298,7 @@ impl Settings {
         for (idx, (heading, pages)) in Page::GROUPS.iter().enumerate() {
             if !self.narrow {
                 sections.push(
-                    El::text(*heading, Type::Small)
+                    El::text(crate::lang::t(*heading), Type::Small)
                         .weight(600.0)
                         .ink(Ink::OnSurfaceVariant)
                         .padding(Edges {
@@ -1727,6 +1732,16 @@ impl Settings {
                                 ("wallpaper", "From wallpaper"),
                             ],
                             &word(&config.look.palette),
+                        ),
+                    ),
+                    self.setting(
+                        LANG,
+                        crate::lang::t(crate::lang::Phrase::Language),
+                        crate::lang::t(crate::lang::Phrase::LanguageHelp),
+                        self.choice(
+                            LANG,
+                            &[("auto", "System"), ("en", "English"), ("ru", "Русский")],
+                            &config.look.lang,
                         ),
                     ),
                     self.setting(

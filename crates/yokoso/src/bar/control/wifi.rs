@@ -18,6 +18,7 @@ use super::{
     Page, Tile,
 };
 use crate::{
+    lang::{Phrase, t},
     nm,
     nm_wifi::{self, Ask, Point, Step, Vpn, Wifi},
 };
@@ -155,7 +156,7 @@ pub fn say(msg: Msg) -> Sent {
 pub fn page() -> Option<Page> {
     Some(Page {
         id: "wifi",
-        title: "Wi-Fi",
+        title: crate::lang::t(crate::lang::Phrase::Wifi),
         view,
         tile: Some(tile),
         dump: |bar| dump(&bar.control.wifi),
@@ -404,7 +405,7 @@ fn dump(state: &State) -> Value {
             },
             "why": match &trying.step {
                 Step::Failed(why) => Some(*why),
-                Step::Password { wrong: true, .. } => Some("Wrong password"),
+                Step::Password { wrong: true, .. } => Some(t(Phrase::WrongPassword)),
                 _ => None,
             },
         })),
@@ -433,13 +434,13 @@ fn enabled(bar: &Bar) -> bool {
 fn tile(bar: &Bar) -> Tile {
     let on = enabled(bar);
     let line = match &bar.net {
-        nm::Net::Up(network) if !on || network.airplane => "Off".to_owned(),
+        nm::Net::Up(network) if !on || network.airplane => t(Phrase::Off).to_owned(),
         nm::Net::Up(network) => match &network.link {
             nm::Link::Wifi { ssid, .. } => ssid.clone(),
-            _ if network.connecting.is_some() => "Connecting".to_owned(),
+            _ if network.connecting.is_some() => t(Phrase::Connecting).to_owned(),
             _ => "On".to_owned(),
         },
-        nm::Net::Unknown => "Not available".to_owned(),
+        nm::Net::Unknown => t(Phrase::NotAvailable).to_owned(),
     };
     Tile {
         on,
@@ -507,17 +508,17 @@ fn rows(point: &Point, state: &State) -> f32 {
 fn note(bar: &Bar) -> Option<&'static str> {
     let wifi = &bar.control.wifi.wifi;
     if bar.airplane {
-        Some("Airplane mode is on")
+        Some(t(Phrase::AirplaneOn))
     } else if !wifi.known {
-        Some("Waiting for NetworkManager")
+        Some(t(Phrase::WaitingForNetworkManager))
     } else if !wifi.device {
         Some("No Wi-Fi device")
     } else if !wifi.hardware {
-        Some("Turned off by a switch")
+        Some(t(Phrase::TurnedOffBySwitch))
     } else if !enabled(bar) {
         Some("Wi-Fi is off")
     } else if wifi.points.is_empty() {
-        Some("No networks in reach")
+        Some(t(Phrase::NoNetworks))
     } else {
         None
     }
@@ -538,11 +539,11 @@ fn view(bar: &Bar) -> El<Sent> {
     let head = El::row(
         8.0,
         vec![
-            El::text("Wi-Fi", Type::Body)
+            El::text(t(Phrase::Wifi), Type::Body)
                 .weight(600.0)
                 .width(Size::Fill(1.0))
                 .key("wifi:title"),
-            El::button("Scan", ButtonStyle::Text, on.then(|| say(Msg::Scan))).key("wifi:scan"),
+            El::button(t(Phrase::Scan), ButtonStyle::Text, on.then(|| say(Msg::Scan))).key("wifi:scan"),
             El::toggle(
                 on,
                 state.wanted.is_some_and(|wanted| wanted != on),
@@ -560,10 +561,10 @@ fn view(bar: &Bar) -> El<Sent> {
             El::row(
                 8.0,
                 vec![
-                    El::text("This network wants a sign-in", Type::Body)
+                    El::text(t(Phrase::ThisNetworkWantsSignIn), Type::Body)
                         .ellipsis()
                         .width(Size::Fill(1.0)),
-                    El::button("Sign in", ButtonStyle::Filled, Some(say(Msg::Portal))).key("wifi:portal"),
+                    El::button(t(Phrase::SignIn), ButtonStyle::Filled, Some(say(Msg::Portal))).key("wifi:portal"),
                 ],
             )
             .align(Align::Center)
@@ -618,10 +619,13 @@ fn view(bar: &Bar) -> El<Sent> {
     }
     if !state.wifi.vpns.is_empty() {
         all.push(
-            El::row(0.0, vec![El::text("VPN", Type::Label).ink(faint).key("wifi:vpn-label")])
-                .align(Align::End)
-                .width(Size::Fill(1.0))
-                .height(Size::Fixed(LABEL)),
+            El::row(
+                0.0,
+                vec![El::text(t(Phrase::Vpn), Type::Label).ink(faint).key("wifi:vpn-label")],
+            )
+            .align(Align::End)
+            .width(Size::Fill(1.0))
+            .height(Size::Fixed(LABEL)),
         );
         all.extend(state.wifi.vpns.iter().map(|vpn| vpn_row(vpn, faint)));
     }
@@ -629,14 +633,18 @@ fn view(bar: &Bar) -> El<Sent> {
         let up = bar.tailscale.backend.is_running();
         let summary = bar.tailscale.summary();
         let name = if bar.tailscale.tailnet.is_empty() {
-            "Tailscale".to_owned()
+            t(Phrase::Tailscale).to_owned()
         } else {
             format!("Tailscale \u{b7} {}", bar.tailscale.tailnet)
         };
         all.push(
             El::row(
                 0.0,
-                vec![El::text("Tailscale", Type::Label).ink(faint).key("wifi:ts-label")],
+                vec![
+                    El::text(t(Phrase::Tailscale), Type::Label)
+                        .ink(faint)
+                        .key("wifi:ts-label"),
+                ],
             )
             .align(Align::End)
             .width(Size::Fill(1.0))
@@ -685,7 +693,7 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
             10.0,
             vec![
                 El::icon("wifi-off"),
-                El::text("Hidden network", Type::Body).width(Size::Fill(1.0)),
+                El::text(t(Phrase::HiddenNetwork), Type::Body).width(Size::Fill(1.0)),
             ],
             Some(say(Msg::Hidden)),
         )
@@ -702,7 +710,7 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
     lines.push(line(vec![
         El::field(
             state.name.clone(),
-            "Network name",
+            t(Phrase::NetworkName),
             Some(|text: String| say(Msg::Name(text))),
         )
         .key("wifi:hidden-name")
@@ -720,12 +728,16 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
         )
         .key(("wifi:kind", label))
     };
-    lines.push(line(vec![pick("Open", 0), pick("Password", 1), pick("Company", 2)]));
+    lines.push(line(vec![
+        pick(t(Phrase::Open), 0),
+        pick(t(Phrase::Password), 1),
+        pick(t(Phrase::Company), 2),
+    ]));
     if state.kind == 2 {
         lines.push(line(vec![
             El::field(
                 state.identity.clone(),
-                "Account",
+                t(Phrase::Account),
                 Some(|text: String| say(Msg::Identity(text))),
             )
             .key("wifi:hidden-identity")
@@ -735,7 +747,7 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
     if state.kind != 0 {
         let mut field = El::field(
             state.draft.clone(),
-            "Password",
+            t(Phrase::Password),
             Some(|text: String| say(Msg::Draft(text))),
         )
         .key("wifi:hidden-password")
@@ -746,7 +758,7 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
         lines.push(line(vec![
             field,
             El::button(
-                if state.reveal { "Hide" } else { "Show" },
+                if state.reveal { t(Phrase::Hide) } else { t(Phrase::Show) },
                 ButtonStyle::Text,
                 Some(say(Msg::Reveal)),
             )
@@ -762,7 +774,7 @@ fn hidden_rows(state: &State) -> Vec<El<Sent>> {
     lines.push(line(vec![
         El::spacer().width(Size::Fill(1.0)),
         El::button(
-            "Connect",
+            t(Phrase::Connect),
             ButtonStyle::Filled,
             ready.then(|| say(Msg::Connect(state.name.clone()))),
         )
@@ -793,10 +805,10 @@ fn point_row(point: &Point, state: &State, faint: Ink, dim: Ink) -> El<Sent> {
             .width(Size::Fill(1.0)),
     ];
     match step {
-        Some(Step::Connecting) => parts.push(El::text("Connecting", Type::Small).ink(faint)),
+        Some(Step::Connecting) => parts.push(El::text(t(Phrase::Connecting), Type::Small).ink(faint)),
         Some(Step::Failed(why)) => parts.push(El::text(*why, Type::Small).ink(Ink::Error)),
         Some(Step::Password { wrong: true, .. }) => {
-            parts.push(El::text("Wrong password", Type::Small).ink(Ink::Error));
+            parts.push(El::text(t(Phrase::WrongPassword), Type::Small).ink(Ink::Error));
         }
         Some(Step::Password { wrong: false, .. }) | None => {}
     }
@@ -822,10 +834,10 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
     let button = |label: &str, style, msg: Option<Msg>| {
         El::button(label, style, msg.map(say)).key(("wifi:do", label.to_owned(), ssid.as_str()))
     };
-    let forget = || button("Forget", ButtonStyle::Text, Some(Msg::Forget(ssid.clone())));
+    let forget = || button(t(Phrase::Forget), ButtonStyle::Text, Some(Msg::Forget(ssid.clone())));
     let connect = |ready: bool| {
         button(
-            "Connect",
+            t(Phrase::Connect),
             ButtonStyle::Filled,
             ready.then(|| Msg::Connect(ssid.clone())),
         )
@@ -841,8 +853,8 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
     let mut lines = Vec::new();
     let actions = match fold(point, &state.wifi) {
         Fold::Connecting => vec![
-            words("Connecting"),
-            button("Cancel", ButtonStyle::Text, Some(Msg::Cancel)),
+            words(t(Phrase::Connecting)),
+            button(t(Phrase::Cancel), ButtonStyle::Text, Some(Msg::Cancel)),
         ],
         Fold::Password => {
             let wrong = state.wifi.trying.as_ref().is_some_and(|trying| {
@@ -856,7 +868,7 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
                 lines.push(line(vec![
                     El::field(
                         state.identity.clone(),
-                        "Account",
+                        t(Phrase::Account),
                         Some(|text: String| say(Msg::Identity(text))),
                     )
                     .key("wifi:identity")
@@ -866,7 +878,7 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
             let submit = ssid.clone();
             let mut field = El::field(
                 state.draft.clone(),
-                "Password",
+                t(Phrase::Password),
                 Some(|text: String| say(Msg::Draft(text))),
             )
             .invalid(wrong && state.draft.is_empty())
@@ -879,7 +891,7 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
             lines.push(line(vec![
                 field,
                 button(
-                    if state.reveal { "Hide" } else { "Show" },
+                    if state.reveal { t(Phrase::Hide) } else { t(Phrase::Show) },
                     ButtonStyle::Text,
                     Some(Msg::Reveal),
                 ),
@@ -908,11 +920,11 @@ fn unfolded(point: &Point, state: &State, faint: Ink) -> Vec<El<Sent>> {
             ),
             El::spacer().width(Size::Fill(1.0)),
             forget(),
-            button("Disconnect", ButtonStyle::Tonal, Some(Msg::Disconnect)),
+            button(t(Phrase::Disconnect), ButtonStyle::Tonal, Some(Msg::Disconnect)),
         ],
         Fold::Saved => vec![El::spacer().width(Size::Fill(1.0)), forget(), connect(true)],
-        Fold::Open => vec![words("Open to all"), connect(true)],
-        Fold::Unsupported => vec![words("Not supported yet")],
+        Fold::Open => vec![words(t(Phrase::OpenToAll)), connect(true)],
+        Fold::Unsupported => vec![words(t(Phrase::NotSupportedYet))],
     };
     lines.push(line(actions));
     lines
