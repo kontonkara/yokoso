@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use serde_json::json;
 use yokoso_ui::{
     el::{Align, Edges, El, Ink, Size, Type},
     picture::Picture,
@@ -16,7 +15,7 @@ use yokoso_ui::{
 use super::Msg;
 use crate::{
     config::{WorkspaceLabels, Workspaces},
-    niri::{self, State},
+    niri::State,
 };
 
 /// How tall a column is, and how wide it may be.
@@ -302,14 +301,15 @@ pub fn view(
     }
 }
 
-/// What a use of the map asks of niri.
+/// What a use of the map asks of the compositor.
 pub fn act(msg: &Msg) {
+    let desk = crate::compositor::desktop();
     match *msg {
-        Msg::Workspace(id) => niri::act(json!({ "FocusWorkspace": { "reference": { "Id": id } } })),
-        Msg::Window(id) => niri::act(json!({ "FocusWindow": { "id": id } })),
+        Msg::Workspace(id) => desk.focus_workspace(id),
+        Msg::Window(id) => desk.focus_window(id),
         // Up the wheel, up the workspaces.
-        Msg::WorkspaceStep(steps) if steps > 0.0 => niri::act(json!({ "FocusWorkspaceUp": {} })),
-        Msg::WorkspaceStep(steps) if steps < 0.0 => niri::act(json!({ "FocusWorkspaceDown": {} })),
+        Msg::WorkspaceStep(steps) if steps > 0.0 => desk.workspace_up(),
+        Msg::WorkspaceStep(steps) if steps < 0.0 => desk.workspace_down(),
         _ => {}
     }
 }

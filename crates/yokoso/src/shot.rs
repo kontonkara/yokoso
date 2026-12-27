@@ -593,7 +593,7 @@ impl Shot {
             tracing::warn!(%error, folder = %folder.display(), "no folder for screenshots");
         }
         let action = action(kind, &folder.join(name("Screenshot", &now(), "png")));
-        crate::niri::act(action.clone());
+        crate::compositor::desktop().perform(action.clone());
         self.asked = Some(action);
     }
 

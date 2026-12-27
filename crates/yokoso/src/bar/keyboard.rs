@@ -1,11 +1,10 @@
 //! The keyboard layout: its short name, as niri has it, and the next one on
 //! a click or the wheel. Shown only where there is more than one.
 
-use serde_json::json;
 use yokoso_ui::el::{Edges, El, Size, Type};
 
 use super::Msg;
-use crate::niri::{self, State};
+use crate::niri::State;
 
 /// A layout's short name from its long one: "English (US)" is EN,
 /// "Russian" RU. Languages whose code isn't their first letters are named
@@ -73,7 +72,7 @@ pub fn view(niri: &State, pad: Edges) -> Option<El<Msg>> {
 /// The layout before, up the wheel; the next one, down it or on a click.
 pub fn act(steps: f32) {
     let layout = if steps > 0.0 { "Prev" } else { "Next" };
-    niri::act(json!({ "SwitchLayout": { "layout": layout } }));
+    crate::compositor::desktop().switch_layout(layout);
 }
 
 #[cfg(test)]

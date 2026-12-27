@@ -124,15 +124,7 @@ pub fn run_once(command: &str) -> Option<String> {
     if command.trim().is_empty() {
         return None;
     }
-    let out = Command::new("sh")
-        .args(["-c", command])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::ext::run(command).and_then(|(ok, out)| ok.then_some(out))
 }
 
 /// Renders a script module for the bar.

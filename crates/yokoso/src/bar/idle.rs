@@ -3,7 +3,7 @@
 //! screen until input is back, and logind's word acted on: lock now, the
 //! machine is about to sleep.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use yokoso_ui::{
     Color, Rect,
     app::{Anchor, Frame, KeyboardInteractivity, Layer, LayerSpec, Output, Spec, Ui},
@@ -11,7 +11,7 @@ use yokoso_ui::{
 };
 
 use super::{Bar, Message, Place};
-use crate::{idle::Step, logind, niri};
+use crate::{idle::Step, logind};
 
 impl Bar {
     /// Listens to logind, and has the compositor count the steps.
@@ -89,7 +89,7 @@ impl Bar {
             // Input brings them back by itself: niri's doing.
             Step::ScreensOff => {
                 self.idle.offs += 1;
-                niri::act(json!({ "PowerOffMonitors": {} }));
+                crate::compositor::desktop().power_off_monitors();
             }
             Step::Suspend => logind::power(logind::Power::Suspend),
         }

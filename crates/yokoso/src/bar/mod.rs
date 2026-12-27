@@ -863,7 +863,8 @@ impl Bar {
         self.script_outputs.retain(|name, _| active.contains(name.as_str()));
 
         for script in self.config.bar.scripts.clone() {
-            if script.name.is_empty() || script.command.is_empty() {
+            let hook = crate::ext::Hook::from_script(&script);
+            if hook.id.is_empty() || hook.read.is_empty() {
                 continue;
             }
             let default_icon = crate::modes::icon(&script.icon);
@@ -876,11 +877,11 @@ impl Bar {
                     let _ = sender.send(Message::ScriptOutput(name, parsed));
                 });
             };
-            if script.signal {
+            if hook.stream {
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-                let command = script.command.clone();
-                let name = script.name.clone();
+                let command = hook.read.clone();
+                let name = hook.id.clone();
                 let sender = ui.sender();
                 let stop_for_thread = std::sync::Arc::clone(&stop);
                 let pid_for_thread = std::sync::Arc::clone(&pid);
@@ -892,12 +893,12 @@ impl Bar {
                 });
                 self.script_jobs.push(ScriptJob { stop, pid });
             } else {
-                spawn_poll(ui.sender(), script.name.clone(), script.command.clone(), default_icon);
+                spawn_poll(ui.sender(), hook.id.clone(), hook.read.clone(), default_icon);
             }
-            if !script.signal && script.every > 0 {
-                let every = Duration::from_secs(script.every);
-                let name = script.name.clone();
-                let command = script.command.clone();
+            if !hook.stream && hook.every > 0 {
+                let every = Duration::from_secs(hook.every);
+                let name = hook.id.clone();
+                let command = hook.read.clone();
                 if let Ok(token) = ui
                     .handle()
                     .insert_source(Timer::from_duration(every), move |_, _, app| {
@@ -2447,7 +2448,7 @@ impl Bar {
             }
             Msg::StopCasts => {
                 for session_id in self.niri.pipewire_cast_sessions() {
-                    niri::act(json!({ "StopCast": { "session_id": session_id } }));
+                    crate::compositor::desktop().stop_cast(session_id);
                 }
             }
             Msg::UnitsPopup => {
@@ -2884,11 +2885,11 @@ impl Bar {
                 self.launcher_close(ui);
             }
             launcher::Done::Focus(id) => {
-                crate::niri::act(json!({ "FocusWindow": { "id": id } }));
+                crate::compositor::desktop().focus_window(id);
                 self.launcher_close(ui);
             }
             launcher::Done::CloseWindow(id) => {
-                crate::niri::act(json!({ "CloseWindow": { "id": id } }));
+                crate::compositor::desktop().close_window(id);
                 ui.dirty(key);
             }
             launcher::Done::Answer(answer) => {

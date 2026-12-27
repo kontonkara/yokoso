@@ -1004,7 +1004,8 @@ impl Launcher {
                     modes::SETTLE
                 };
                 let keep = if live { modes::MOST } else { modes::KEPT };
-                let ask = self.lister.ask(&mode.name, &mode.list, wanted, wait, keep);
+                let hook = crate::ext::Hook::from_mode(mode);
+                let ask = self.lister.ask(&hook.id, &hook.read, wanted, wait, keep);
                 self.listing = Some((at, ask.number(), wanted.to_owned()));
                 self.ask_list = Some(ask);
             }

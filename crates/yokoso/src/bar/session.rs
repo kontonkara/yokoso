@@ -569,7 +569,7 @@ impl Bar {
         if let Some((first, rest)) = command.split_first() {
             super::run(&program(first), rest);
         } else if action == Action::Logout {
-            crate::niri::act(json!({ "Quit": { "skip_confirmation": true } }));
+            crate::compositor::desktop().quit();
         } else if let Some(power) = action.power() {
             power_actions::start(power);
         }

@@ -110,7 +110,7 @@ pub fn locked_hint(locked: bool) {
 /// Ends the session: niri quits, asking nothing.
 #[allow(dead_code)] // The session menu's to ask.
 pub fn log_out() {
-    crate::niri::act(serde_json::json!({ "Quit": { "skip_confirmation": true } }));
+    crate::compositor::desktop().quit();
 }
 
 /// The session's object: the one the environment names, else this

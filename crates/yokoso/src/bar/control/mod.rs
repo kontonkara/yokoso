@@ -464,14 +464,9 @@ fn parse_custom_state(ok: bool, stdout: &str) -> CustomState {
 }
 
 fn run_custom_state(cmd: &str) -> CustomState {
-    let out = std::process::Command::new("sh")
-        .args(["-c", cmd])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    match out {
-        Ok(out) => parse_custom_state(out.status.success(), &String::from_utf8_lossy(&out.stdout)),
-        Err(_) => CustomState {
+    match crate::ext::run(cmd) {
+        Some((ok, stdout)) => parse_custom_state(ok, &stdout),
+        None => CustomState {
             on: false,
             line: "Off".into(),
         },
@@ -483,8 +478,9 @@ fn poll_custom(bar: &Bar, ui: &Ui<Bar>) {
         if tile.id.is_empty() || tile.state.trim().is_empty() {
             continue;
         }
-        let id = tile.id.clone();
-        let cmd = tile.state.clone();
+        let hook = crate::ext::Hook::from_tile(tile);
+        let id = hook.id.clone();
+        let cmd = hook.read.clone();
         let sender = ui.sender();
         std::thread::spawn(move || {
             let state = run_custom_state(&cmd);
@@ -504,12 +500,7 @@ fn click_custom(bar: &mut Bar, ui: &mut Ui<Bar>, id: &str) {
     refresh(bar, ui);
     let sender = ui.sender();
     std::thread::spawn(move || {
-        let _ = std::process::Command::new("sh")
-            .args(["-c", &tile.on_click])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        crate::ext::spawn(&tile.on_click);
         let state = if tile.state.trim().is_empty() {
             CustomState::default()
         } else {
