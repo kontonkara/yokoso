@@ -122,11 +122,13 @@ User-defined shell script modules rendered in the bar. Each command prints eithe
 | --- | --- | --- | --- |
 | `bar.scripts.name` | string | `""` | Unique name for the script module. |
 | `bar.scripts.section` | `"left"` \| `"center"` \| `"right"` | `"right"` | Bar section where the module appears. |
-| `bar.scripts.command` | string | `""` | Shell command (`sh -c`) producing the module output. |
-| `bar.scripts.every` | int | `5` | Polling interval in seconds (`0` runs once at startup). |
+| `bar.scripts.command` | string | `""` | Shell command (`sh -c`) producing the module output. JSON may set `class` to `warning` or `critical`. |
+| `bar.scripts.every` | int | `5` | Polling interval in seconds (`0` runs once at startup). Ignored when `signal` is true. |
+| `bar.scripts.signal` | bool | `false` | Keep the command running and treat each stdout line as a new reading. |
 | `bar.scripts.icon` | string | `""` | Default built-in icon name (overridden by JSON `"icon"`). |
 | `bar.scripts.on_click` | string | `""` | Shell command run on left-click, then refreshes the script. |
 | `bar.scripts.on_right_click` | string | `""` | Shell command run on right-click, then refreshes the script. |
+| `bar.scripts.on_scroll` | string | `""` | Shell command run on scroll. `YOKOSO_SCROLL` is `1` or `-1`. |
 
 ## `[notifications]`
 

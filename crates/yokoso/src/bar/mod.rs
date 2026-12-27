@@ -201,6 +201,7 @@ pub enum Msg {
     CopyUnits,
     /// User-defined bar script module click / right-click.
     ScriptClick(String),
+    ScriptScroll(String, f32),
     ScriptRightClick(String),
     HistoryFold(String),
     HistoryQuiet(String),
@@ -396,6 +397,8 @@ pub struct Bar {
     script_outputs: HashMap<String, scripts::Output>,
     /// Polling timers for `[[bar.scripts]]`.
     script_timers: Vec<yokoso_ui::calloop::RegistrationToken>,
+    /// Long-running script commands, stopped when the set of scripts changes.
+    script_jobs: Vec<ScriptJob>,
     /// Calendar Pomodoro / countdown timer state and 1-second tick timer.
     cal_timer: calendar::TimerState,
     cal_timer_token: Option<yokoso_ui::calloop::RegistrationToken>,
@@ -469,6 +472,12 @@ const TIP_WIDE: f32 = 320.0;
 /// How long a toast stays pinned, the pointer off it: across the
 /// gap between two it is back.
 const RELEASE: f64 = 0.4;
+
+/// A script command left running, so it can be stopped when the config changes.
+struct ScriptJob {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pid: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
 
 impl Bar {
     pub fn new(window: bool, config: Config) -> Self {
@@ -554,6 +563,7 @@ impl Bar {
             locks_timer: None,
             script_outputs: HashMap::new(),
             script_timers: Vec::new(),
+            script_jobs: Vec::new(),
             cal_timer: calendar::TimerState::default(),
             cal_timer_token: None,
             cal_events: std::collections::BTreeMap::new(),
@@ -786,10 +796,26 @@ impl Bar {
         }
     }
 
+    fn stop_scripts(&mut self) {
+        for job in self.script_jobs.drain(..) {
+            job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let pid = job.pid.load(std::sync::atomic::Ordering::Relaxed);
+            if pid > 0 {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+
     fn arm_scripts(&mut self, ui: &mut Ui<Self>) {
         for token in self.script_timers.drain(..) {
             ui.handle().remove(token);
         }
+        self.stop_scripts();
         let active: std::collections::HashSet<&str> = self
             .config
             .bar
@@ -814,8 +840,25 @@ impl Bar {
                     let _ = sender.send(Message::ScriptOutput(name, parsed));
                 });
             };
-            spawn_poll(ui.sender(), script.name.clone(), script.command.clone(), default_icon);
-            if script.every > 0 {
+            if script.signal {
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                let command = script.command.clone();
+                let name = script.name.clone();
+                let sender = ui.sender();
+                let stop_for_thread = std::sync::Arc::clone(&stop);
+                let pid_for_thread = std::sync::Arc::clone(&pid);
+                std::thread::spawn(move || {
+                    scripts::follow(&command, &stop_for_thread, &pid_for_thread, |line| {
+                        let parsed = scripts::parse(&line, default_icon);
+                        let _ = sender.send(Message::ScriptOutput(name.clone(), parsed));
+                    });
+                });
+                self.script_jobs.push(ScriptJob { stop, pid });
+            } else {
+                spawn_poll(ui.sender(), script.name.clone(), script.command.clone(), default_icon);
+            }
+            if !script.signal && script.every > 0 {
                 let every = Duration::from_secs(script.every);
                 let name = script.name.clone();
                 let command = script.command.clone();
@@ -830,6 +873,32 @@ impl Bar {
                 }
             }
         }
+    }
+
+    fn run_script_scroll(&self, ui: &mut Ui<Self>, name: &str, steps: f32) {
+        let Some(script) = self.config.bar.scripts.iter().find(|s| s.name == name).cloned() else {
+            return;
+        };
+        if script.on_scroll.trim().is_empty() {
+            return;
+        }
+        let direction = if steps >= 0.0 { "1" } else { "-1" };
+        let sender = ui.sender();
+        let default_icon = crate::modes::icon(&script.icon);
+        let signal = script.signal;
+        std::thread::spawn(move || {
+            let _ = std::process::Command::new("sh")
+                .args(["-c", &script.on_scroll])
+                .env("YOKOSO_SCROLL", direction)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            if !signal {
+                let parsed = scripts::run_once(&script.command).and_then(|out| scripts::parse(&out, default_icon));
+                let _ = sender.send(Message::ScriptOutput(script.name, parsed));
+            }
+        });
     }
 
     fn run_script_action(&self, ui: &mut Ui<Self>, name: &str, right: bool) {
@@ -2431,6 +2500,7 @@ impl Bar {
             }
             Msg::ScriptClick(name) => self.run_script_action(ui, name, false),
             Msg::ScriptRightClick(name) => self.run_script_action(ui, name, true),
+            Msg::ScriptScroll(name, steps) => self.run_script_scroll(ui, name, *steps),
             Msg::Quiet => {
                 self.quiet_until = None;
                 self.quiet_gen = self.quiet_gen.wrapping_add(1);
@@ -3200,6 +3270,7 @@ impl Bar {
                         out,
                         !s.on_click.trim().is_empty(),
                         !s.on_right_click.trim().is_empty(),
+                        !s.on_scroll.trim().is_empty(),
                         pad,
                     );
                     let part = if vertical { fit_vertical(part, 6.0) } else { part };

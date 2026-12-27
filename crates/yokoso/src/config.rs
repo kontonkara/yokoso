@@ -231,16 +231,22 @@ pub struct BarScript {
     /// Section of the bar where the module appears: `left`, `center`, or `right`.
     pub section: BarSection,
     /// Shell command whose stdout sets the module text (plain text or JSON
-    /// `{"text", "tooltip", "icon"}`). Empty output hides the module.
+    /// `{"text", "tooltip", "icon", "class"}`). Empty output hides the module.
+    /// `class` is `warning` or `critical`.
     pub command: String,
-    /// Polling interval in seconds (0 runs once at startup).
+    /// Polling interval in seconds (0 runs once at startup). Ignored when
+    /// `signal` is set.
     pub every: u64,
+    /// The command stays running and each line of stdout is a new reading.
+    pub signal: bool,
     /// Optional built-in icon name.
     pub icon: String,
     /// Optional shell command run on left click.
     pub on_click: String,
     /// Optional shell command run on right click.
     pub on_right_click: String,
+    /// Optional shell command run on scroll. `YOKOSO_SCROLL` is `1` or `-1`.
+    pub on_scroll: String,
 }
 
 impl Default for BarScript {
@@ -250,9 +256,11 @@ impl Default for BarScript {
             section: BarSection::Right,
             command: String::new(),
             every: 5,
+            signal: false,
             icon: String::new(),
             on_click: String::new(),
             on_right_click: String::new(),
+            on_scroll: String::new(),
         }
     }
 }

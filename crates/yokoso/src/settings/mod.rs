@@ -877,9 +877,11 @@ impl Settings {
                     section: config::BarSection::Right,
                     command: "echo ok".into(),
                     every: 5,
+                    signal: false,
                     icon: String::new(),
                     on_click: String::new(),
                     on_right_click: String::new(),
+                    on_scroll: String::new(),
                 });
                 if let Ok(value) = toml::Value::try_from(&scripts) {
                     self.problem = self.store.set(bar_page::SCRIPTS, value).err();
@@ -902,6 +904,8 @@ impl Settings {
                         "command" => script.command = text,
                         "icon" => script.icon = text.trim().to_owned(),
                         "on_click" => script.on_click = text,
+                        "on_scroll" => script.on_scroll = text,
+                        "signal" => script.signal = text == "true",
                         "every" => {
                             if let Ok(secs) = text.trim().parse::<u64>() {
                                 script.every = secs;

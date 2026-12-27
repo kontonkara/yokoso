@@ -827,6 +827,30 @@ impl Settings {
                             ],
                         )
                         .width(Size::Fill(1.0)),
+                        El::row(
+                            sizes.gap / 2.0,
+                            vec![
+                                El::field(
+                                    script.on_scroll.clone(),
+                                    "Scroll command (optional)",
+                                    Some(move |text: String| Msg::ScriptField(at, "on_scroll", text)),
+                                )
+                                .width(Size::Fill(1.0))
+                                .key(("script-scroll", at)),
+                                El::text("Stream", Type::Label).ink(Ink::OnSurfaceVariant),
+                                El::toggle(
+                                    script.signal,
+                                    false,
+                                    Some(Msg::ScriptField(
+                                        at,
+                                        "signal",
+                                        if script.signal { "false" } else { "true" }.into(),
+                                    )),
+                                )
+                                .key(("script-signal", at)),
+                            ],
+                        )
+                        .width(Size::Fill(1.0)),
                     ],
                 )
                 .padding(Edges::all(sizes.gap))
